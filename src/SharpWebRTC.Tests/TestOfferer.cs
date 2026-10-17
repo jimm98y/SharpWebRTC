@@ -1,0 +1,226 @@
+﻿using Org.BouncyCastle.Asn1.X509;
+using Org.BouncyCastle.Crypto;
+using Org.BouncyCastle.Tls;
+using SharpICE;
+using SharpRTCP;
+using SharpSRTP.DTLS;
+using SharpSRTP.DTLSSRTP;
+using SharpSRTP.SRTP;
+using SharpWebRTC.SDP;
+using System;
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+
+namespace SharpWebRTC.Tests
+{
+    /// <summary>
+    /// The peer the tests answer: an offerer of WebRTC as a gateway is one - its ICE agent controlling, the DTLS server of an
+    /// "actpass" offer - that sends H.264 and PCMU, and sender reports, protected by SRTP; and reads the receiver reports that
+    /// come back. Of SharpICE and SharpSRTP, as the answerer is, but of the other side of each.
+    /// </summary>
+    internal sealed class TestOfferer : IDisposable
+    {
+        public const int VideoPayloadType = 96;
+        public const int AudioPayloadType = 0;
+
+        private readonly IceAgent _ice;
+        private readonly Certificate _certificate;
+        private readonly AsymmetricKeyParameter _privateKey;
+        private IceDatagramTransport _dtls;
+        private DtlsTransport _dtlsTransport;
+        private Thread _dtlsThread;
+        private ISrtpContext _srtp;
+        private string _answerFingerprint;
+        // from 0, as a sender's random first may be: what SRTP's replay window once refused
+        private ushort _videoSequence;
+        private ushort _audioSequence;
+
+        /// <summary>Of the ICE options given - lite, of TCP - or else of the loopback's, controlling.</summary>
+        public TestOfferer(IceAgentOptions ice = null)
+        {
+            _ice = new IceAgent(ice ?? LoopbackIce(IceRole.Controlling));
+            _ice.DataReceived += OnData;
+            _ice.SelectedPairChanged += (s, pair) => StartDtls();
+            var generated = DtlsCertificateUtils.GenerateECDSACertificate("Offerer", DateTime.UtcNow.AddDays(-1), DateTime.UtcNow.AddDays(1));
+            _certificate = generated.certificate;
+            _privateKey = generated.key;
+            Fingerprint = DtlsCertificateUtils.Fingerprint(X509CertificateStructure.GetInstance(_certificate.GetCertificateAt(0).GetEncoded()));
+        }
+
+        /// <summary>Its ICE options, of this machine's loopback alone.</summary>
+        public static IceAgentOptions LoopbackIce(IceRole role) => new IceAgentOptions
+        {
+            Role = role,
+            IncludeLoopback = true,
+            AddressFilter = address => IPAddress.IsLoopback(address) && address.AddressFamily == AddressFamily.InterNetwork,
+        };
+
+        public IceAgent Ice => _ice;
+
+        /// <summary>Whether its offer says its candidates are complete: "a=end-of-candidates".</summary>
+        public bool EndOfCandidates { get; set; }
+
+        /// <summary>Restarts its ICE: the next offer is of new credentials.</summary>
+        public void RestartIce() => _ice.Restart();
+
+        public uint VideoSsrc { get; } = 0x11111111;
+        public uint AudioSsrc { get; } = 0x22222222;
+
+        /// <summary>The fingerprint of its certificate; another, of the offer, to have the answerer refuse it.</summary>
+        public string Fingerprint { get; set; }
+
+        /// <summary>Whether the DTLS handshake is done, and its keys are of SRTP.</summary>
+        public bool IsConnected => _srtp != null;
+
+        /// <summary>Whether the DTLS handshake failed: of a peer that refused it.</summary>
+        public bool HandshakeFailed { get; private set; }
+
+        /// <summary>The receiver reports of the answerer, of its SRTCP undone.</summary>
+        public ConcurrentQueue<uint> ReceiverReportSources { get; } = new ConcurrentQueue<uint>();
+
+        /// <summary>The Picture Loss Indications of the answerer: the source each asks a key frame of.</summary>
+        public ConcurrentQueue<uint> PictureLossIndications { get; } = new ConcurrentQueue<uint>();
+
+        public string CreateOffer()
+        {
+            var candidates = _ice.GatherCandidatesAsync().GetAwaiter().GetResult();
+            var sb = new StringBuilder();
+            sb.Append("v=0\r\no=- 1 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\n");
+            if (_ice.IsLite)
+                sb.Append("a=ice-lite\r\n");
+            AppendMedia(sb, "video", "0", VideoPayloadType, "a=rtpmap:96 H264/90000\r\na=rtcp-fb:96 nack pli\r\na=fmtp:96 profile-level-id=42e01f;packetization-mode=1\r\n", candidates);
+            AppendMedia(sb, "audio", "1", AudioPayloadType, "a=rtpmap:0 PCMU/8000\r\n", null);
+            return sb.ToString();
+        }
+
+        private void AppendMedia(StringBuilder sb, string kind, string mid, int payloadType, string formats, System.Collections.Generic.IReadOnlyList<IceCandidate> candidates)
+        {
+            sb.Append($"m={kind} 9 UDP/TLS/RTP/SAVPF {payloadType}\r\nc=IN IP4 0.0.0.0\r\n");
+            sb.Append($"a=ice-ufrag:{_ice.LocalUfrag}\r\na=ice-pwd:{_ice.LocalPassword}\r\n");
+            sb.Append($"a=fingerprint:sha-256 {Fingerprint}\r\na=setup:actpass\r\na=mid:{mid}\r\na=sendonly\r\na=rtcp-mux\r\n");
+            sb.Append(formats);
+            foreach (var candidate in candidates ?? Array.Empty<IceCandidate>())
+                sb.Append("a=").Append(candidate).Append("\r\n");
+            if (candidates != null && EndOfCandidates)
+                sb.Append("a=end-of-candidates\r\n");
+        }
+
+        public void SetAnswer(string answer)
+        {
+            var sdp = SessionDescription.Parse(answer);
+            var media = sdp.Media.First(m => m.Port != 0);
+            _answerFingerprint = sdp.GetAttribute(media, "fingerprint").Split(' ')[1];
+            Assert.AreEqual("active", sdp.GetAttribute(media, "setup"), "the answerer of an actpass offer is the DTLS client");
+            _ice.SetRemoteLite(sdp.HasAttribute("ice-lite"));
+            _ice.SetRemoteCredentials(sdp.GetAttribute(media, "ice-ufrag"), sdp.GetAttribute(media, "ice-pwd"));
+            foreach (string candidate in sdp.Media.SelectMany(m => m.GetAttributes("candidate")))
+                _ice.AddRemoteCandidate(candidate);
+            _ice.Start();
+        }
+
+        private void StartDtls()
+        {
+            if (_dtlsThread != null)
+                return;
+            _dtls = new IceDatagramTransport(_ice);
+            _dtlsThread = new Thread(() =>
+            {
+                var server = new DtlsSrtpServer(_certificate, _privateKey) { ForceDisableMKI = true };
+                server.OnSessionStarted += (s, e) =>
+                {
+                    var peer = X509CertificateStructure.GetInstance(e.PeerCertificate.GetCertificateAt(0).GetEncoded());
+                    Assert.AreEqual(_answerFingerprint, DtlsCertificateUtils.Fingerprint(peer), "the answerer's certificate is the one of its answer");
+                    _srtp = new ThreadSafeSrtpSessionContext(e.Context);
+                };
+                _dtlsTransport = server.DoHandshake(out string error, _dtls);
+                HandshakeFailed = _dtlsTransport == null;
+            }) { IsBackground = true };
+            _dtlsThread.Start();
+        }
+
+        private void OnData(object sender, IceDataReceivedEventArgs e)
+        {
+            byte first = e.Buffer[e.Offset];
+            if (IceDatagramTransport.IsDtls(first))
+            {
+                _dtls?.Enqueue(e.Buffer, e.Offset, e.Count);
+                return;
+            }
+            var srtp = _srtp;
+            if (srtp == null || !RtcpUtils.IsRtcp(e.Buffer.AsSpan(e.Offset, e.Count)))
+                return;
+            byte[] packet = e.Buffer.Skip(e.Offset).Take(e.Count).ToArray();
+            if (srtp.UnprotectRtcp(packet, packet.Length, out int length) != 0)
+                return;
+            foreach (var (reporter, block) in RtcpUtils.ReadReportBlocks(packet.AsSpan(0, length)))
+                ReceiverReportSources.Enqueue(block.Ssrc);
+            foreach (var (at, size) in RtcpUtils.SplitCompoundPacket(packet.AsSpan(0, length)))
+            {
+                // of a Picture Loss Indication: its type, of FMT 1, and the source it asks a key frame of
+                if (packet[at + 1] == PacketType.PayloadFeedback && (packet[at] & 0x1F) == 1 && size >= 12)
+                    PictureLossIndications.Enqueue(BinaryPrimitives.ReadUInt32BigEndian(packet.AsSpan(at + 8)));
+            }
+        }
+
+        private void SendProtected(byte[] packet, bool rtcp)
+        {
+            var srtp = _srtp ?? throw new InvalidOperationException("Not connected.");
+            byte[] buffer = new byte[(rtcp ? srtp.CalculateRequiredSrtcpPayloadLength(packet.Length) : srtp.CalculateRequiredSrtpPayloadLength(packet.Length))];
+            Buffer.BlockCopy(packet, 0, buffer, 0, packet.Length);
+            int result = rtcp ? srtp.ProtectRtcp(buffer, packet.Length, out int length) : srtp.ProtectRtp(buffer, packet.Length, out length);
+            Assert.AreEqual(0, result);
+            Assert.IsTrue(_ice.Send(buffer, 0, length));
+        }
+
+        /// <summary>An RTP packet of the payload given: of the video's or the sound's source, its sequence counting up.</summary>
+        public void SendRtp(int payloadType, byte[] payload, uint timestamp, bool marker)
+        {
+            bool video = payloadType == VideoPayloadType;
+            byte[] packet = new byte[12 + payload.Length];
+            packet[0] = 0x80;
+            packet[1] = (byte)((marker ? 0x80 : 0) | payloadType);
+            BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(2), video ? _videoSequence++ : _audioSequence++);
+            BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(4), timestamp);
+            BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(8), video ? VideoSsrc : AudioSsrc);
+            Buffer.BlockCopy(payload, 0, packet, 12, payload.Length);
+            SendProtected(packet, false);
+        }
+
+        /// <summary>A sender report of a source: its NTP time at an RTP timestamp, of the packets sent of it.</summary>
+        public void SendSenderReport(uint ssrc, DateTime ntpTime, uint rtpTimestamp, uint packetCount)
+        {
+            byte[] packet = new byte[28];
+            packet[0] = 0x80;
+            packet[1] = PacketType.SenderReport;
+            BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(2), 6);
+            BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(4), ssrc);
+            double seconds = (ntpTime - new DateTime(1900, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+            BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(8), (uint)Math.Floor(seconds));
+            BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(12), (uint)((seconds - Math.Floor(seconds)) * 4294967296.0));
+            BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(16), rtpTimestamp);
+            BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(20), packetCount);
+            SendProtected(packet, true);
+        }
+
+        /// <summary>Ends the session as a peer that leaves does: its DTLS close_notify.</summary>
+        public void CloseDtls() => _dtlsTransport?.Close();
+
+        public void Dispose()
+        {
+            try
+            {
+                _dtlsTransport?.Close();
+            }
+            catch (Exception)
+            {
+            }
+            _dtls?.Close();
+            _ice.Close();
+        }
+    }
+}
