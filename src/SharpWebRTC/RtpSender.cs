@@ -31,17 +31,28 @@ namespace SharpWebRTC
     /// </summary>
     internal sealed class RtpSender
     {
+        // a packet sent again at most once of this long: of a NACK that asks of it again and again, the first alone answered
+        private static readonly long RetransmitInterval = Stopwatch.Frequency / 4;
+
         private readonly byte[][] _history;
         private readonly int[] _lengths;
         private readonly ushort[] _sequences;
+        private readonly long[] _retransmitted;
+        private readonly int _budgetPerSecond;
+        private double _budget;
+        private long _budgetAt;
 
-        public RtpSender(uint ssrc, ushort firstSequence, int history)
+        public RtpSender(uint ssrc, ushort firstSequence, int history, int retransmissionsPerSecond = 200)
         {
             Ssrc = ssrc;
             NextSequence = firstSequence;
             _history = new byte[Math.Max(0, history)][];
             _lengths = new int[_history.Length];
             _sequences = new ushort[_history.Length];
+            _retransmitted = new long[_history.Length];
+            _budgetPerSecond = Math.Max(0, retransmissionsPerSecond);
+            _budget = _budgetPerSecond;
+            _budgetAt = Stopwatch.GetTimestamp();
         }
 
         public uint Ssrc { get; }
@@ -87,6 +98,35 @@ namespace SharpWebRTC
             Buffer.BlockCopy(packet, 0, kept, 0, length);
             _lengths[slot] = length;
             _sequences[slot] = sequence;
+            _retransmitted[slot] = 0;
+        }
+
+        /// <summary>
+        /// The packet of the sequence number to send again of a NACK, as it is kept - to be copied under the lock: false of one no longer kept,
+        /// sent again of late (a quarter of a second), or past the budget of retransmissions of each second - of a peer that
+        /// asks more than a lossy path does, what a NACK of a few bytes would make many times as many sent.
+        /// </summary>
+        public bool TryRetransmit(ushort sequence, out byte[] packet, out int length)
+        {
+            packet = null;
+            length = 0;
+            if (_history.Length == 0)
+                return false;
+            int slot = sequence % _history.Length;
+            if (_history[slot] == null || _sequences[slot] != sequence)
+                return false;
+            long now = Stopwatch.GetTimestamp();
+            if (_retransmitted[slot] != 0 && now - _retransmitted[slot] < RetransmitInterval)
+                return false;
+            _budget = Math.Min(_budgetPerSecond, _budget + (now - _budgetAt) * (double)_budgetPerSecond / Stopwatch.Frequency);
+            _budgetAt = now;
+            if (_budget < 1)
+                return false;
+            _budget--;
+            _retransmitted[slot] = now;
+            packet = _history[slot];
+            length = _lengths[slot];
+            return true;
         }
 
         /// <summary>The packet of the sequence number as it was sent; false of one no longer kept.</summary>

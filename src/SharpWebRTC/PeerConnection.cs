@@ -182,6 +182,12 @@ namespace SharpWebRTC
         /// </summary>
         public int RetransmissionHistory { get; set; } = 512;
 
+        /// <summary>
+        /// The packets of each track sent again at most each second, of all the NACKs: of a peer that asks of more, the rest are
+        /// not sent, as a NACK of a few bytes is to cost no more than a lossy path does.
+        /// </summary>
+        public int MaxRetransmissionsPerSecond { get; set; } = 200;
+
         /// <summary>What it does, a line at a time, of anything given: of its ICE agent too, of none given it.</summary>
         public Action<string> Trace { get; set; }
     }
@@ -220,6 +226,8 @@ namespace SharpWebRTC
         private readonly List<MediaTrack> _tracks = new List<MediaTrack>();
         // the peer's candidates trickled before its offer was answered
         private readonly List<string> _pendingCandidates = new List<string>();
+        private const int MaxPendingCandidates = 100;
+        private const int MaxCandidateLength = 1024;
         private readonly uint _ssrc;
         private readonly string _cname;
         private readonly string _sessionId = ((ulong)DateTime.UtcNow.Ticks & 0x7FFFFFFFFFFFFFFF).ToString(CultureInfo.InvariantCulture);
@@ -451,10 +459,16 @@ namespace SharpWebRTC
         {
             if (string.IsNullOrWhiteSpace(candidate))
                 candidate = "end-of-candidates";
+            // a candidate line is of a hundred characters or so: one far longer is none
+            if (candidate.Length > MaxCandidateLength)
+                return false;
             lock (_sync)
             {
                 if (_agent == null || RemoteDescription == null)
                 {
+                    // kept until the description comes, of a number: a peer that trickles without end holds no more
+                    if (_pendingCandidates.Count >= MaxPendingCandidates)
+                        return false;
                     _pendingCandidates.Add(candidate);
                     return true;
                 }
@@ -567,7 +581,7 @@ namespace SharpWebRTC
                     ssrc = BinaryPrimitives.ReadUInt32LittleEndian(random);
                 }
                 while (ssrc == 0 || ssrc == _ssrc || _tracks.Any(t => t.LocalSsrc == ssrc));
-                var sender = new RtpSender(ssrc, BinaryPrimitives.ReadUInt16LittleEndian(random.AsSpan(4)), _options.RetransmissionHistory);
+                var sender = new RtpSender(ssrc, BinaryPrimitives.ReadUInt16LittleEndian(random.AsSpan(4)), _options.RetransmissionHistory, _options.MaxRetransmissionsPerSecond);
                 var track = new MediaTrack(kind, _tracks.Count.ToString(CultureInfo.InvariantCulture), formats.ToList(), sender);
                 _tracks.Add(track);
                 return track;
@@ -939,15 +953,21 @@ namespace SharpWebRTC
                     var track = SendingTrackOf(mediaSsrc);
                     if (track == null)
                         continue;
-                    for (int entry = at + 12; entry + 4 <= at + size; entry += 4)
+                    // of a packet's NACK, the first of its sequence numbers alone: more is not a lossy path's
+                    int asked = 0;
+                    for (int entry = at + 12; entry + 4 <= at + size && asked < MaxNackedPerPacket; entry += 4)
                     {
                         ushort sequence = BinaryPrimitives.ReadUInt16BigEndian(buffer.AsSpan(entry));
                         ushort following = BinaryPrimitives.ReadUInt16BigEndian(buffer.AsSpan(entry + 2));
                         Retransmit(track, sequence);
-                        for (int bit = 0; bit < 16; bit++)
+                        asked++;
+                        for (int bit = 0; bit < 16 && asked < MaxNackedPerPacket; bit++)
                         {
                             if ((following & (1 << bit)) != 0)
+                            {
                                 Retransmit(track, unchecked((ushort)(sequence + bit + 1)));
+                                asked++;
+                            }
                         }
                     }
                 }
@@ -975,13 +995,30 @@ namespace SharpWebRTC
         }
 
         // the packet as it went, protected as it was: of the same index of SRTP, the same bytes
+        // the sequence numbers of one NACK packet acted on at most
+        private const int MaxNackedPerPacket = 64;
+
         private void Retransmit(MediaTrack track, ushort sequence)
         {
             var sender = track.Sender;
+            byte[] packet;
+            int length;
+            // copied under the source's lock into a buffer of the pool, sent out of it: the packets it numbers are not to wait
+            // for these
             lock (sender)
             {
-                if (sender.TryGet(sequence, out byte[] packet, out int length))
-                    _agent.Send(packet, 0, length);
+                if (!sender.TryRetransmit(sequence, out byte[] kept, out length))
+                    return;
+                packet = ArrayPool<byte>.Shared.Rent(length);
+                Buffer.BlockCopy(kept, 0, packet, 0, length);
+            }
+            try
+            {
+                _agent.Send(packet, 0, length);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(packet);
             }
         }
 

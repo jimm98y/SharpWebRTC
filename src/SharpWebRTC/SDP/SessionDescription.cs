@@ -150,35 +150,82 @@ namespace SharpWebRTC.SDP
         /// <summary>The RTP formats it offers, in its order - of preference.</summary>
         public List<RtpFormat> GetFormats()
         {
+            // the rtpmap, fmtp and rtcp-fb lines of each payload type, of one pass over the lines: of each format a pass of its
+            // own would be of the formats times the lines, which a description of thousands of each makes hours
+            var rtpmaps = new Dictionary<string, string>(StringComparer.Ordinal);
+            var fmtps = new Dictionary<string, string>(StringComparer.Ordinal);
+            var feedback = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            var anyFeedback = new List<string>();
+            foreach (var line in Lines)
+            {
+                if (!line.IsAttribute)
+                    continue;
+                string name = line.AttributeName;
+                if (name != "rtpmap" && name != "fmtp" && name != "rtcp-fb")
+                    continue;
+                string value = line.AttributeValue;
+                int space = value == null ? -1 : value.IndexOf(' ');
+                if (space <= 0)
+                    continue;
+                string id = value.Substring(0, space);
+                string rest = value.Substring(space + 1).Trim();
+                if (name == "rtpmap")
+                {
+                    if (!rtpmaps.ContainsKey(id))
+                        rtpmaps[id] = rest;
+                }
+                else if (name == "fmtp")
+                {
+                    if (!fmtps.ContainsKey(id))
+                        fmtps[id] = rest;
+                }
+                else if (id == "*")
+                {
+                    anyFeedback.Add(rest);
+                }
+                else
+                {
+                    if (!feedback.TryGetValue(id, out var list))
+                        feedback[id] = list = new List<string>();
+                    list.Add(rest);
+                }
+            }
+
             var formats = new List<RtpFormat>();
+            var seen = new HashSet<int>();
             foreach (string id in FormatIds)
             {
-                if (!int.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out int payloadType))
+                if (!int.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out int payloadType) || payloadType < 0 || payloadType > 127 || !seen.Add(payloadType))
                     continue;
                 var format = new RtpFormat { PayloadType = payloadType };
 
-                string rtpmap = GetAttributes("rtpmap").FirstOrDefault(v => v.StartsWith(id + " ", StringComparison.Ordinal));
-                if (rtpmap != null)
+                if (rtpmaps.TryGetValue(id, out string rtpmap))
                 {
-                    string[] encoding = rtpmap.Substring(id.Length + 1).Trim().Split('/');
+                    string[] encoding = rtpmap.Split('/');
                     format.Name = encoding[0];
                     if (encoding.Length > 1)
-                        format.ClockRate = int.Parse(encoding[1], CultureInfo.InvariantCulture);
+                    {
+                        if (!int.TryParse(encoding[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int clockRate) || clockRate <= 0)
+                            continue;
+                        format.ClockRate = clockRate;
+                    }
                     if (encoding.Length > 2)
-                        format.Channels = int.Parse(encoding[2], CultureInfo.InvariantCulture);
+                    {
+                        if (!int.TryParse(encoding[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int channels) || channels <= 0)
+                            continue;
+                        format.Channels = channels;
+                    }
                 }
                 else if (!ApplyStaticPayloadType(format))
                 {
                     continue;
                 }
 
-                format.Parameters = GetAttributes("fmtp").Where(v => v.StartsWith(id + " ", StringComparison.Ordinal))
-                    .Select(v => v.Substring(id.Length + 1).Trim()).FirstOrDefault();
-                foreach (string feedback in GetAttributes("rtcp-fb"))
-                {
-                    if (feedback.StartsWith(id + " ", StringComparison.Ordinal) || feedback.StartsWith("* ", StringComparison.Ordinal))
-                        format.Feedback.Add(feedback.Substring(feedback.IndexOf(' ') + 1).Trim());
-                }
+                fmtps.TryGetValue(id, out string parameters);
+                format.Parameters = parameters;
+                if (feedback.TryGetValue(id, out var own))
+                    format.Feedback.AddRange(own);
+                format.Feedback.AddRange(anyFeedback);
                 formats.Add(format);
             }
             return formats;
@@ -236,10 +283,17 @@ namespace SharpWebRTC.SDP
             }
         }
 
+        /// <summary>The longest description parsed: a browser's, of every candidate, is of tens of kilobytes.</summary>
+        public const int MaxLength = 1 << 20;
+
+        /// <exception cref="ArgumentException">Of a description longer than <see cref="MaxLength"/>.</exception>
+        /// <exception cref="FormatException">Of a media line not well formed.</exception>
         public static SessionDescription Parse(string sdp)
         {
             if (sdp == null)
                 throw new ArgumentNullException(nameof(sdp));
+            if (sdp.Length > MaxLength)
+                throw new ArgumentException($"A session description is of {MaxLength} characters at most.", nameof(sdp));
 
             var session = new SessionDescription();
             MediaDescription media = null;
@@ -259,7 +313,9 @@ namespace SharpWebRTC.SDP
                     {
                         Kind = parts[0],
                         // "9/2": a port and a count of ports
-                        Port = int.Parse(parts[1].Split('/')[0], CultureInfo.InvariantCulture),
+                        Port = int.TryParse(parts[1].Split('/')[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int port) && port >= 0 && port <= 65535
+                            ? port
+                            : throw new FormatException($"Malformed media line: {text}"),
                         Protocol = parts[2],
                     };
                     media.FormatIds.AddRange(parts.Skip(3));
