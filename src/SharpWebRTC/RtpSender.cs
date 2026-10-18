@@ -1,0 +1,147 @@
+﻿// SharpWebRTC
+// Copyright (C) 2026 Lukas Volf
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+using System;
+using System.Diagnostics;
+
+namespace SharpWebRTC
+{
+    /// <summary>
+    /// The source of a track that sends: its SSRC, its sequence numbers - from a random first (RFC 3550 5.1) - what a sender
+    /// report says of it, and the packets it sent last, as SRTP protected them, to send again of a NACK (RFC 4585 6.2.1). Its
+    /// lock is the one of the order its packets are numbered and protected in.
+    /// </summary>
+    internal sealed class RtpSender
+    {
+        // a packet sent again at most once of this long: of a NACK that asks of it again and again, the first alone answered
+        private static readonly long RetransmitInterval = Stopwatch.Frequency / 4;
+
+        private readonly byte[][] _history;
+        private readonly int[] _lengths;
+        private readonly ushort[] _sequences;
+        private readonly long[] _retransmitted;
+        private readonly int _budgetPerSecond;
+        private double _budget;
+        private long _budgetAt;
+
+        public RtpSender(uint ssrc, ushort firstSequence, int history, int retransmissionsPerSecond = 200)
+        {
+            Ssrc = ssrc;
+            NextSequence = firstSequence;
+            _history = new byte[Math.Max(0, history)][];
+            _lengths = new int[_history.Length];
+            _sequences = new ushort[_history.Length];
+            _retransmitted = new long[_history.Length];
+            _budgetPerSecond = Math.Max(0, retransmissionsPerSecond);
+            _budget = _budgetPerSecond;
+            _budgetAt = Stopwatch.GetTimestamp();
+        }
+
+        public uint Ssrc { get; }
+
+        public ushort NextSequence { get; set; }
+
+        public uint PacketCount { get; private set; }
+
+        public uint OctetCount { get; private set; }
+
+        public bool HasSent => PacketCount > 0;
+
+        private uint _lastTimestamp;
+        private long _lastSentAt;
+        private int _clockRate;
+
+        /// <summary>A packet sent: of its timestamp, its payload's length, and the clock of its format.</summary>
+        public void Sent(uint timestamp, int payloadLength, int clockRate)
+        {
+            PacketCount++;
+            OctetCount += (uint)payloadLength;
+            _lastTimestamp = timestamp;
+            _lastSentAt = Stopwatch.GetTimestamp();
+            _clockRate = clockRate;
+        }
+
+        /// <summary>The RTP timestamp of now, as a sender report says it: the last one sent, of the time since it, of its clock.</summary>
+        public uint TimestampNow()
+        {
+            long elapsed = Stopwatch.GetTimestamp() - _lastSentAt;
+            return unchecked(_lastTimestamp + (uint)(elapsed * (double)_clockRate / Stopwatch.Frequency));
+        }
+
+        /// <summary>A packet as it went, protected: kept in the slot of its sequence number, of a buffer each slot keeps.</summary>
+        public void Remember(ushort sequence, byte[] packet, int length)
+        {
+            if (_history.Length == 0)
+                return;
+            int slot = sequence % _history.Length;
+            byte[] kept = _history[slot];
+            if (kept == null || kept.Length < length)
+                _history[slot] = kept = new byte[Math.Max(length, 1500)];
+            Buffer.BlockCopy(packet, 0, kept, 0, length);
+            _lengths[slot] = length;
+            _sequences[slot] = sequence;
+            _retransmitted[slot] = 0;
+        }
+
+        /// <summary>
+        /// The packet of the sequence number to send again of a NACK, as it is kept - to be copied under the lock: false of one no longer kept,
+        /// sent again of late (a quarter of a second), or past the budget of retransmissions of each second - of a peer that
+        /// asks more than a lossy path does, what a NACK of a few bytes would make many times as many sent.
+        /// </summary>
+        public bool TryRetransmit(ushort sequence, out byte[] packet, out int length)
+        {
+            packet = null;
+            length = 0;
+            if (_history.Length == 0)
+                return false;
+            int slot = sequence % _history.Length;
+            if (_history[slot] == null || _sequences[slot] != sequence)
+                return false;
+            long now = Stopwatch.GetTimestamp();
+            if (_retransmitted[slot] != 0 && now - _retransmitted[slot] < RetransmitInterval)
+                return false;
+            _budget = Math.Min(_budgetPerSecond, _budget + (now - _budgetAt) * (double)_budgetPerSecond / Stopwatch.Frequency);
+            _budgetAt = now;
+            if (_budget < 1)
+                return false;
+            _budget--;
+            _retransmitted[slot] = now;
+            packet = _history[slot];
+            length = _lengths[slot];
+            return true;
+        }
+
+        /// <summary>The packet of the sequence number as it was sent; false of one no longer kept.</summary>
+        public bool TryGet(ushort sequence, out byte[] packet, out int length)
+        {
+            packet = null;
+            length = 0;
+            if (_history.Length == 0)
+                return false;
+            int slot = sequence % _history.Length;
+            if (_history[slot] == null || _sequences[slot] != sequence)
+                return false;
+            packet = _history[slot];
+            length = _lengths[slot];
+            return true;
+        }
+    }
+}
