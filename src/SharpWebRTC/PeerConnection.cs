@@ -29,6 +29,7 @@ using SharpSRTP.DTLSSRTP;
 using SharpSRTP.SRTP;
 using SharpWebRTC.SDP;
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Globalization;
@@ -51,20 +52,39 @@ namespace SharpWebRTC
         Closed
     }
 
-    /// <summary>A media description of the offer that was accepted: its kind, its mid, and the formats the answer took of it.</summary>
+    /// <summary>
+    /// A media description of the session: of an offer that was answered, one it receives, of the formats the answer took of
+    /// it; of one this connection offered, one it sends - <see cref="PeerConnection.AddTrack"/> - of the formats the answer
+    /// took of the offer's, once answered.
+    /// </summary>
     public sealed class MediaTrack
     {
-        internal MediaTrack(string kind, string mid, IReadOnlyList<RtpFormat> formats)
+        internal MediaTrack(string kind, string mid, IReadOnlyList<RtpFormat> formats, RtpSender sender = null)
         {
             Kind = kind;
             Mid = mid;
             Formats = formats;
+            Sender = sender;
         }
 
         /// <summary>"audio" or "video".</summary>
         public string Kind { get; }
         public string Mid { get; }
-        public IReadOnlyList<RtpFormat> Formats { get; }
+        public IReadOnlyList<RtpFormat> Formats { get; internal set; }
+
+        /// <summary>Whether it is one this connection sends, rather than receives.</summary>
+        public bool IsSending => Sender != null;
+
+        /// <summary>The source of its packets, of one that sends; 0 of one that receives.</summary>
+        public uint LocalSsrc => Sender?.Ssrc ?? 0;
+
+        /// <summary>Of one that sends, whether the answer rejected it: of its port 0, or of none of its formats.</summary>
+        public bool IsRejected { get; internal set; }
+
+        internal RtpSender Sender { get; }
+
+        // what "a=msid" names it of, of one that sends
+        internal string Id { get; } = Guid.NewGuid().ToString("N");
 
         /// <summary>The sources whose packets came on it, as they came.</summary>
         public IReadOnlyList<uint> Ssrcs { get { lock (_ssrcs) return _ssrcs.ToList(); } }
@@ -109,14 +129,18 @@ namespace SharpWebRTC
         public uint Ssrc { get; }
     }
 
-    /// <summary>A compound RTCP packet received, its SRTCP undone, and the sender reports of it.</summary>
+    /// <summary>
+    /// A compound RTCP packet received, its SRTCP undone: its sender reports, and its report blocks - of a sender, what the
+    /// peer says of how its packets arrive.
+    /// </summary>
     public sealed class RtcpPacketEventArgs : EventArgs
     {
-        internal RtcpPacketEventArgs(byte[] buffer, int count, IReadOnlyList<SenderReport> senderReports, DateTime arrival)
+        internal RtcpPacketEventArgs(byte[] buffer, int count, IReadOnlyList<SenderReport> senderReports, IReadOnlyList<(uint Reporter, ReportBlock Block)> reportBlocks, DateTime arrival)
         {
             Buffer = buffer;
             Count = count;
             SenderReports = senderReports;
+            ReportBlocks = reportBlocks;
             Arrival = arrival;
         }
 
@@ -124,6 +148,9 @@ namespace SharpWebRTC
         public int Offset => 0;
         public int Count { get; }
         public IReadOnlyList<SenderReport> SenderReports { get; }
+
+        /// <summary>The report blocks of its receiver and sender reports, each of the source it reports - of a sender, its own.</summary>
+        public IReadOnlyList<(uint Reporter, ReportBlock Block)> ReportBlocks { get; }
         public DateTime Arrival { get; }
     }
 
@@ -143,25 +170,44 @@ namespace SharpWebRTC
             kind == "video" ? DefaultVideoCodecs.Contains(format.Name, StringComparer.OrdinalIgnoreCase)
             : kind == "audio" && DefaultAudioCodecs.Contains(format.Name, StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>How often a receiver report is sent: what keeps the sender from timing the session out, of no RTCP of ours.</summary>
-        public TimeSpan ReceiverReportInterval { get; set; } = TimeSpan.FromSeconds(1);
+        /// <summary>
+        /// How often RTCP reports are sent: of the tracks that send, a sender report of each (RFC 3550 6.4.1); else a receiver
+        /// report, which keeps the sender from timing the session out.
+        /// </summary>
+        public TimeSpan ReportInterval { get; set; } = TimeSpan.FromSeconds(1);
+
+        /// <summary>
+        /// The packets of each track that sends kept as they went, to send again of the peer's NACK (RFC 4585 6.2.1); of 0,
+        /// none: a NACK is not answered.
+        /// </summary>
+        public int RetransmissionHistory { get; set; } = 512;
 
         /// <summary>What it does, a line at a time, of anything given: of its ICE agent too, of none given it.</summary>
         public Action<string> Trace { get; set; }
     }
 
     /// <summary>
-    /// A WebRTC peer connection (RFC 8829, 8834, 8835) that answers an offer to receive: of the media the offer sends, those of
-    /// formats it takes. One ICE transport for all of them - BUNDLE (RFC 9143) and rtcp-mux (RFC 5761) - as WebRTC has it;
-    /// its keys of DTLS-SRTP (RFC 5764) of a handshake whose peer certificate is the one the offer's fingerprint is of
-    /// (RFC 8122).
+    /// A WebRTC peer connection (RFC 8829, 8834, 8835) of either side: one that answers an offer to receive - of the media the
+    /// offer sends, those of formats it takes - or one that offers to send, as a server of media does - of the tracks added to
+    /// it. One ICE transport for all of them - BUNDLE (RFC 9143) and rtcp-mux (RFC 5761) - as WebRTC has it; its keys of
+    /// DTLS-SRTP (RFC 5764) of a handshake whose peer certificate is the one the peer's fingerprint is of (RFC 8122).
     /// </summary>
     /// <remarks>
-    /// The answerer's ICE agent is controlled, unless the offerer is ICE lite; lite itself, of its options, the answer says
-    /// so. Its DTLS role is the client's, "active", unless the offer says it is the active one itself. A new offer of new ICE
-    /// credentials restarts ICE (RFC 8445 9), the media and the DTLS association as they were. The peer's end-of-candidates -
-    /// of the offer, or trickled - is the agent's. RTP and RTCP are handed up as they come, their SRTP undone; receiver reports
-    /// go back once a second, and a Picture Loss Indication of <see cref="RequestKeyFrame"/>.
+    /// <para>
+    /// Answering: the ICE agent is controlled, unless the offerer is ICE lite; lite itself, of its options, the answer says so.
+    /// Its DTLS role is the client's, "active", unless the offer says it is the active one itself. A new offer of new ICE
+    /// credentials restarts ICE (RFC 8445 9), the media and the DTLS association as they were. RTP and RTCP are handed up as
+    /// they come, their SRTP undone; receiver reports go back once a second, and a Picture Loss Indication of
+    /// <see cref="RequestKeyFrame"/>.
+    /// </para>
+    /// <para>
+    /// Offering: the tracks of <see cref="AddTrack"/>, send-only, in an offer of <see cref="CreateOfferAsync"/> of all its
+    /// candidates; the ICE agent controlling, unless lite; DTLS "actpass", its role the one the answer leaves it of
+    /// <see cref="SetAnswer"/>. <see cref="SendRtp(MediaTrack, ReadOnlySpan{byte}, uint, bool, int)"/> sends a payload of a
+    /// track, of an RTP header of its source, protected by SRTP; a sender report of each track goes once a second, a NACK is
+    /// answered of the packets kept, and a Picture Loss Indication or a Full Intra Request is <see cref="KeyFrameRequested"/>.
+    /// </para>
+    /// The peer's end-of-candidates - of its description, or trickled - is the agent's, of either side.
     /// </remarks>
     public sealed class PeerConnection : IDisposable
     {
@@ -177,7 +223,10 @@ namespace SharpWebRTC
         private readonly uint _ssrc;
         private readonly string _cname;
         private readonly string _sessionId = ((ulong)DateTime.UtcNow.Ticks & 0x7FFFFFFFFFFFFFFF).ToString(CultureInfo.InvariantCulture);
+        private readonly string _streamId = Guid.NewGuid().ToString("N");
         private int _sessionVersion = 2;
+        // of a connection that offered: the answer is the remote description
+        private bool _isOfferer;
 
         private IceAgent _agent;
         private IceDatagramTransport _dtls;
@@ -215,7 +264,7 @@ namespace SharpWebRTC
 
         public SessionDescription LocalDescription { get; private set; }
 
-        /// <summary>The media the answer accepted.</summary>
+        /// <summary>The media: of an answer, those it accepted; of an offer, the tracks added, those the answer rejected too.</summary>
         public IReadOnlyList<MediaTrack> Tracks { get { lock (_sync) return _tracks.ToList(); } }
 
         /// <summary>Its ICE agent, once the offer is answered.</summary>
@@ -229,6 +278,9 @@ namespace SharpWebRTC
         public event EventHandler<RtpPacketEventArgs> RtpPacketReceived;
 
         public event EventHandler<RtcpPacketEventArgs> RtcpPacketReceived;
+
+        /// <summary>A track that sends is asked for a key frame: of the peer's Picture Loss Indication (RFC 4585 6.3.1) or Full Intra Request (RFC 5104 4.3.1).</summary>
+        public event EventHandler<MediaTrack> KeyFrameRequested;
 
         private void Trace(string message) => _options.Trace?.Invoke(message);
 
@@ -248,6 +300,8 @@ namespace SharpWebRTC
         {
             if (_closed)
                 throw new ObjectDisposedException(nameof(PeerConnection));
+            if (_isOfferer)
+                throw new InvalidOperationException("It offered: the peer's answer is of SetAnswer.");
             if (RemoteDescription != null)
                 return AnswerAgain(offer);
 
@@ -272,14 +326,8 @@ namespace SharpWebRTC
             if (remoteLite && _options.Ice.Lite)
                 throw new NotSupportedException("The offerer is ICE lite, and so is this answerer: neither would check a pair.");
             _options.Ice.Role = IceRole.Controlled;
-            if (_options.Ice.Trace == null && _options.Trace != null)
-                _options.Ice.Trace = message => _options.Trace("ICE: " + message);
-            _agent = new IceAgent(_options.Ice);
+            CreateAgent();
             _agent.SetRemoteLite(remoteLite);
-            _agent.CandidateGathered += (s, c) => LocalCandidate?.Invoke(this, c);
-            _agent.DataReceived += OnIceData;
-            _agent.StateChanged += OnIceStateChanged;
-            _agent.SelectedPairChanged += (s, pair) => StartDtls();
 
             var accepted = Accept(remote);
             if (accepted.Count == 0)
@@ -313,6 +361,17 @@ namespace SharpWebRTC
             _agent.Start();
             SetState(PeerConnectionState.Connecting);
             return LocalDescription.ToString();
+        }
+
+        private void CreateAgent()
+        {
+            if (_options.Ice.Trace == null && _options.Trace != null)
+                _options.Ice.Trace = message => _options.Trace("ICE: " + message);
+            _agent = new IceAgent(_options.Ice);
+            _agent.CandidateGathered += (s, c) => LocalCandidate?.Invoke(this, c);
+            _agent.DataReceived += OnIceData;
+            _agent.StateChanged += OnIceStateChanged;
+            _agent.SelectedPairChanged += (s, pair) => StartDtls();
         }
 
         // what is accepted of each media description: of the media it sends, the formats the options take
@@ -385,8 +444,8 @@ namespace SharpWebRTC
 
         /// <summary>
         /// A candidate the peer trickled (RFC 8838): "candidate:..." of its "a=candidate" line; of "end-of-candidates", or of an
-        /// empty one - a browser's last - the peer has no more. One that comes before the offer is answered - a peer trickles as
-        /// soon as it gathers - is kept until it is.
+        /// empty one - a browser's last - the peer has no more. One that comes before the peer's description - its offer
+        /// answered, or its answer set - is kept until it is, as a peer trickles as soon as it gathers.
         /// </summary>
         public bool AddRemoteCandidate(string candidate)
         {
@@ -475,6 +534,207 @@ namespace SharpWebRTC
             return answer;
         }
 
+        /// <summary>
+        /// A track to send, before the offer: of the kind - "audio", "video" - and its formats, in the order of preference, each
+        /// of a payload type of its own across the tracks, as BUNDLE tells them apart by it (RFC 9143 9.2). Of video, of no
+        /// feedback given, "nack", "nack pli" and "ccm fir" are offered of each format.
+        /// </summary>
+        public MediaTrack AddTrack(string kind, params RtpFormat[] formats)
+        {
+            if (kind != "audio" && kind != "video")
+                throw new ArgumentException("A track is of audio or of video.", nameof(kind));
+            if (formats == null || formats.Length == 0)
+                throw new ArgumentException("A track is of one format at least.", nameof(formats));
+            lock (_sync)
+            {
+                if (_agent != null)
+                    throw new InvalidOperationException("The tracks are added before the offer.");
+                var used = new HashSet<int>(_tracks.SelectMany(t => t.Formats).Select(f => f.PayloadType));
+                foreach (var format in formats)
+                {
+                    if (format.PayloadType < 0 || format.PayloadType > 127 || !used.Add(format.PayloadType))
+                        throw new ArgumentException($"The payload type {format.PayloadType} is not one of its own.", nameof(formats));
+                    if (format.ClockRate <= 0 || string.IsNullOrEmpty(format.Name))
+                        throw new ArgumentException($"The format of {format.PayloadType} has no name or no clock rate.", nameof(formats));
+                }
+
+                byte[] random = new byte[6];
+                uint ssrc;
+                do
+                {
+                    using (var rng = RandomNumberGenerator.Create())
+                        rng.GetBytes(random);
+                    ssrc = BinaryPrimitives.ReadUInt32LittleEndian(random);
+                }
+                while (ssrc == 0 || ssrc == _ssrc || _tracks.Any(t => t.LocalSsrc == ssrc));
+                var sender = new RtpSender(ssrc, BinaryPrimitives.ReadUInt16LittleEndian(random.AsSpan(4)), _options.RetransmissionHistory);
+                var track = new MediaTrack(kind, _tracks.Count.ToString(CultureInfo.InvariantCulture), formats.ToList(), sender);
+                _tracks.Add(track);
+                return track;
+            }
+        }
+
+        /// <summary>
+        /// The offer of the tracks added, send-only: gathers the candidates - in the offer itself, and told of as
+        /// <see cref="LocalCandidate"/> too - its DTLS "actpass", its ICE agent controlling unless lite. The answer is of
+        /// <see cref="SetAnswer"/>.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">Of no tracks, of a connection that answered, or of one that offered already.</exception>
+        public async Task<string> CreateOfferAsync(CancellationToken cancellationToken = default)
+        {
+            if (_closed)
+                throw new ObjectDisposedException(nameof(PeerConnection));
+            lock (_sync)
+            {
+                if (_tracks.Count == 0)
+                    throw new InvalidOperationException("No track to offer: AddTrack first.");
+                if (_agent != null)
+                    throw new InvalidOperationException("It offered or answered already.");
+                _isOfferer = true;
+                // RFC 8445 6.1.1: the offerer controls, unless it is lite
+                _options.Ice.Role = _options.Ice.Lite ? IceRole.Controlled : IceRole.Controlling;
+                CreateAgent();
+            }
+            var candidates = await _agent.GatherCandidatesAsync(cancellationToken).ConfigureAwait(false);
+            LocalDescription = CreateOffer(candidates);
+            return LocalDescription.ToString();
+        }
+
+        private SessionDescription CreateOffer(IReadOnlyList<IceCandidate> candidates)
+        {
+            var offer = new SessionDescription();
+            offer.Lines.Add(new SdpLine('v', "0"));
+            offer.Lines.Add(new SdpLine('o', $"- {_sessionId} {_sessionVersion.ToString(CultureInfo.InvariantCulture)} IN IP4 127.0.0.1"));
+            offer.Lines.Add(new SdpLine('s', "-"));
+            offer.Lines.Add(new SdpLine('t', "0 0"));
+            if (_agent.IsLite)
+                offer.Lines.Add(SdpLine.Attribute("ice-lite"));
+            List<MediaTrack> tracks;
+            lock (_sync)
+                tracks = _tracks.ToList();
+            offer.Lines.Add(SdpLine.Attribute("group", "BUNDLE " + string.Join(" ", tracks.Select(t => t.Mid))));
+            offer.Lines.Add(SdpLine.Attribute("msid-semantic", " WMS " + _streamId));
+
+            bool first = true;
+            foreach (var track in tracks)
+            {
+                var description = new MediaDescription { Kind = track.Kind, Port = 9, Protocol = "UDP/TLS/RTP/SAVPF" };
+                description.FormatIds.AddRange(track.Formats.Select(f => f.PayloadType.ToString(CultureInfo.InvariantCulture)));
+                description.Lines.Add(new SdpLine('c', "IN IP4 0.0.0.0"));
+                description.Lines.Add(SdpLine.Attribute("rtcp", "9 IN IP4 0.0.0.0"));
+                description.Lines.Add(SdpLine.Attribute("ice-ufrag", _agent.LocalUfrag));
+                description.Lines.Add(SdpLine.Attribute("ice-pwd", _agent.LocalPassword));
+                description.Lines.Add(SdpLine.Attribute("ice-options", "trickle"));
+                description.Lines.Add(SdpLine.Attribute("fingerprint", "sha-256 " + LocalFingerprint));
+                description.Lines.Add(SdpLine.Attribute("setup", "actpass"));
+                description.Lines.Add(SdpLine.Attribute("mid", track.Mid));
+                description.Lines.Add(SdpLine.Attribute("msid", _streamId + " " + track.Id));
+                description.Lines.Add(SdpLine.Attribute("sendonly"));
+                description.Lines.Add(SdpLine.Attribute("rtcp-mux"));
+
+                foreach (var format in track.Formats)
+                {
+                    string id = format.PayloadType.ToString(CultureInfo.InvariantCulture);
+                    string channels = format.Channels > 1 ? "/" + format.Channels.ToString(CultureInfo.InvariantCulture) : "";
+                    description.Lines.Add(SdpLine.Attribute("rtpmap", $"{id} {format.Name}/{format.ClockRate.ToString(CultureInfo.InvariantCulture)}{channels}"));
+                    var feedback = format.Feedback.Count > 0 || track.Kind != "video" ? (IEnumerable<string>)format.Feedback : new[] { "nack", "nack pli", "ccm fir" };
+                    foreach (string type in feedback)
+                        description.Lines.Add(SdpLine.Attribute("rtcp-fb", id + " " + type));
+                    if (!string.IsNullOrEmpty(format.Parameters))
+                        description.Lines.Add(SdpLine.Attribute("fmtp", id + " " + format.Parameters));
+                }
+                // its source, and the stream and track it is of (RFC 5576, RFC 8830)
+                string ssrc = track.LocalSsrc.ToString(CultureInfo.InvariantCulture);
+                description.Lines.Add(SdpLine.Attribute("ssrc", ssrc + " cname:" + _cname));
+                description.Lines.Add(SdpLine.Attribute("ssrc", ssrc + " msid:" + _streamId + " " + track.Id));
+
+                // the candidates of the one transport, in its first media description, gathered all
+                if (first)
+                {
+                    foreach (var candidate in candidates)
+                        description.Lines.Add(SdpLine.Attribute("candidate", candidate.ToString().Substring("candidate:".Length)));
+                    description.Lines.Add(SdpLine.Attribute("end-of-candidates"));
+                    first = false;
+                }
+                offer.Media.Add(description);
+            }
+            return offer;
+        }
+
+        /// <summary>
+        /// The peer's answer to the offer: its ICE credentials, candidates and fingerprint; the DTLS role it leaves this one of
+        /// (RFC 8842 5.3: of "active", the server; of "passive", the client); of each track, the formats it took, or that it
+        /// rejected it. ICE begins.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">Of a connection that did not offer, or that has its answer already.</exception>
+        /// <exception cref="NotSupportedException">Of an answer that takes none of the tracks, or of a lite answer to a lite offer.</exception>
+        public void SetAnswer(string answer)
+        {
+            if (_closed)
+                throw new ObjectDisposedException(nameof(PeerConnection));
+            if (!_isOfferer || LocalDescription == null)
+                throw new InvalidOperationException("Of no offer: CreateOfferAsync first.");
+            if (RemoteDescription != null)
+                throw new InvalidOperationException("The answer is set already.");
+
+            var remote = SessionDescription.Parse(answer);
+            var transport = remote.Media.FirstOrDefault(m => m.Port != 0) ?? throw new NotSupportedException("The answer rejects every track.");
+            string ufrag = remote.GetAttribute(transport, "ice-ufrag");
+            string password = remote.GetAttribute(transport, "ice-pwd");
+            string fingerprint = remote.GetAttribute(transport, "fingerprint");
+            if (ufrag == null || password == null || fingerprint == null)
+                throw new ArgumentException("The answer has no ICE credentials, or no fingerprint.", nameof(answer));
+            int space = fingerprint.IndexOf(' ');
+            _remoteFingerprintAlgorithm = fingerprint.Substring(0, space).Trim();
+            _remoteFingerprint = fingerprint.Substring(space + 1).Trim().ToUpperInvariant();
+            // an answer of no "setup" is of the default of an actpass offer's answerer: "active" (RFC 8842 5.2)
+            _isDtlsClient = remote.GetAttribute(transport, "setup") == "passive";
+
+            bool remoteLite = remote.HasAttribute("ice-lite");
+            if (remoteLite && _agent.IsLite)
+                throw new NotSupportedException("The answerer is ICE lite, and so is this offerer: neither would check a pair.");
+
+            // of each track, the media description of its mid, or of its place
+            List<MediaTrack> tracks;
+            lock (_sync)
+                tracks = _tracks.ToList();
+            int accepted = 0;
+            for (int i = 0; i < tracks.Count; i++)
+            {
+                var track = tracks[i];
+                var media = remote.Media.FirstOrDefault(m => m.Mid == track.Mid) ?? (i < remote.Media.Count ? remote.Media[i] : null);
+                string direction = media?.GetDirection(remote);
+                var taken = media == null || media.Port == 0 || (direction != "recvonly" && direction != "sendrecv")
+                    ? new List<RtpFormat>()
+                    : media.GetFormats().Where(f => track.Formats.Any(o => o.PayloadType == f.PayloadType)).ToList();
+                if (taken.Count == 0)
+                {
+                    track.IsRejected = true;
+                    Trace($"The answer rejects {track.Kind} {track.Mid}");
+                    continue;
+                }
+                track.Formats = taken;
+                accepted++;
+            }
+            if (accepted == 0)
+                throw new NotSupportedException("The answer rejects every track.");
+
+            RemoteDescription = remote;
+            _agent.SetRemoteLite(remoteLite);
+            _agent.SetRemoteCredentials(ufrag, password);
+            AddRemoteCandidates(remote);
+            List<string> pending;
+            lock (_sync)
+            {
+                pending = _pendingCandidates.ToList();
+                _pendingCandidates.Clear();
+            }
+            foreach (string candidate in pending)
+                _agent.AddRemoteCandidate(candidate);
+            _agent.Start();
+            SetState(PeerConnectionState.Connecting);
+        }
+
         #endregion // Offer and answer
 
         #region DTLS
@@ -527,7 +787,7 @@ namespace SharpWebRTC
             }
             _dtlsTransport = transport;
 
-            _reportTimer = new Timer(_ => SendReceiverReport(), null, _options.ReceiverReportInterval, _options.ReceiverReportInterval);
+            _reportTimer = new Timer(_ => SendReports(), null, _options.ReportInterval, _options.ReportInterval);
             SetState(PeerConnectionState.Connected);
 
             // what comes of DTLS after the handshake: retransmissions of its end, and the peer's close_notify
@@ -617,7 +877,9 @@ namespace SharpWebRTC
                             statistics.RecordSenderReportArrival(report.CompactNtp);
                     }
                 }
-                RtcpPacketReceived?.Invoke(this, new RtcpPacketEventArgs(buffer, length, reports, arrival));
+                var blocks = RtcpUtils.ReadReportBlocks(buffer.AsSpan(0, length));
+                OnFeedback(buffer, length);
+                RtcpPacketReceived?.Invoke(this, new RtcpPacketEventArgs(buffer, length, reports, blocks, arrival));
             }
             else
             {
@@ -651,28 +913,167 @@ namespace SharpWebRTC
             }
         }
 
+        // of the tracks that send: a NACK answered of the packets kept, a PLI or FIR told of (RFC 4585 6.2.1, 6.3.1; RFC 5104 4.3.1)
+        private void OnFeedback(byte[] buffer, int length)
+        {
+            foreach (var (at, size) in RtcpUtils.SplitCompoundPacket(buffer.AsSpan(0, length)))
+            {
+                if (size < 12)
+                    continue;
+                int type = buffer[at + 1];
+                int format = buffer[at] & 0x1F;
+                uint mediaSsrc = BinaryPrimitives.ReadUInt32BigEndian(buffer.AsSpan(at + 8));
+                if (type == PacketType.PayloadFeedback && format == 1)
+                {
+                    RequestedKeyFrame(mediaSsrc);
+                }
+                else if (type == PacketType.PayloadFeedback && format == 4)
+                {
+                    // a Full Intra Request: of each of its entries, the source it asks of
+                    for (int entry = at + 12; entry + 8 <= at + size; entry += 8)
+                        RequestedKeyFrame(BinaryPrimitives.ReadUInt32BigEndian(buffer.AsSpan(entry)));
+                }
+                else if (type == PacketType.TransportFeedback && format == 1)
+                {
+                    // a generic NACK: of each entry, a packet's sequence number, and a bit of each of the 16 after it
+                    var track = SendingTrackOf(mediaSsrc);
+                    if (track == null)
+                        continue;
+                    for (int entry = at + 12; entry + 4 <= at + size; entry += 4)
+                    {
+                        ushort sequence = BinaryPrimitives.ReadUInt16BigEndian(buffer.AsSpan(entry));
+                        ushort following = BinaryPrimitives.ReadUInt16BigEndian(buffer.AsSpan(entry + 2));
+                        Retransmit(track, sequence);
+                        for (int bit = 0; bit < 16; bit++)
+                        {
+                            if ((following & (1 << bit)) != 0)
+                                Retransmit(track, unchecked((ushort)(sequence + bit + 1)));
+                        }
+                    }
+                }
+            }
+        }
+
+        private MediaTrack SendingTrackOf(uint ssrc)
+        {
+            lock (_sync)
+            {
+                foreach (var track in _tracks)
+                {
+                    if (track.Sender != null && track.Sender.Ssrc == ssrc)
+                        return track;
+                }
+                return null;
+            }
+        }
+
+        private void RequestedKeyFrame(uint ssrc)
+        {
+            var track = SendingTrackOf(ssrc);
+            if (track != null && !track.IsRejected)
+                KeyFrameRequested?.Invoke(this, track);
+        }
+
+        // the packet as it went, protected as it was: of the same index of SRTP, the same bytes
+        private void Retransmit(MediaTrack track, ushort sequence)
+        {
+            var sender = track.Sender;
+            lock (sender)
+            {
+                if (sender.TryGet(sequence, out byte[] packet, out int length))
+                    _agent.Send(packet, 0, length);
+            }
+        }
+
         #endregion // Receiving
 
         #region Sending
 
-        private bool SendRtcp(byte[] packet)
+        private const int RtpHeaderLength = 12;
+
+        /// <summary>
+        /// Sends a payload of a track: of an RTP header of its source, of its next sequence number, the timestamp, marker and
+        /// payload type given - one of the formats the answer took - protected by SRTP into a buffer of a pool. False of none
+        /// sent: of no DTLS keys yet, of a track rejected, of a payload type not taken, or of the connection ended. The
+        /// payload is the caller's again once it returns.
+        /// </summary>
+        public bool SendRtp(MediaTrack track, ReadOnlySpan<byte> payload, uint timestamp, bool marker, int payloadType)
+        {
+            if (track == null)
+                throw new ArgumentNullException(nameof(track));
+            var sender = track.Sender ?? throw new ArgumentException("Of a track that receives: only one added to send, sends.", nameof(track));
+            var srtp = _srtp;
+            if (srtp == null || _closed || track.IsRejected || State == PeerConnectionState.Failed)
+                return false;
+            var format = track.GetFormat(payloadType);
+            if (format == null)
+                return false;
+
+            int length = RtpHeaderLength + payload.Length;
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(srtp.CalculateRequiredSrtpPayloadLength(length));
+            try
+            {
+                // numbered and protected in one order, as SRTP's index of the source follows its sequence numbers
+                lock (sender)
+                {
+                    ushort sequence = sender.NextSequence;
+                    var header = buffer.AsSpan(0, RtpHeaderLength);
+                    header[0] = 0x80;
+                    header[1] = (byte)((marker ? 0x80 : 0) | (payloadType & 0x7F));
+                    BinaryPrimitives.WriteUInt16BigEndian(header.Slice(2), sequence);
+                    BinaryPrimitives.WriteUInt32BigEndian(header.Slice(4), timestamp);
+                    BinaryPrimitives.WriteUInt32BigEndian(header.Slice(8), sender.Ssrc);
+                    payload.CopyTo(buffer.AsSpan(RtpHeaderLength));
+                    if (srtp.ProtectRtp(buffer, length, out int protectedLength) != 0)
+                        return false;
+                    sender.NextSequence = unchecked((ushort)(sequence + 1));
+                    sender.Sent(timestamp, payload.Length, format.ClockRate);
+                    sender.Remember(sequence, buffer, protectedLength);
+                    if (DropOutgoing?.Invoke(sequence) == true)
+                        return true;
+                    return _agent.Send(buffer, 0, protectedLength);
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
+        }
+
+        /// <inheritdoc cref="SendRtp(MediaTrack, ReadOnlySpan{byte}, uint, bool, int)"/>
+        public bool SendRtp(MediaTrack track, byte[] payload, int offset, int count, uint timestamp, bool marker, int payloadType)
+            => SendRtp(track, new ReadOnlySpan<byte>(payload, offset, count), timestamp, marker, payloadType);
+
+        // of the tests: a packet sent as lost, of its sequence number, to have the peer ask for it again
+        internal Func<ushort, bool> DropOutgoing { get; set; }
+
+        internal bool SendRtcp(ReadOnlySpan<byte> packet)
         {
             var srtp = _srtp;
             if (srtp == null || _closed)
                 return false;
-            byte[] buffer = new byte[srtp.CalculateRequiredSrtcpPayloadLength(packet.Length)];
-            Buffer.BlockCopy(packet, 0, buffer, 0, packet.Length);
-            if (srtp.ProtectRtcp(buffer, packet.Length, out int length) != 0)
-                return false;
-            return _agent.Send(buffer, 0, length);
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(srtp.CalculateRequiredSrtcpPayloadLength(packet.Length));
+            try
+            {
+                packet.CopyTo(buffer);
+                if (srtp.ProtectRtcp(buffer, packet.Length, out int length) != 0)
+                    return false;
+                return _agent.Send(buffer, 0, length);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
         }
 
-        private void SendReceiverReport()
+        // of each track that sent, a sender report and its CNAME; of none, a receiver report; the blocks of the sources received
+        // in the first of them (RFC 3550 6.1, 6.4)
+        private void SendReports()
         {
             try
             {
-                // a block of each source that sent something, and the CNAME a compound packet carries (RFC 3550 6.1)
-                var receiverReport = new ReceiverReport { Ssrc = _ssrc };
+                var blocks = new List<ReportBlock>();
+                List<MediaTrack> sending;
                 lock (_sync)
                 {
                     foreach (var source in _statistics)
@@ -681,14 +1082,57 @@ namespace SharpWebRTC
                         if (!block.HasData)
                             continue;
                         block.Ssrc = source.Key;
-                        receiverReport.Reports.Add(block);
+                        blocks.Add(block);
                     }
+                    sending = _tracks.Where(t => t.Sender != null && !t.IsRejected).ToList();
                 }
-                SendRtcp(RtcpUtils.CreateCompoundPacket(RtcpUtils.CreateReceiverReport(receiverReport), RtcpUtils.CreateSourceDescription(_ssrc, _cname)));
+
+                bool reported = false;
+                foreach (var track in sending)
+                {
+                    var sender = track.Sender;
+                    SenderReport report;
+                    lock (sender)
+                    {
+                        if (!sender.HasSent)
+                            continue;
+                        report = new SenderReport
+                        {
+                            Ssrc = sender.Ssrc,
+                            NtpTimestamp = SenderReport.ToNtpTimestamp(DateTime.UtcNow),
+                            RtpTimestamp = sender.TimestampNow(),
+                            PacketCount = sender.PacketCount,
+                            OctetCount = sender.OctetCount,
+                        };
+                    }
+                    if (!reported)
+                        report.Reports.AddRange(blocks.Take(RtcpUtils.MaxReportBlocks));
+                    reported = true;
+                    SendRtcp(RtcpUtils.CreateCompoundPacket(RtcpUtils.CreateSenderReport(report), RtcpUtils.CreateSourceDescription(sender.Ssrc, _cname)));
+                }
+                if (!reported)
+                {
+                    var receiverReport = new ReceiverReport { Ssrc = _ssrc };
+                    receiverReport.Reports.AddRange(blocks.Take(RtcpUtils.MaxReportBlocks));
+                    SendRtcp(RtcpUtils.CreateCompoundPacket(RtcpUtils.CreateReceiverReport(receiverReport), RtcpUtils.CreateSourceDescription(_ssrc, _cname)));
+                }
             }
             catch (Exception ex)
             {
-                Trace($"Receiver report failed: {ex.Message}");
+                Trace($"Report failed: {ex.Message}");
+            }
+        }
+
+        // of each track that sent, its BYE (RFC 3550 6.6), in a compound packet that begins of a report as each does
+        private void SendGoodbyes()
+        {
+            List<MediaTrack> sending;
+            lock (_sync)
+                sending = _tracks.Where(t => t.Sender != null && t.Sender.HasSent).ToList();
+            foreach (var track in sending)
+            {
+                uint ssrc = track.Sender.Ssrc;
+                SendRtcp(RtcpUtils.CreateCompoundPacket(RtcpUtils.CreateReceiverReport(new ReceiverReport { Ssrc = ssrc }), RtcpUtils.CreateGoodbye(ssrc)));
             }
         }
 
@@ -721,8 +1165,15 @@ namespace SharpWebRTC
         {
             if (_closed)
                 return;
-            _closed = true;
             _reportTimer?.Dispose();
+            try
+            {
+                SendGoodbyes();
+            }
+            catch (Exception)
+            {
+            }
+            _closed = true;
             try
             {
                 // its close_notify, which ends the session at the peer

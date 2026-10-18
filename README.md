@@ -1,5 +1,5 @@
 # SharpWebRTC
-A WebRTC peer connection written in C#, netstandard2.0 and NET10 without any native dependencies: it answers an offer to receive its audio and video.
+A WebRTC peer connection written in C#, netstandard2.0 and NET10 without any native dependencies, of either side: a client that answers an offer to receive its audio and video, or a server that offers its own to send them.
 
 Built of:
 1. [SharpICE](https://github.com/jimm98y/SharpICE) - ICE [RFC8445](https://www.rfc-editor.org/rfc/rfc8445) and STUN [RFC8489](https://www.rfc-editor.org/rfc/rfc8489)
@@ -14,6 +14,16 @@ What it does:
 1. DTLS, RTP and RTCP told apart on the ICE transport [RFC7983](https://www.rfc-editor.org/rfc/rfc7983), their SRTP undone
 1. Receiver reports [RFC3550](https://www.rfc-editor.org/rfc/rfc3550) back to the sender, and Picture Loss Indications [RFC4585](https://www.rfc-editor.org/rfc/rfc4585) on request
 
+And of a server, that sends:
+1. Send-only tracks offered, of the formats given, each of its own source: "a=ssrc" and "a=msid" [RFC8830](https://www.rfc-editor.org/rfc/rfc8830), "nack", "nack pli" and "ccm fir" of video; the offer of all its candidates, DTLS "actpass"
+1. The answer's formats taken, the tracks it rejects told of; DTLS as the role the answer leaves
+1. RTP of the payloads given: its header written, protected by SRTP in a buffer of a pool
+1. Sender reports [RFC3550](https://www.rfc-editor.org/rfc/rfc3550) of each track, the receiver's report blocks read, and a BYE as it closes
+1. NACKs [RFC4585](https://www.rfc-editor.org/rfc/rfc4585) answered of the packets last sent, as they went; Picture Loss Indications and Full Intra Requests [RFC5104](https://www.rfc-editor.org/rfc/rfc5104) told of as a key frame requested
+
+Tried against Chrome, Edge and Firefox (of OpenH264), which receive its H.264 and PCMU, and recover what is lost of its NACKs.
+
+A client, that receives:
 ```cs
 var connection = new PeerConnection();
 connection.RtpPacketReceived += (s, e) => { /* e.Track, e.Format, the RTP packet of e.Buffer, e.Offset, e.Count */ };
@@ -23,4 +33,18 @@ string answer = await connection.CreateAnswerAsync(offer);
 connection.AddRemoteCandidate(candidate);
 // a new offer of the offerer's ICE restart: the answer of the new credentials
 string again = await connection.CreateAnswerAsync(newOffer);
+```
+
+A server, that sends:
+```cs
+var connection = new PeerConnection();
+var video = connection.AddTrack("video", new RtpFormat { PayloadType = 102, Name = "H264", ClockRate = 90000, Parameters = "packetization-mode=1;profile-level-id=42e01f" });
+var audio = connection.AddTrack("audio", new RtpFormat { PayloadType = 111, Name = "opus", ClockRate = 48000, Channels = 2 });
+connection.KeyFrameRequested += (s, track) => { /* a key frame of the track next */ };
+string offer = await connection.CreateOfferAsync();
+// the offer to the peer; its answer, and its trickled candidates:
+connection.SetAnswer(answer);
+connection.AddRemoteCandidate(candidate);
+// once connected, each payload of its RTP timestamp, its marker and its payload type
+connection.SendRtp(video, payload, timestamp, marker, 102);
 ```
