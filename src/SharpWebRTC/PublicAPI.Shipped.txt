@@ -1,0 +1,139 @@
+SharpWebRTC.IceDatagramTransport
+SharpWebRTC.IceDatagramTransport.Close() -> void
+SharpWebRTC.IceDatagramTransport.Enqueue(byte[] buffer, int offset, int count) -> void
+SharpWebRTC.IceDatagramTransport.GetReceiveLimit() -> int
+SharpWebRTC.IceDatagramTransport.GetSendLimit() -> int
+SharpWebRTC.IceDatagramTransport.IceDatagramTransport(SharpICE.IceAgent agent) -> void
+SharpWebRTC.IceDatagramTransport.Receive(System.Span<byte> buffer, int waitMillis) -> int
+SharpWebRTC.IceDatagramTransport.Receive(byte[] buf, int off, int len, int waitMillis) -> int
+SharpWebRTC.IceDatagramTransport.Send(System.ReadOnlySpan<byte> buffer) -> void
+SharpWebRTC.IceDatagramTransport.Send(byte[] buf, int off, int len) -> void
+SharpWebRTC.MediaTrack
+SharpWebRTC.MediaTrack.Formats.get -> System.Collections.Generic.IReadOnlyList<SharpWebRTC.SDP.RtpFormat>
+SharpWebRTC.MediaTrack.GetFormat(int payloadType) -> SharpWebRTC.SDP.RtpFormat
+SharpWebRTC.MediaTrack.IsRejected.get -> bool
+SharpWebRTC.MediaTrack.IsSending.get -> bool
+SharpWebRTC.MediaTrack.Kind.get -> string
+SharpWebRTC.MediaTrack.LocalSsrc.get -> uint
+SharpWebRTC.MediaTrack.Mid.get -> string
+SharpWebRTC.MediaTrack.Ssrcs.get -> System.Collections.Generic.IReadOnlyList<uint>
+SharpWebRTC.PeerConnection
+SharpWebRTC.PeerConnection.AddRemoteCandidate(string candidate) -> bool
+SharpWebRTC.PeerConnection.AddTrack(string kind, params SharpWebRTC.SDP.RtpFormat[] formats) -> SharpWebRTC.MediaTrack
+SharpWebRTC.PeerConnection.Close() -> void
+SharpWebRTC.PeerConnection.CreateAnswerAsync(string offer, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string>
+SharpWebRTC.PeerConnection.CreateOfferAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string>
+SharpWebRTC.PeerConnection.Dispose() -> void
+SharpWebRTC.PeerConnection.IceAgent.get -> SharpICE.IceAgent
+SharpWebRTC.PeerConnection.KeyFrameRequested -> System.EventHandler<SharpWebRTC.MediaTrack>
+SharpWebRTC.PeerConnection.LocalCandidate -> System.EventHandler<SharpICE.IceCandidate>
+SharpWebRTC.PeerConnection.LocalDescription.get -> SharpWebRTC.SDP.SessionDescription
+SharpWebRTC.PeerConnection.LocalFingerprint.get -> string
+SharpWebRTC.PeerConnection.PeerConnection(SharpWebRTC.PeerConnectionOptions options = null) -> void
+SharpWebRTC.PeerConnection.RemoteDescription.get -> SharpWebRTC.SDP.SessionDescription
+SharpWebRTC.PeerConnection.RequestKeyFrame(SharpWebRTC.MediaTrack track) -> bool
+SharpWebRTC.PeerConnection.RtcpPacketReceived -> System.EventHandler<SharpWebRTC.RtcpPacketEventArgs>
+SharpWebRTC.PeerConnection.RtpPacketReceived -> System.EventHandler<SharpWebRTC.RtpPacketEventArgs>
+SharpWebRTC.PeerConnection.SendRtp(SharpWebRTC.MediaTrack track, System.ReadOnlySpan<byte> payload, uint timestamp, bool marker, int payloadType) -> bool
+SharpWebRTC.PeerConnection.SendRtp(SharpWebRTC.MediaTrack track, byte[] payload, int offset, int count, uint timestamp, bool marker, int payloadType) -> bool
+SharpWebRTC.PeerConnection.SetAnswer(string answer) -> void
+SharpWebRTC.PeerConnection.State.get -> SharpWebRTC.PeerConnectionState
+SharpWebRTC.PeerConnection.StateChanged -> System.EventHandler<SharpWebRTC.PeerConnectionState>
+SharpWebRTC.PeerConnection.Tracks.get -> System.Collections.Generic.IReadOnlyList<SharpWebRTC.MediaTrack>
+SharpWebRTC.PeerConnectionOptions
+SharpWebRTC.PeerConnectionOptions.AcceptFormat.get -> System.Func<string, SharpWebRTC.SDP.RtpFormat, bool>
+SharpWebRTC.PeerConnectionOptions.AcceptFormat.set -> void
+SharpWebRTC.PeerConnectionOptions.Ice.get -> SharpICE.IceAgentOptions
+SharpWebRTC.PeerConnectionOptions.Ice.set -> void
+SharpWebRTC.PeerConnectionOptions.MaxRetransmissionsPerSecond.get -> int
+SharpWebRTC.PeerConnectionOptions.MaxRetransmissionsPerSecond.set -> void
+SharpWebRTC.PeerConnectionOptions.PeerConnectionOptions() -> void
+SharpWebRTC.PeerConnectionOptions.ReportInterval.get -> System.TimeSpan
+SharpWebRTC.PeerConnectionOptions.ReportInterval.set -> void
+SharpWebRTC.PeerConnectionOptions.RetransmissionHistory.get -> int
+SharpWebRTC.PeerConnectionOptions.RetransmissionHistory.set -> void
+SharpWebRTC.PeerConnectionOptions.Trace.get -> System.Action<string>
+SharpWebRTC.PeerConnectionOptions.Trace.set -> void
+SharpWebRTC.PeerConnectionState
+SharpWebRTC.PeerConnectionState.Closed = 5 -> SharpWebRTC.PeerConnectionState
+SharpWebRTC.PeerConnectionState.Connected = 2 -> SharpWebRTC.PeerConnectionState
+SharpWebRTC.PeerConnectionState.Connecting = 1 -> SharpWebRTC.PeerConnectionState
+SharpWebRTC.PeerConnectionState.Disconnected = 3 -> SharpWebRTC.PeerConnectionState
+SharpWebRTC.PeerConnectionState.Failed = 4 -> SharpWebRTC.PeerConnectionState
+SharpWebRTC.PeerConnectionState.New = 0 -> SharpWebRTC.PeerConnectionState
+SharpWebRTC.RtcpPacketEventArgs
+SharpWebRTC.RtcpPacketEventArgs.Arrival.get -> System.DateTime
+SharpWebRTC.RtcpPacketEventArgs.Buffer.get -> byte[]
+SharpWebRTC.RtcpPacketEventArgs.Count.get -> int
+SharpWebRTC.RtcpPacketEventArgs.Offset.get -> int
+SharpWebRTC.RtcpPacketEventArgs.ReportBlocks.get -> System.Collections.Generic.IReadOnlyList<(uint Reporter, SharpRTCP.ReportBlock Block)>
+SharpWebRTC.RtcpPacketEventArgs.SenderReports.get -> System.Collections.Generic.IReadOnlyList<SharpRTCP.SenderReport>
+SharpWebRTC.RtpPacketEventArgs
+SharpWebRTC.RtpPacketEventArgs.Arrival.get -> System.DateTime
+SharpWebRTC.RtpPacketEventArgs.Buffer.get -> byte[]
+SharpWebRTC.RtpPacketEventArgs.Count.get -> int
+SharpWebRTC.RtpPacketEventArgs.Format.get -> SharpWebRTC.SDP.RtpFormat
+SharpWebRTC.RtpPacketEventArgs.Marker.get -> bool
+SharpWebRTC.RtpPacketEventArgs.Offset.get -> int
+SharpWebRTC.RtpPacketEventArgs.PayloadType.get -> int
+SharpWebRTC.RtpPacketEventArgs.SequenceNumber.get -> ushort
+SharpWebRTC.RtpPacketEventArgs.Ssrc.get -> uint
+SharpWebRTC.RtpPacketEventArgs.Timestamp.get -> uint
+SharpWebRTC.RtpPacketEventArgs.Track.get -> SharpWebRTC.MediaTrack
+SharpWebRTC.SDP.MediaDescription
+SharpWebRTC.SDP.MediaDescription.FormatIds.get -> System.Collections.Generic.List<string>
+SharpWebRTC.SDP.MediaDescription.GetAttribute(string name) -> string
+SharpWebRTC.SDP.MediaDescription.GetAttributes(string name) -> System.Collections.Generic.IEnumerable<string>
+SharpWebRTC.SDP.MediaDescription.GetDirection(SharpWebRTC.SDP.SessionDescription session) -> string
+SharpWebRTC.SDP.MediaDescription.GetFormats() -> System.Collections.Generic.List<SharpWebRTC.SDP.RtpFormat>
+SharpWebRTC.SDP.MediaDescription.HasAttribute(string name) -> bool
+SharpWebRTC.SDP.MediaDescription.Kind.get -> string
+SharpWebRTC.SDP.MediaDescription.Kind.set -> void
+SharpWebRTC.SDP.MediaDescription.Lines.get -> System.Collections.Generic.List<SharpWebRTC.SDP.SdpLine>
+SharpWebRTC.SDP.MediaDescription.MediaDescription() -> void
+SharpWebRTC.SDP.MediaDescription.Mid.get -> string
+SharpWebRTC.SDP.MediaDescription.Port.get -> int
+SharpWebRTC.SDP.MediaDescription.Port.set -> void
+SharpWebRTC.SDP.MediaDescription.Protocol.get -> string
+SharpWebRTC.SDP.MediaDescription.Protocol.set -> void
+SharpWebRTC.SDP.MediaDescription.WriteTo(System.Text.StringBuilder sb) -> void
+SharpWebRTC.SDP.RtpFormat
+SharpWebRTC.SDP.RtpFormat.Channels.get -> int
+SharpWebRTC.SDP.RtpFormat.Channels.set -> void
+SharpWebRTC.SDP.RtpFormat.ClockRate.get -> int
+SharpWebRTC.SDP.RtpFormat.ClockRate.set -> void
+SharpWebRTC.SDP.RtpFormat.Feedback.get -> System.Collections.Generic.List<string>
+SharpWebRTC.SDP.RtpFormat.GetParameters() -> System.Collections.Generic.IDictionary<string, string>
+SharpWebRTC.SDP.RtpFormat.Name.get -> string
+SharpWebRTC.SDP.RtpFormat.Name.set -> void
+SharpWebRTC.SDP.RtpFormat.Parameters.get -> string
+SharpWebRTC.SDP.RtpFormat.Parameters.set -> void
+SharpWebRTC.SDP.RtpFormat.PayloadType.get -> int
+SharpWebRTC.SDP.RtpFormat.PayloadType.set -> void
+SharpWebRTC.SDP.RtpFormat.RtpFormat() -> void
+SharpWebRTC.SDP.SdpLine
+SharpWebRTC.SDP.SdpLine.AttributeName.get -> string
+SharpWebRTC.SDP.SdpLine.AttributeValue.get -> string
+SharpWebRTC.SDP.SdpLine.IsAttribute.get -> bool
+SharpWebRTC.SDP.SdpLine.SdpLine(char type, string value) -> void
+SharpWebRTC.SDP.SdpLine.Type.get -> char
+SharpWebRTC.SDP.SdpLine.Value.get -> string
+SharpWebRTC.SDP.SessionDescription
+SharpWebRTC.SDP.SessionDescription.BundleGroup.get -> System.Collections.Generic.IReadOnlyList<string>
+SharpWebRTC.SDP.SessionDescription.GetAttribute(SharpWebRTC.SDP.MediaDescription media, string name) -> string
+SharpWebRTC.SDP.SessionDescription.GetAttribute(string name) -> string
+SharpWebRTC.SDP.SessionDescription.HasAttribute(string name) -> bool
+SharpWebRTC.SDP.SessionDescription.Lines.get -> System.Collections.Generic.List<SharpWebRTC.SDP.SdpLine>
+SharpWebRTC.SDP.SessionDescription.Media.get -> System.Collections.Generic.List<SharpWebRTC.SDP.MediaDescription>
+SharpWebRTC.SDP.SessionDescription.SessionDescription() -> void
+const SharpWebRTC.IceDatagramTransport.Mtu = 1200 -> int
+const SharpWebRTC.SDP.SessionDescription.MaxLength = 1048576 -> int
+override SharpWebRTC.MediaTrack.ToString() -> string
+override SharpWebRTC.SDP.RtpFormat.ToString() -> string
+override SharpWebRTC.SDP.SdpLine.ToString() -> string
+override SharpWebRTC.SDP.SessionDescription.ToString() -> string
+static SharpWebRTC.IceDatagramTransport.IsDtls(byte firstByte) -> bool
+static SharpWebRTC.SDP.SdpLine.Attribute(string name, string value = null) -> SharpWebRTC.SDP.SdpLine
+static SharpWebRTC.SDP.SessionDescription.Parse(string sdp) -> SharpWebRTC.SDP.SessionDescription
+static readonly SharpWebRTC.PeerConnectionOptions.DefaultAudioCodecs -> string[]
+static readonly SharpWebRTC.PeerConnectionOptions.DefaultVideoCodecs -> string[]
