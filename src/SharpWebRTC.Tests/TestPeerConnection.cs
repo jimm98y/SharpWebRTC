@@ -70,8 +70,8 @@ namespace SharpWebRTC.Tests
 
             await Until(() => !senderReports.IsEmpty, "the sender report");
             var report = senderReports.Single();
-            Assert.AreEqual((offerer.VideoSsrc, 12000u, 5u), (report.Ssrc, report.RtpTimestamp, report.PacketCount));
-            Assert.IsTrue(Math.Abs((report.NtpTime - ntp).TotalMilliseconds) < 1);
+            Assert.AreEqual((offerer.VideoSsrc, 12000u, 5u), (report.SSRC, report.RTPTimestamp, report.PacketCount));
+            Assert.IsTrue(Math.Abs((report.NTPTime - ntp).TotalMilliseconds) < 1);
 
             // the receiver reports of the sources received, and a key frame asked for
             await Until(() => offerer.ReceiverReportSources.Contains(offerer.VideoSsrc), "a receiver report of the video");

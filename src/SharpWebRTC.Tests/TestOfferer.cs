@@ -32,7 +32,7 @@ namespace SharpWebRTC.Tests
         private readonly Certificate _certificate;
         private readonly AsymmetricKeyParameter _privateKey;
         private IceDatagramTransport _dtls;
-        private DtlsTransport _dtlsTransport;
+        private IDtlsTransport _dtlsTransport;
         private Thread _dtlsThread;
         private ISrtpContext _srtp;
         private string _answerFingerprint;
@@ -152,14 +152,14 @@ namespace SharpWebRTC.Tests
                 return;
             }
             var srtp = _srtp;
-            if (srtp == null || !RtcpUtils.IsRtcp(e.Buffer.AsSpan(e.Offset, e.Count)))
+            if (srtp == null || !RTCPUtilities.IsRTCP(e.Buffer.AsSpan(e.Offset, e.Count)))
                 return;
             byte[] packet = e.Buffer.Skip(e.Offset).Take(e.Count).ToArray();
             if (srtp.UnprotectRtcp(packet, packet.Length, out int length) != 0)
                 return;
-            foreach (var (reporter, block) in RtcpUtils.ReadReportBlocks(packet.AsSpan(0, length)))
-                ReceiverReportSources.Enqueue(block.Ssrc);
-            foreach (var (at, size) in RtcpUtils.SplitCompoundPacket(packet.AsSpan(0, length)))
+            foreach (var (reporter, block) in RTCPUtilities.ReadReportBlocks(packet.AsSpan(0, length)))
+                ReceiverReportSources.Enqueue(block.SSRC);
+            foreach (var (at, size) in RTCPUtilities.SplitCompoundPacket(packet.AsSpan(0, length)))
             {
                 // of a Picture Loss Indication: its type, of FMT 1, and the source it asks a key frame of
                 if (packet[at + 1] == PacketType.PayloadFeedback && (packet[at] & 0x1F) == 1 && size >= 12)

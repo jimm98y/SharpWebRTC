@@ -21,6 +21,7 @@
 
 using Org.BouncyCastle.Crypto;
 using Org.BouncyCastle.Tls;
+using SharpDTLS;
 using SharpSRTP.DTLSSRTP;
 
 namespace SharpWebRTC
@@ -31,12 +32,12 @@ namespace SharpWebRTC
     /// </summary>
     internal static class WebRtcProtectionProfiles
     {
-        public static int[] Get() => new[]
+        public static ushort[] Get() => new[]
         {
-            ExtendedSrtpProtectionProfile.SRTP_AEAD_AES_256_GCM,
-            ExtendedSrtpProtectionProfile.SRTP_AEAD_AES_128_GCM,
-            ExtendedSrtpProtectionProfile.SRTP_AES128_CM_HMAC_SHA1_80,
-            ExtendedSrtpProtectionProfile.SRTP_AES128_CM_HMAC_SHA1_32,
+            DtlsSrtp.SRTP_AEAD_AES_256_GCM,
+            DtlsSrtp.SRTP_AEAD_AES_128_GCM,
+            DtlsSrtp.SRTP_AES128_CM_HMAC_SHA1_80,
+            DtlsSrtp.SRTP_AES128_CM_HMAC_SHA1_32,
         };
     }
 
@@ -47,7 +48,7 @@ namespace SharpWebRTC
         {
         }
 
-        protected override int[] GetSupportedProtectionProfiles() => WebRtcProtectionProfiles.Get();
+        protected override ushort[] GetSupportedProtectionProfiles() => WebRtcProtectionProfiles.Get();
     }
 
     /// <summary>The DTLS-SRTP server of a WebRTC answerer that is "passive": of WebRTC's protection profiles, of no MKI (RFC 8827 6.5).</summary>
@@ -58,6 +59,6 @@ namespace SharpWebRTC
             ForceDisableMKI = true;
         }
 
-        protected override int[] GetSupportedProtectionProfiles() => WebRtcProtectionProfiles.Get();
+        protected override ushort[] GetSupportedProtectionProfiles() => WebRtcProtectionProfiles.Get();
     }
 }

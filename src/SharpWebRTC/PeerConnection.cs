@@ -238,7 +238,7 @@ namespace SharpWebRTC
 
         private IceAgent _agent;
         private IceDatagramTransport _dtls;
-        private DtlsTransport _dtlsTransport;
+        private IDtlsTransport _dtlsTransport;
         private ISrtpContext _srtp;
         private bool _isDtlsClient;
         private string _remoteFingerprintAlgorithm;
@@ -782,7 +782,7 @@ namespace SharpWebRTC
             };
 
             Trace($"DTLS handshake as the {(_isDtlsClient ? "client" : "server")}");
-            DtlsTransport transport = peer.DoHandshake(out string error, _dtls);
+            IDtlsTransport transport = peer.DoHandshake(out string error, _dtls);
             if (transport == null)
             {
                 if (!_closed)
@@ -878,20 +878,20 @@ namespace SharpWebRTC
             }
             DateTime arrival = DateTime.UtcNow;
 
-            if (RtcpUtils.IsRtcp(buffer.AsSpan(0, e.Count)))
+            if (RTCPUtilities.IsRTCP(buffer.AsSpan(0, e.Count)))
             {
                 if (srtp.UnprotectRtcp(buffer, e.Count, out int length) != 0)
                     return;
-                var reports = RtcpUtils.ReadSenderReports(buffer.AsSpan(0, length));
+                var reports = RTCPUtilities.ReadSenderReports(buffer.AsSpan(0, length));
                 lock (_sync)
                 {
                     foreach (var report in reports)
                     {
-                        if (_statistics.TryGetValue(report.Ssrc, out var statistics))
-                            statistics.RecordSenderReportArrival(report.CompactNtp);
+                        if (_statistics.TryGetValue(report.SSRC, out var statistics))
+                            statistics.RecordSenderReportArrival(report.CompactNTP);
                     }
                 }
-                var blocks = RtcpUtils.ReadReportBlocks(buffer.AsSpan(0, length));
+                var blocks = RTCPUtilities.ReadReportBlocks(buffer.AsSpan(0, length));
                 OnFeedback(buffer, length);
                 RtcpPacketReceived?.Invoke(this, new RtcpPacketEventArgs(buffer, length, reports, blocks, arrival));
             }
@@ -930,7 +930,7 @@ namespace SharpWebRTC
         // of the tracks that send: a NACK answered of the packets kept, a PLI or FIR told of (RFC 4585 6.2.1, 6.3.1; RFC 5104 4.3.1)
         private void OnFeedback(byte[] buffer, int length)
         {
-            foreach (var (at, size) in RtcpUtils.SplitCompoundPacket(buffer.AsSpan(0, length)))
+            foreach (var (at, size) in RTCPUtilities.SplitCompoundPacket(buffer.AsSpan(0, length)))
             {
                 if (size < 12)
                     continue;
@@ -1118,7 +1118,7 @@ namespace SharpWebRTC
                         ReportBlock block = source.Value.TakeReport();
                         if (!block.HasData)
                             continue;
-                        block.Ssrc = source.Key;
+                        block.SSRC = source.Key;
                         blocks.Add(block);
                     }
                     sending = _tracks.Where(t => t.Sender != null && !t.IsRejected).ToList();
@@ -1135,23 +1135,23 @@ namespace SharpWebRTC
                             continue;
                         report = new SenderReport
                         {
-                            Ssrc = sender.Ssrc,
-                            NtpTimestamp = SenderReport.ToNtpTimestamp(DateTime.UtcNow),
-                            RtpTimestamp = sender.TimestampNow(),
+                            SSRC = sender.Ssrc,
+                            NTPTimestamp = SenderReport.ToNTPTimestamp(DateTime.UtcNow),
+                            RTPTimestamp = sender.TimestampNow(),
                             PacketCount = sender.PacketCount,
                             OctetCount = sender.OctetCount,
                         };
                     }
                     if (!reported)
-                        report.Reports.AddRange(blocks.Take(RtcpUtils.MaxReportBlocks));
+                        report.Reports.AddRange(blocks.Take(RTCPUtilities.MaxReportBlocks));
                     reported = true;
-                    SendRtcp(RtcpUtils.CreateCompoundPacket(RtcpUtils.CreateSenderReport(report), RtcpUtils.CreateSourceDescription(sender.Ssrc, _cname)));
+                    SendRtcp(RTCPUtilities.CreateCompoundPacket(RTCPUtilities.CreateSenderReport(report), RTCPUtilities.CreateSourceDescription(sender.Ssrc, _cname)));
                 }
                 if (!reported)
                 {
-                    var receiverReport = new ReceiverReport { Ssrc = _ssrc };
-                    receiverReport.Reports.AddRange(blocks.Take(RtcpUtils.MaxReportBlocks));
-                    SendRtcp(RtcpUtils.CreateCompoundPacket(RtcpUtils.CreateReceiverReport(receiverReport), RtcpUtils.CreateSourceDescription(_ssrc, _cname)));
+                    var receiverReport = new ReceiverReport { SSRC = _ssrc };
+                    receiverReport.Reports.AddRange(blocks.Take(RTCPUtilities.MaxReportBlocks));
+                    SendRtcp(RTCPUtilities.CreateCompoundPacket(RTCPUtilities.CreateReceiverReport(receiverReport), RTCPUtilities.CreateSourceDescription(_ssrc, _cname)));
                 }
             }
             catch (Exception ex)
@@ -1169,7 +1169,7 @@ namespace SharpWebRTC
             foreach (var track in sending)
             {
                 uint ssrc = track.Sender.Ssrc;
-                SendRtcp(RtcpUtils.CreateCompoundPacket(RtcpUtils.CreateReceiverReport(new ReceiverReport { Ssrc = ssrc }), RtcpUtils.CreateGoodbye(ssrc)));
+                SendRtcp(RTCPUtilities.CreateCompoundPacket(RTCPUtilities.CreateReceiverReport(new ReceiverReport { SSRC = ssrc }), RTCPUtilities.CreateGoodbye(ssrc)));
             }
         }
 
@@ -1178,7 +1178,7 @@ namespace SharpWebRTC
         {
             bool sent = false;
             foreach (uint ssrc in track.Ssrcs)
-                sent |= SendRtcp(RtcpUtils.CreatePictureLossIndication(_ssrc, ssrc));
+                sent |= SendRtcp(RTCPUtilities.CreatePictureLossIndication(_ssrc, ssrc));
             return sent;
         }
 

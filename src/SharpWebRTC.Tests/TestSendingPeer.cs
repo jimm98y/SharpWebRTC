@@ -143,13 +143,13 @@ namespace SharpWebRTC.Tests
             for (int i = 0; i < 20; i++)
                 offerer.SendRtp(video, frame, (uint)(3000 * i), true, 96);
 
-            await Until(() => senderReports.Any(r => r.Ssrc == video.LocalSsrc && r.PacketCount == 20), "a sender report of the 20 packets");
-            var report = senderReports.Last(r => r.Ssrc == video.LocalSsrc);
+            await Until(() => senderReports.Any(r => r.SSRC == video.LocalSsrc && r.PacketCount == 20), "a sender report of the 20 packets");
+            var report = senderReports.Last(r => r.SSRC == video.LocalSsrc);
             Assert.AreEqual(20u * 500, report.OctetCount);
-            Assert.IsTrue(Math.Abs((report.NtpTime - DateTime.UtcNow).TotalSeconds) < 5, "of the wall clock");
-            Assert.IsTrue(report.RtpTimestamp >= 3000u * 19, "of the last timestamp sent, or after it");
+            Assert.IsTrue(Math.Abs((report.NTPTime - DateTime.UtcNow).TotalSeconds) < 5, "of the wall clock");
+            Assert.IsTrue(report.RTPTimestamp >= 3000u * 19, "of the last timestamp sent, or after it");
 
-            await Until(() => blocks.Any(b => b.Ssrc == video.LocalSsrc && b.LastSenderReport != 0), "a receiver report of the video, of the sender report");
+            await Until(() => blocks.Any(b => b.SSRC == video.LocalSsrc && b.LastSenderReport != 0), "a receiver report of the video, of the sender report");
         }
 
         [TestMethod]
@@ -177,7 +177,7 @@ namespace SharpWebRTC.Tests
             BinaryPrimitives.WriteUInt16BigEndian(fir.AsSpan(2), 4);
             BinaryPrimitives.WriteUInt32BigEndian(fir.AsSpan(4), 0x01020304);
             BinaryPrimitives.WriteUInt32BigEndian(fir.AsSpan(12), video.LocalSsrc);
-            Assert.IsTrue(answerer.SendRtcp(RtcpUtils.CreateCompoundPacket(RtcpUtils.CreateReceiverReport(new ReceiverReport { Ssrc = 0x01020304 }), fir)));
+            Assert.IsTrue(answerer.SendRtcp(RTCPUtilities.CreateCompoundPacket(RTCPUtilities.CreateReceiverReport(new ReceiverReport { SSRC = 0x01020304 }), fir)));
             await Until(() => requested.Count == 2, "the Full Intra Request");
         }
 
@@ -216,7 +216,7 @@ namespace SharpWebRTC.Tests
             BinaryPrimitives.WriteUInt32BigEndian(nack.AsSpan(8), video.LocalSsrc);
             BinaryPrimitives.WriteUInt16BigEndian(nack.AsSpan(12), (ushort)(first + 2));
             BinaryPrimitives.WriteUInt16BigEndian(nack.AsSpan(14), 0x0002);
-            Assert.IsTrue(answerer.SendRtcp(RtcpUtils.CreateCompoundPacket(RtcpUtils.CreateReceiverReport(new ReceiverReport { Ssrc = 0x01020304 }), nack)));
+            Assert.IsTrue(answerer.SendRtcp(RTCPUtilities.CreateCompoundPacket(RTCPUtilities.CreateReceiverReport(new ReceiverReport { SSRC = 0x01020304 }), nack)));
 
             await Until(() => sequences.Count == 6, "the two sent again");
             CollectionAssert.AreEquivalent(Enumerable.Range(0, 6).Select(i => (ushort)(first + i)).ToArray(), sequences.ToArray());
@@ -232,7 +232,7 @@ namespace SharpWebRTC.Tests
             var goodbyes = new ConcurrentQueue<uint>();
             answerer.RtcpPacketReceived += (s, e) =>
             {
-                foreach (var (at, size) in RtcpUtils.SplitCompoundPacket(e.Buffer.AsSpan(0, e.Count)))
+                foreach (var (at, size) in RTCPUtilities.SplitCompoundPacket(e.Buffer.AsSpan(0, e.Count)))
                 {
                     if (e.Buffer[at + 1] == PacketType.Goodbye)
                         goodbyes.Enqueue(BinaryPrimitives.ReadUInt32BigEndian(e.Buffer.AsSpan(at + 4)));
