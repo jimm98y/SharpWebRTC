@@ -7,7 +7,7 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SharpWebRTC", "SharpWebRTC\
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SharpICE", "..\..\SharpICE\src\SharpICE\SharpICE.csproj", "{C285BA5F-5CCF-4F39-BF3F-4DFE2F4BDD85}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SharpStun", "..\..\SharpICE\src\SharpStun\SharpStun.csproj", "{1CE5D0A4-0A96-4815-8CD7-89EAF4B88002}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SharpSTUN", "..\..\SharpICE\src\SharpSTUN\SharpSTUN.csproj", "{1CE5D0A4-0A96-4815-8CD7-89EAF4B88002}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SharpSRTP", "..\..\SharpSRTP\src\SharpSRTP\SharpSRTP.csproj", "{348221C1-8E71-4284-A6AB-4EAFD6C75ED9}"
 EndProject
@@ -15,7 +15,7 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SharpWebRTC.Tests", "SharpW
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Dependencies", "Dependencies", "{609F40C5-C560-40E6-76C7-691311A42DF0}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SharpTurn", "..\..\SharpICE\src\SharpTurn\SharpTurn.csproj", "{99A07537-4B55-9186-5A43-CD4F772EA9BB}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SharpTURN", "..\..\SharpICE\src\SharpTURN\SharpTURN.csproj", "{99A07537-4B55-9186-5A43-CD4F772EA9BB}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
