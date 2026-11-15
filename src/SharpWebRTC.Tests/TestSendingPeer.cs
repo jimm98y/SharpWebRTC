@@ -75,8 +75,12 @@ namespace SharpWebRTC.Tests
             Assert.AreEqual(0, a.GetFormats().Single().Feedback.Count, "of audio, no feedback");
             Assert.AreNotEqual(video.LocalSsrc, audio.LocalSsrc);
 
-            Assert.ThrowsExactly<InvalidOperationException>(() => offerer.AddTrack("video", new RtpFormat { PayloadType = 97, Name = "VP8", ClockRate = 90000 }), "no track after the offer");
-            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => offerer.CreateAnswerAsync("v=0"), "an offerer answers nothing");
+            // a track added while the offer is under way: of the next one
+            var later = offerer.AddTrack("video", new RtpFormat { PayloadType = 97, Name = "VP8", ClockRate = 90000 });
+            Assert.IsNull(later.Mid);
+            Assert.AreEqual(SignalingState.HaveLocalOffer, offerer.SignalingState);
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => offerer.CreateAnswerAsync("v=0"), "of its offer under way, it answers nothing");
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => offerer.CreateOfferAsync(), "nor offers again");
         }
 
         [TestMethod]

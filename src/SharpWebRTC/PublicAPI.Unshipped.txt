@@ -7,3 +7,14 @@ SharpWebRTC.MediaTrack.CurrentDirection.get -> SharpWebRTC.MediaDirection?
 SharpWebRTC.MediaTrack.Direction.get -> SharpWebRTC.MediaDirection
 SharpWebRTC.MediaTrack.IsReceiving.get -> bool
 SharpWebRTC.PeerConnection.AddTrack(string kind, SharpWebRTC.MediaDirection direction, params SharpWebRTC.SDP.RtpFormat[] formats) -> SharpWebRTC.MediaTrack
+SharpWebRTC.MediaTrack.Direction.set -> void
+SharpWebRTC.MediaTrack.IsStopped.get -> bool
+SharpWebRTC.MediaTrack.Stop() -> void
+SharpWebRTC.PeerConnection.NegotiationNeeded -> System.EventHandler
+SharpWebRTC.PeerConnection.SignalingState.get -> SharpWebRTC.SignalingState
+SharpWebRTC.PeerConnection.TrackAdded -> System.EventHandler<SharpWebRTC.MediaTrack>
+SharpWebRTC.SignalingState
+SharpWebRTC.SignalingState.Closed = 3 -> SharpWebRTC.SignalingState
+SharpWebRTC.SignalingState.HaveLocalOffer = 1 -> SharpWebRTC.SignalingState
+SharpWebRTC.SignalingState.HaveRemoteOffer = 2 -> SharpWebRTC.SignalingState
+SharpWebRTC.SignalingState.Stable = 0 -> SharpWebRTC.SignalingState

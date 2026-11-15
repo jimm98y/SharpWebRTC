@@ -1,6 +1,23 @@
 # Design: two-way media and renegotiation
 
-Status: proposed (2026-11-15). Data channels are out of scope.
+Status: steps 1–4 implemented (2026-11-16); rollback and glare (step 5) and the browser check
+(step 6) remain. Data channels are out of scope.
+
+Where the implementation differs from the design below:
+
+- **Concurrent calls throw rather than queue.** A second `CreateOfferAsync`, `CreateAnswerAsync`
+  or `SetAnswer` started while one is running throws `InvalidOperationException`.
+- **No offerer-side ICE restart yet.** `OfferOptions { IceRestart = true }` is not built. The
+  answerer still restarts ICE when the peer's offer has new credentials.
+- **Re-offers use the negotiated formats.** A track that was already negotiated re-offers the
+  formats agreed for it, so a codec dropped in an earlier answer is not offered again.
+- **`NegotiationNeeded` is raised on explicit changes only:** `AddTrack`, setting `Direction`, and
+  `Stop()`. It is also raised after an answer that left a local track without an m-line. It is
+  never raised before the first offer or answer.
+- **Rejected tracks are stopped.** A track the answer rejects is stopped for good (`IsStopped`), as
+  JSEP treats a port-0 m-line.
+- **`TrackAdded` comes after the call returns.** It is raised after the negotiation call has
+  released its guard, so a handler can offer straight away.
 
 ## Where it is today
 

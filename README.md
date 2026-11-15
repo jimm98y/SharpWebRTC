@@ -9,6 +9,7 @@ What it does:
 1. SDP offer and answer [RFC8829](https://www.rfc-editor.org/rfc/rfc8829): the media the offer sends, of the formats accepted, received; the rest rejected
 1. One transport for all media: BUNDLE [RFC9143](https://www.rfc-editor.org/rfc/rfc9143) and rtcp-mux [RFC5761](https://www.rfc-editor.org/rfc/rfc5761)
 1. Tracks of either direction - sendrecv, sendonly, recvonly - of either side: an answerer's tracks added before the offer take its media descriptions of their kind and formats, of the direction left of both
+1. Offers and answers after the first, of either side [RFC8829](https://www.rfc-editor.org/rfc/rfc8829): tracks added, stopped, or of another direction, each media description in its place, ICE and DTLS as they were; NegotiationNeeded and TrackAdded
 1. Each RTP packet of its track: of its source bound, of its MID header extension [RFC8285](https://www.rfc-editor.org/rfc/rfc8285), of the sources the offer signals [RFC5576](https://www.rfc-editor.org/rfc/rfc5576), or of a payload type of one track alone, as browsers share them across tracks
 1. ICE of the offer's: an offerer of ICE lite controlled, a lite answerer of its options saying "a=ice-lite", end-of-candidates of the offer or trickled [RFC8838](https://www.rfc-editor.org/rfc/rfc8838), candidates of TCP [RFC6544](https://www.rfc-editor.org/rfc/rfc6544) and of mDNS names
 1. ICE restart [RFC8445](https://www.rfc-editor.org/rfc/rfc8445): a new offer of new ICE credentials answered of the agent's new ones, the media and the DTLS association as they were

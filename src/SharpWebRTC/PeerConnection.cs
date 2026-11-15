@@ -61,6 +61,21 @@ namespace SharpWebRTC
         Inactive
     }
 
+    /// <summary>Where a connection's offer and answer are, as WebRTC's RTCSignalingState names them (RFC 8829 3.2).</summary>
+    public enum SignalingState
+    {
+        /// <summary>Of no offer under way: it may offer, or answer the peer's.</summary>
+        Stable,
+
+        /// <summary>Its offer is the peer's to answer: of <see cref="PeerConnection.SetAnswer"/>.</summary>
+        HaveLocalOffer,
+
+        /// <summary>The peer's first offer is being answered: of its candidates, gathered.</summary>
+        HaveRemoteOffer,
+
+        Closed
+    }
+
     /// <summary>
     /// A media description of the session, of either direction: one added - <see cref="PeerConnection.AddTrack(string, MediaDirection, RtpFormat[])"/> -
     /// that is offered, or that answers a media description of the peer's offer of its kind; or one the peer's offer made, that
@@ -73,10 +88,13 @@ namespace SharpWebRTC
             Kind = kind;
             Mid = mid;
             Formats = formats;
-            Direction = direction;
+            _direction = direction;
             Sender = sender;
             LocalFormats = localFormats;
         }
+
+        private volatile MediaDirection _direction;
+        private volatile bool _stopped;
 
         /// <summary>"audio" or "video".</summary>
         public string Kind { get; }
@@ -90,22 +108,59 @@ namespace SharpWebRTC
         /// </summary>
         public IReadOnlyList<RtpFormat> Formats { get; internal set; }
 
-        /// <summary>The direction this connection asks for it, in the descriptions it writes.</summary>
-        public MediaDirection Direction { get; internal set; }
+        /// <summary>
+        /// The direction this connection asks for it, in the descriptions it writes. Of a new one, it is negotiated of the next
+        /// offer or answer - <see cref="PeerConnection.NegotiationNeeded"/> - and <see cref="CurrentDirection"/> is as it was
+        /// until then.
+        /// </summary>
+        public MediaDirection Direction
+        {
+            get => _direction;
+            set
+            {
+                if (_direction == value)
+                    return;
+                _direction = value;
+                DirectionChanged?.Invoke(this);
+            }
+        }
 
-        /// <summary>The direction last negotiated of it: null until its offer is answered; of one rejected, inactive.</summary>
+        /// <summary>The direction last negotiated of it: null until its offer is answered; of one rejected or stopped, inactive.</summary>
         public MediaDirection? CurrentDirection { get; internal set; }
 
-        /// <summary>Whether it is negotiated to send: sendrecv or sendonly, and not rejected.</summary>
-        public bool IsSending => !IsRejected && (CurrentDirection == MediaDirection.SendRecv || CurrentDirection == MediaDirection.SendOnly);
+        /// <summary>Whether it is negotiated to send: sendrecv or sendonly, and neither rejected nor stopped.</summary>
+        public bool IsSending => !IsStopped && (CurrentDirection == MediaDirection.SendRecv || CurrentDirection == MediaDirection.SendOnly);
 
-        /// <summary>Whether it is negotiated to receive: sendrecv or recvonly, and not rejected.</summary>
-        public bool IsReceiving => !IsRejected && (CurrentDirection == MediaDirection.SendRecv || CurrentDirection == MediaDirection.RecvOnly);
+        /// <summary>Whether it is negotiated to receive: sendrecv or recvonly, and neither rejected nor stopped.</summary>
+        public bool IsReceiving => !IsStopped && (CurrentDirection == MediaDirection.SendRecv || CurrentDirection == MediaDirection.RecvOnly);
+
+        /// <summary>
+        /// Whether it is stopped, for good: of <see cref="Stop"/>, of an answer that rejected it, or of an offer of the peer's
+        /// of its media description of a port of 0. It neither sends nor receives; its media description is of a port of 0 in
+        /// the offers and answers after.
+        /// </summary>
+        public bool IsStopped { get => _stopped; internal set => _stopped = value; }
+
+        /// <summary>
+        /// Stops it, for good: it sends nothing more - a BYE of its source, of one that sent - and receives nothing more; its
+        /// media description is of a port of 0 in the next offer or answer (<see cref="PeerConnection.NegotiationNeeded"/>).
+        /// </summary>
+        public void Stop()
+        {
+            if (_stopped)
+                return;
+            _stopped = true;
+            Stopping?.Invoke(this);
+        }
+
+        // of its connection: told of a new direction, and of its stopping
+        internal Action<MediaTrack> DirectionChanged;
+        internal Action<MediaTrack> Stopping;
 
         /// <summary>The source of the packets it sends, of its own from the first, whether it sends yet or not.</summary>
         public uint LocalSsrc => Sender?.Ssrc ?? 0;
 
-        /// <summary>Of one offered, whether the answer rejected it: of its port 0, of none of its formats, or of no direction left.</summary>
+        /// <summary>Of one offered, whether the answer rejected it: of its port 0, of none of its formats, or of no direction left. It is stopped too.</summary>
         public bool IsRejected { get; internal set; }
 
         internal RtpSender Sender { get; }
@@ -230,18 +285,22 @@ namespace SharpWebRTC
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Answering: the ICE agent is controlled, unless the offerer is ICE lite; lite itself, of its options, the answer says so.
-    /// Its DTLS role is the client's, "active", unless the offer says it is the active one itself. A new offer of new ICE
-    /// credentials restarts ICE (RFC 8445 9), the media and the DTLS association as they were. RTP and RTCP are handed up as
-    /// they come, their SRTP undone; receiver reports go back once a second, and a Picture Loss Indication of
-    /// <see cref="RequestKeyFrame"/>.
+    /// The first offer and answer fix the roles. Answering: the ICE agent is controlled, unless the offerer is ICE lite; lite
+    /// itself, of its options, the answer says so; its DTLS role the client's, "active", unless the offer says it is the active
+    /// one itself. Offering: the ICE agent controlling, unless lite; DTLS "actpass", its role the one the answer leaves it.
     /// </para>
     /// <para>
-    /// Offering: the tracks of <see cref="AddTrack"/>, send-only, in an offer of <see cref="CreateOfferAsync"/> of all its
-    /// candidates; the ICE agent controlling, unless lite; DTLS "actpass", its role the one the answer leaves it of
-    /// <see cref="SetAnswer"/>. <see cref="SendRtp(MediaTrack, ReadOnlySpan{byte}, uint, bool, int)"/> sends a payload of a
-    /// track, of an RTP header of its source, protected by SRTP; a sender report of each track goes once a second, a NACK is
-    /// answered of the packets kept, and a Picture Loss Indication or a Full Intra Request is <see cref="KeyFrameRequested"/>.
+    /// After it, either side offers again - <see cref="CreateOfferAsync"/> and <see cref="SetAnswer"/> - or answers -
+    /// <see cref="CreateAnswerAsync"/> - one negotiation at a time (<see cref="SignalingState"/>): tracks added, stopped, or of
+    /// another direction (<see cref="NegotiationNeeded"/>, <see cref="TrackAdded"/>), each media description in its place, ICE
+    /// and the DTLS association as they were; of an offer of new ICE credentials, ICE restarts (RFC 8445 9).
+    /// </para>
+    /// <para>
+    /// RTP and RTCP are handed up as they come, their SRTP undone, each packet of its track; reports go once a second - a
+    /// sender report of each track that sent, else a receiver report - and a Picture Loss Indication of
+    /// <see cref="RequestKeyFrame"/>. <see cref="SendRtp(MediaTrack, ReadOnlySpan{byte}, uint, bool, int)"/> sends a payload
+    /// of a track, of an RTP header of its source, protected by SRTP; a NACK is answered of the packets kept, and a Picture Loss
+    /// Indication or a Full Intra Request is <see cref="KeyFrameRequested"/>.
     /// </para>
     /// The peer's end-of-candidates - of its description, or trickled - is the agent's, of either side.
     /// </remarks>
@@ -264,8 +323,6 @@ namespace SharpWebRTC
         private readonly string _sessionId = ((ulong)DateTime.UtcNow.Ticks & 0x7FFFFFFFFFFFFFFF).ToString(CultureInfo.InvariantCulture);
         private readonly string _streamId = Guid.NewGuid().ToString("N");
         private int _sessionVersion = 2;
-        // of a connection that offered: the answer is the remote description
-        private bool _isOfferer;
 
         private IceAgent _agent;
         private IceDatagramTransport _dtls;
@@ -303,7 +360,10 @@ namespace SharpWebRTC
 
         public SessionDescription LocalDescription { get; private set; }
 
-        /// <summary>The media: of an answer, those it accepted; of an offer, the tracks added, those the answer rejected too.</summary>
+        /// <summary>
+        /// The tracks: those negotiated, in the order of their media descriptions - those stopped too - then those added and
+        /// not negotiated yet.
+        /// </summary>
         public IReadOnlyList<MediaTrack> Tracks { get { lock (_sync) return _tracks.ToList(); } }
 
         /// <summary>Its ICE agent, once the offer is answered.</summary>
@@ -325,114 +385,150 @@ namespace SharpWebRTC
 
         #region Offer and answer
 
+        // a media description of the session, as the last negotiation left it: of a track, or rejected - of the peer's media
+        // this side took none of, or of a track stopped - its place kept in every offer after (RFC 8829 5.2.2)
+        private sealed class MediaLine
+        {
+            public string Kind;
+            public string Protocol;
+            public string Mid;
+            public IReadOnlyList<string> FormatIds;
+            public MediaTrack Track;
+        }
+
+        // the media descriptions of the session, of the last negotiation; of the offer under way, those it offers
+        private List<MediaLine> _lines = new List<MediaLine>();
+        private List<MediaLine> _offeredLines;
+        // one negotiation at a time: of a second begun while one is, an InvalidOperationException
+        private int _negotiating;
+        // of a change of the tracks since the last offer, to be told of as NegotiationNeeded once stable
+        private bool _negotiationNeeded;
+
+        /// <summary>Where its offer and answer are (RFC 8829 3.2): stable of none under way.</summary>
+        public SignalingState SignalingState { get; private set; } = SignalingState.Stable;
+
         /// <summary>
-        /// Answers an offer: takes the media it sends of the formats the options accept, gathers the candidates - in the answer
-        /// itself, and told of as <see cref="LocalCandidate"/> too - and begins ICE with the offer's candidates. What it does not
-        /// take, it rejects (RFC 8829 5.3.1: a port of 0). A later offer, of the same media and fingerprint, is answered again: of
-        /// new ICE credentials, ICE restarts, and the answer is of the agent's new ones.
+        /// A change of the tracks the peer is to be told of, of a new offer: a track added, its direction changed, or stopped.
+        /// Of once the first offer and answer are done, and when stable: of a change while an offer is under way, once it is
+        /// answered. Raised on a thread of the pool, after the call that made the change.
         /// </summary>
-        /// <exception cref="NotSupportedException">
-        /// Of an offer of none of the media accepted; of an offer of ICE lite to a lite answerer; or of a later offer of other
-        /// media, or of another fingerprint, which would be a new DTLS association.
-        /// </exception>
-        public async Task<string> CreateAnswerAsync(string offer, CancellationToken cancellationToken = default)
+        public event EventHandler NegotiationNeeded;
+
+        /// <summary>A track that receives now, and did not: of an offer or an answer of the peer's, before the call returns.</summary>
+        public event EventHandler<MediaTrack> TrackAdded;
+
+        private void BeginNegotiation()
         {
             if (_closed)
                 throw new ObjectDisposedException(nameof(PeerConnection));
-            if (_isOfferer)
-                throw new InvalidOperationException("It offered: the peer's answer is of SetAnswer.");
+            if (Interlocked.Exchange(ref _negotiating, 1) == 1)
+                throw new InvalidOperationException("An offer or an answer is under way.");
+        }
 
-            var remote = SessionDescription.Parse(offer);
-            var transport = remote.Media.FirstOrDefault(m => m.Port != 0) ?? throw new ArgumentException("The offer has no media.", nameof(offer));
-            var (ufrag, password, fingerprint) = ReadTransport(remote, transport, "offer", nameof(offer));
-            bool remoteLite = remote.HasAttribute("ice-lite");
-            bool again = RemoteDescription != null;
+        private void EndNegotiation() => Volatile.Write(ref _negotiating, 0);
 
-            List<Answered> answered;
-            IReadOnlyList<IceCandidate> candidates;
-            if (!again)
+        /// <summary>
+        /// Answers an offer. Of each of its media descriptions, a track: the one negotiated of its mid; else the first track
+        /// added and not negotiated of its kind, of a format of the offer's and a direction left; else, of one the offer sends,
+        /// one made of it that receives, of the formats the options accept. What it takes none of, it rejects (RFC 8829 5.3.1:
+        /// a port of 0). The first gathers the candidates - in the answer itself, and told of as <see cref="LocalCandidate"/>
+        /// too - and begins ICE with the offer's candidates. A later one, of either side, may add media descriptions, stop
+        /// some - of a port of 0 - and change their directions and formats; of new ICE credentials, ICE restarts, and the
+        /// answer is of the agent's new ones.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">Of an offer of its own under way: glare, of which one side rolls back.</exception>
+        /// <exception cref="NotSupportedException">
+        /// Of a first offer of none of the media accepted; of an offer of ICE lite to a lite answerer; or of a later offer that
+        /// reorders or drops the media descriptions negotiated, of another fingerprint, or that turns the DTLS roles, which
+        /// would be a new DTLS association. Of any of them, nothing of the connection changed.
+        /// </exception>
+        public async Task<string> CreateAnswerAsync(string offer, CancellationToken cancellationToken = default)
+        {
+            BeginNegotiation();
+            List<MediaTrack> added;
+            string result;
+            try
             {
-                SetRemoteFingerprint(fingerprint);
-                // RFC 8842 5.3: "active" of the offer leaves the answerer passive, the DTLS server; else - "actpass", "passive" -
-                // the answerer is the client
+                if (SignalingState != SignalingState.Stable)
+                    throw new InvalidOperationException("It has an offer of its own under way: the peer's answer is of SetAnswer.");
+
+                var remote = SessionDescription.Parse(offer);
+                var transport = remote.Media.FirstOrDefault(m => m.Port != 0) ?? throw new ArgumentException("The offer has no media.", nameof(offer));
+                var (ufrag, password, fingerprint) = ReadTransport(remote, transport, "offer", nameof(offer));
+                bool remoteLite = remote.HasAttribute("ice-lite");
+                bool first = _agent == null;
                 string setup = remote.GetAttribute(transport, "setup") ?? "actpass";
-                _isDtlsClient = setup != "active";
 
-                // RFC 8445 6.1.1: of a lite peer, the full agent controls; of two lite ones, neither would check
-                if (remoteLite && _options.Ice.Lite)
-                    throw new NotSupportedException("The offerer is ICE lite, and so is this answerer: neither would check a pair.");
-                _options.Ice.Role = IceRole.Controlled;
-                CreateAgent();
-                _agent.SetRemoteLite(remoteLite);
-
-                lock (_sync)
+                List<Answered> answered;
+                IReadOnlyList<IceCandidate> candidates;
+                if (first)
                 {
-                    answered = Match(remote, _tracks.ToList());
-                    if (answered.All(a => a == null))
-                        throw new NotSupportedException("The offer is of none of the media of the formats accepted, nor of the tracks added.");
+                    SetRemoteFingerprint(fingerprint);
+                    // RFC 8842 5.3: "active" of the offer leaves the answerer passive, the DTLS server; else - "actpass",
+                    // "passive" - the answerer is the client
+                    _isDtlsClient = setup != "active";
 
-                    // of each media description taken, its track - one added, or one made of it to receive - in the offer's
-                    // order; the tracks added that took none after them, to be offered later
-                    var negotiated = new List<MediaTrack>();
-                    foreach (var a in answered.Where(a => a != null))
+                    // RFC 8445 6.1.1: of a lite peer, the full agent controls; of two lite ones, neither would check
+                    if (remoteLite && _options.Ice.Lite)
+                        throw new NotSupportedException("The offerer is ICE lite, and so is this answerer: neither would check a pair.");
+                    _options.Ice.Role = IceRole.Controlled;
+                    CreateAgent();
+                    _agent.SetRemoteLite(remoteLite);
+
+                    lock (_sync)
                     {
-                        if (a.Track == null)
-                            a.Track = new MediaTrack(a.Media.Kind, a.Media.Mid, a.Formats, MediaDirection.RecvOnly, NewSender());
-                        a.Track.Mid = a.Media.Mid;
-                        a.Track.Formats = a.Formats;
-                        a.Track.CurrentDirection = a.Direction;
-                        negotiated.Add(a.Track);
+                        answered = Match(remote, _tracks.ToList());
+                        if (answered.All(a => a == null))
+                            throw new NotSupportedException("The offer is of none of the media of the formats accepted, nor of the tracks added.");
+                        SignalingState = SignalingState.HaveRemoteOffer;
+                        added = Commit(remote, answered, first: true);
                     }
-                    var rest = _tracks.Where(t => !negotiated.Contains(t)).ToList();
-                    _tracks.Clear();
-                    _tracks.AddRange(negotiated);
-                    _tracks.AddRange(rest);
-                    _demux = RtpDemux.Create(Received(answered));
+                    try
+                    {
+                        candidates = await _agent.GatherCandidatesAsync(cancellationToken).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        lock (_sync)
+                            SignalingState = SignalingState.Stable;
+                    }
                 }
-                candidates = await _agent.GatherCandidatesAsync(cancellationToken).ConfigureAwait(false);
+                else
+                {
+                    CheckFingerprint(fingerprint, "offer");
+                    // the DTLS association as it is: of "actpass", the roles kept; of the role this side has, a new one
+                    if ((setup == "active" && _isDtlsClient) || (setup == "passive" && !_isDtlsClient))
+                        throw new NotSupportedException("The offer turns the DTLS roles: a new DTLS association is not done.");
+                    if (remoteLite && _agent.IsLite)
+                        throw new NotSupportedException("The offerer is ICE lite, and so is this answerer: neither would check a pair.");
+
+                    lock (_sync)
+                    {
+                        CheckLines(remote);
+                        answered = Match(remote, _tracks.ToList());
+                        added = Commit(remote, answered, first: false);
+                    }
+                    _agent.SetRemoteLite(remoteLite);
+                    if (_agent.SetRemoteCredentials(ufrag, password))
+                        Trace("ICE restart of the offer");
+                    AddRemoteCandidates(remote);
+                    _sessionVersion++;
+                    candidates = _agent.LocalCandidates;
+                }
+
+                RemoteDescription = remote;
+                LocalDescription = WriteDescription(AnswerSections(remote, answered), candidates);
+                if (first)
+                    Begin(remote, ufrag, password);
+                result = LocalDescription.ToString();
             }
-            else
+            finally
             {
-                // a later offer: of new ICE credentials, a restart; of the media and the DTLS association as they were
-                int space = fingerprint.IndexOf(' ');
-                if (!string.Equals(fingerprint.Substring(space + 1).Trim(), _remoteFingerprint, StringComparison.OrdinalIgnoreCase))
-                    throw new NotSupportedException("The offer is of another fingerprint: a new DTLS association is not done.");
-
-                List<MediaTrack> tracks;
-                lock (_sync)
-                    tracks = _tracks.ToList();
-                answered = Match(remote, tracks);
-                // the media as they were: each media description taken of the track negotiated of it, in the same order
-                var taken = answered.Where(a => a != null).Select(a => a.Track).ToList();
-                if (taken.Contains(null) || !taken.SequenceEqual(tracks.Where(t => t.CurrentDirection != null)))
-                    throw new NotSupportedException("The offer is of other media than the first: only ICE is renegotiated.");
-
-                if (remoteLite && _agent.IsLite)
-                    throw new NotSupportedException("The offerer is ICE lite, and so is this answerer: neither would check a pair.");
-                // of the same media, their formats and directions as the offer has them now, and what it signals of their
-                // sources and their MID extension
-                lock (_sync)
-                {
-                    foreach (var a in answered.Where(a => a != null))
-                    {
-                        a.Track.Formats = a.Formats;
-                        a.Track.CurrentDirection = a.Direction;
-                    }
-                    _demux = RtpDemux.Create(Received(answered), _demux);
-                }
-                _agent.SetRemoteLite(remoteLite);
-                if (_agent.SetRemoteCredentials(ufrag, password))
-                    Trace("ICE restart of the offer");
-                AddRemoteCandidates(remote);
-                _sessionVersion++;
-                candidates = _agent.LocalCandidates;
+                EndNegotiation();
             }
-
-            RemoteDescription = remote;
-            LocalDescription = WriteDescription(AnswerSections(remote, answered), candidates);
-            if (!again)
-                Begin(remote, ufrag, password);
-            return LocalDescription.ToString();
+            // of the negotiation done: a handler may offer, or answer, of its own
+            Negotiated(added);
+            return result;
         }
 
         // the ICE credentials and the fingerprint of a description, of its first media description that is not rejected
@@ -453,6 +549,32 @@ namespace SharpWebRTC
             _remoteFingerprint = fingerprint.Substring(space + 1).Trim().ToUpperInvariant();
         }
 
+        // of a later description: the fingerprint of the DTLS association as it is
+        private void CheckFingerprint(string fingerprint, string what)
+        {
+            int space = fingerprint.IndexOf(' ');
+            if (!string.Equals(fingerprint.Substring(space + 1).Trim(), _remoteFingerprint, StringComparison.OrdinalIgnoreCase))
+                throw new NotSupportedException($"The {what} is of another fingerprint: a new DTLS association is not done.");
+        }
+
+        // of a later offer: each media description negotiated of a track in its place, of its mid and kind; one rejected may
+        // be of another (RFC 8829 5.2.2: recycled); new ones after them; no mid twice. Of _sync held
+        private void CheckLines(SessionDescription offer)
+        {
+            if (offer.Media.Count < _lines.Count)
+                throw new NotSupportedException("The offer drops media descriptions negotiated: they are kept, of a port of 0 once rejected.");
+            for (int i = 0; i < _lines.Count; i++)
+            {
+                var line = _lines[i];
+                var media = offer.Media[i];
+                if (line.Track != null && !line.Track.IsStopped && (media.Mid != line.Mid || media.Kind != line.Kind))
+                    throw new NotSupportedException($"The offer reorders or changes the media description of mid {line.Mid}.");
+            }
+            var mids = offer.Media.Where(m => m.Mid != null).Select(m => m.Mid).ToList();
+            if (mids.Distinct().Count() != mids.Count)
+                throw new NotSupportedException("The offer is of a mid of two media descriptions.");
+        }
+
         // of the first description of the peer: its credentials and candidates, those trickled before it, and ICE begun
         private void Begin(SessionDescription remote, string ufrag, string password)
         {
@@ -468,6 +590,113 @@ namespace SharpWebRTC
                 _agent.AddRemoteCandidate(candidate);
             _agent.Start();
             SetState(PeerConnectionState.Connecting);
+        }
+
+        // of the answer to an offer: of each of its media descriptions, its track - made of it, or one added - of the formats
+        // and direction taken; of one negotiated it rejects now, its track stopped; the tracks in the order of the media
+        // descriptions, the rest after. The tracks that receive now and did not. Of _sync held
+        private List<MediaTrack> Commit(SessionDescription offer, List<Answered> answered, bool first)
+        {
+            var receiving = new HashSet<MediaTrack>(_tracks.Where(t => t.IsReceiving));
+            var lines = new List<MediaLine>();
+            for (int i = 0; i < offer.Media.Count; i++)
+            {
+                var media = offer.Media[i];
+                var a = answered[i];
+                var previous = i < _lines.Count ? _lines[i] : null;
+                MediaTrack track = null;
+                if (a != null)
+                {
+                    if (a.Track == null)
+                    {
+                        a.Track = new MediaTrack(media.Kind, media.Mid, a.Formats, MediaDirection.RecvOnly, NewSender());
+                        Own(a.Track);
+                        _tracks.Add(a.Track);
+                    }
+                    track = a.Track;
+                    track.Mid = media.Mid;
+                    track.Formats = a.Formats;
+                    track.CurrentDirection = a.Direction;
+                }
+                else if (previous?.Track != null && previous.Mid == media.Mid)
+                {
+                    // of a port of 0, or of none of its formats now: stopped, of the peer
+                    track = previous.Track;
+                    if (!track.IsStopped)
+                    {
+                        Trace($"The offer stops {track.Kind} {track.Mid}");
+                        track.IsStopped = true;
+                        track.CurrentDirection = MediaDirection.Inactive;
+                    }
+                }
+                lines.Add(new MediaLine { Kind = media.Kind, Protocol = media.Protocol, Mid = media.Mid, FormatIds = media.FormatIds.ToList(), Track = track });
+            }
+
+            var ordered = lines.Where(l => l.Track != null).Select(l => l.Track).Distinct().ToList();
+            var rest = _tracks.Where(t => !ordered.Contains(t)).ToList();
+            _tracks.Clear();
+            _tracks.AddRange(ordered);
+            _tracks.AddRange(rest);
+            _lines = lines;
+            _demux = RtpDemux.Create(Received(answered), first ? null : _demux);
+            return _tracks.Where(t => t.IsReceiving && !receiving.Contains(t)).ToList();
+        }
+
+        // of a negotiation done: the tracks that receive now told of; of a change since the offer, or of tracks added that no
+        // media description took, a negotiation needed
+        private void Negotiated(List<MediaTrack> added)
+        {
+            foreach (var track in added)
+                TrackAdded?.Invoke(this, track);
+            bool needed;
+            lock (_sync)
+            {
+                _negotiationNeeded |= _tracks.Any(t => t.Mid == null && !t.IsStopped);
+                needed = _negotiationNeeded;
+            }
+            if (needed)
+                RaiseNegotiationNeededLater();
+        }
+
+        // of a track of this connection's: its direction changed, or stopped, told of
+        private void Own(MediaTrack track)
+        {
+            track.DirectionChanged = t => NeedNegotiation();
+            track.Stopping = OnStopping;
+        }
+
+        private void OnStopping(MediaTrack track)
+        {
+            // its BYE (RFC 3550 6.6), of a source that sent
+            if (track.Sender != null && track.Sender.HasSent)
+                SendRtcp(RTCPUtilities.CreateCompoundPacket(RTCPUtilities.CreateReceiverReport(new ReceiverReport { SSRC = track.Sender.Ssrc }), RTCPUtilities.CreateGoodbye(track.Sender.Ssrc)));
+            NeedNegotiation();
+        }
+
+        private void NeedNegotiation()
+        {
+            lock (_sync)
+            {
+                // before the first offer or answer, it is of that one
+                if (_closed || LocalDescription == null)
+                    return;
+                _negotiationNeeded = true;
+            }
+            RaiseNegotiationNeededLater();
+        }
+
+        private void RaiseNegotiationNeededLater()
+        {
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                lock (_sync)
+                {
+                    if (!_negotiationNeeded || SignalingState != SignalingState.Stable || _closed)
+                        return;
+                    _negotiationNeeded = false;
+                }
+                NegotiationNeeded?.Invoke(this, EventArgs.Empty);
+            });
         }
 
         private void CreateAgent()
@@ -494,7 +723,7 @@ namespace SharpWebRTC
         /// <summary>
         /// Of each media description of the offer, what the answer takes of it, of null rejected: the track negotiated of its
         /// mid; else the first track added and not negotiated, of its kind, of a format of it and of a direction left; else, of
-        /// one the offer sends, a track to be made of it, of the formats the options accept.
+        /// one the offer sends, a track to be made of it, of the formats the options accept. Of a mid of a track stopped, none.
         /// </summary>
         private List<Answered> Match(SessionDescription offer, IReadOnlyList<MediaTrack> tracks)
         {
@@ -502,7 +731,8 @@ namespace SharpWebRTC
             var used = new HashSet<MediaTrack>();
             foreach (var media in offer.Media)
             {
-                if (media.Port == 0 || (media.Kind != "audio" && media.Kind != "video") || media.Protocol == null || !media.Protocol.Contains("RTP"))
+                if (media.Port == 0 || (media.Kind != "audio" && media.Kind != "video") || media.Protocol == null || !media.Protocol.Contains("RTP")
+                    || (media.Mid != null && tracks.Any(t => t.IsStopped && t.Mid == media.Mid)))
                 {
                     answered.Add(null);
                     continue;
@@ -512,14 +742,14 @@ namespace SharpWebRTC
                 var formats = media.GetFormats();
 
                 Answered match = null;
-                var negotiated = tracks.FirstOrDefault(t => !used.Contains(t) && t.CurrentDirection != null && t.Kind == media.Kind && t.Mid == media.Mid);
+                var negotiated = tracks.FirstOrDefault(t => !used.Contains(t) && !t.IsStopped && t.CurrentDirection != null && t.Kind == media.Kind && t.Mid == media.Mid);
                 if (negotiated != null)
                 {
                     match = Take(negotiated, media, formats, offered);
                 }
                 else
                 {
-                    foreach (var added in tracks.Where(t => !used.Contains(t) && t.CurrentDirection == null && t.Mid == null && t.Kind == media.Kind))
+                    foreach (var added in tracks.Where(t => !used.Contains(t) && !t.IsStopped && t.CurrentDirection == null && t.Mid == null && t.Kind == media.Kind))
                     {
                         match = Take(added, media, formats, offered);
                         if (match != null && match.Direction != MediaDirection.Inactive)
@@ -614,36 +844,42 @@ namespace SharpWebRTC
         public MediaTrack AddTrack(string kind, params RtpFormat[] formats) => AddTrack(kind, MediaDirection.SendOnly, formats);
 
         /// <summary>
-        /// A track, before the offer or the answer: of the kind - "audio", "video" - the direction asked for, and its formats, in
-        /// the order of preference, each of a payload type of its own across the tracks. Offered, of a media description of its
-        /// own; or answering, of the first media description of the offer of its kind and of a format of its - of the name,
-        /// clock rate and channels, and of H.264 its packetization mode - that no other track took, and of a direction left of
-        /// the offer's and its own. Of video, of no feedback given, "nack", "nack pli" and "ccm fir" are offered of each format.
+        /// A track: of the kind - "audio", "video" - the direction asked for, and its formats, in the order of preference. Of a
+        /// payload type another track has, of the same codec alone (RFC 9143 7.5). Offered, of a media description of its own;
+        /// or answering, of the first media description of an offer of its kind and of a format of its - of the name, clock
+        /// rate and channels, and of H.264 its packetization mode - that no other track took, and of a direction left of the
+        /// offer's and its own. Of video, of no feedback given, "nack", "nack pli" and "ccm fir" are offered of each format.
+        /// Once the first offer and answer are done, a negotiation is needed of it: <see cref="NegotiationNeeded"/>.
         /// </summary>
         public MediaTrack AddTrack(string kind, MediaDirection direction, params RtpFormat[] formats)
         {
+            if (_closed)
+                throw new ObjectDisposedException(nameof(PeerConnection));
             if (kind != "audio" && kind != "video")
                 throw new ArgumentException("A track is of audio or of video.", nameof(kind));
             if (formats == null || formats.Length == 0)
                 throw new ArgumentException("A track is of one format at least.", nameof(formats));
+            MediaTrack track;
             lock (_sync)
             {
-                if (_agent != null)
-                    throw new InvalidOperationException("The tracks are added before the offer or the answer.");
-                var used = new HashSet<int>(_tracks.SelectMany(t => t.Formats).Select(f => f.PayloadType));
+                var others = _tracks.SelectMany(t => t.Formats.Concat(t.LocalFormats ?? Array.Empty<RtpFormat>())).ToList();
+                var own = new HashSet<int>();
                 foreach (var format in formats)
                 {
-                    if (format.PayloadType < 0 || format.PayloadType > 127 || !used.Add(format.PayloadType))
-                        throw new ArgumentException($"The payload type {format.PayloadType} is not one of its own.", nameof(formats));
                     if (format.ClockRate <= 0 || string.IsNullOrEmpty(format.Name))
                         throw new ArgumentException($"The format of {format.PayloadType} has no name or no clock rate.", nameof(formats));
+                    if (format.PayloadType < 0 || format.PayloadType > 127 || !own.Add(format.PayloadType)
+                        || others.Any(o => o.PayloadType == format.PayloadType && !IsSameCodec(o, format)))
+                        throw new ArgumentException($"The payload type {format.PayloadType} is not one of its own.", nameof(formats));
                 }
 
                 var given = formats.ToList();
-                var track = new MediaTrack(kind, null, given, direction, NewSender(), given);
+                track = new MediaTrack(kind, null, given, direction, NewSender(), given);
+                Own(track);
                 _tracks.Add(track);
-                return track;
             }
+            NeedNegotiation();
+            return track;
         }
 
         // a source of its own, of a random first sequence number (RFC 3550 5.1); of _sync held
@@ -662,102 +898,192 @@ namespace SharpWebRTC
         }
 
         /// <summary>
-        /// The offer of the tracks added, send-only: gathers the candidates - in the offer itself, and told of as
-        /// <see cref="LocalCandidate"/> too - its DTLS "actpass", its ICE agent controlling unless lite. The answer is of
+        /// An offer of the tracks: of the media descriptions negotiated, each in its place - of a track stopped, or rejected, of
+        /// a port of 0 - and of each track added since, a new one after them; its DTLS "actpass". The first gathers the
+        /// candidates - in the offer itself, and told of as <see cref="LocalCandidate"/> too - its ICE agent controlling unless
+        /// lite; a later one, of either side, is of the candidates gathered and the credentials as they are. The answer is of
         /// <see cref="SetAnswer"/>.
         /// </summary>
-        /// <exception cref="InvalidOperationException">Of no tracks, of a connection that answered, or of one that offered already.</exception>
+        /// <exception cref="InvalidOperationException">Of a first offer of no tracks, or of an offer or an answer under way.</exception>
         public async Task<string> CreateOfferAsync(CancellationToken cancellationToken = default)
         {
-            if (_closed)
-                throw new ObjectDisposedException(nameof(PeerConnection));
-            lock (_sync)
+            BeginNegotiation();
+            try
             {
-                if (_tracks.Count == 0)
-                    throw new InvalidOperationException("No track to offer: AddTrack first.");
-                if (_agent != null)
-                    throw new InvalidOperationException("It offered or answered already.");
-                _isOfferer = true;
-                // of each track, a mid of its own, of its place
-                foreach (var track in _tracks.Where(t => t.Mid == null))
+                bool first;
+                List<MediaLine> lines;
+                lock (_sync)
                 {
-                    int next = 0;
-                    while (_tracks.Any(t => t.Mid == next.ToString(CultureInfo.InvariantCulture)))
-                        next++;
-                    track.Mid = next.ToString(CultureInfo.InvariantCulture);
+                    if (SignalingState != SignalingState.Stable)
+                        throw new InvalidOperationException("An offer is under way: its answer is of SetAnswer.");
+                    first = _agent == null;
+                    if (first && !_tracks.Any(t => !t.IsStopped))
+                        throw new InvalidOperationException("No track to offer: AddTrack first.");
+                    lines = OfferLines();
+                    if (first)
+                    {
+                        // RFC 8445 6.1.1: the offerer controls, unless it is lite
+                        _options.Ice.Role = _options.Ice.Lite ? IceRole.Controlled : IceRole.Controlling;
+                        CreateAgent();
+                    }
+                    _offeredLines = lines;
+                    _negotiationNeeded = false;
+                    SignalingState = SignalingState.HaveLocalOffer;
                 }
-                // RFC 8445 6.1.1: the offerer controls, unless it is lite
-                _options.Ice.Role = _options.Ice.Lite ? IceRole.Controlled : IceRole.Controlling;
-                CreateAgent();
+                IReadOnlyList<IceCandidate> candidates;
+                if (first)
+                {
+                    try
+                    {
+                        candidates = await _agent.GatherCandidatesAsync(cancellationToken).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        lock (_sync)
+                            SignalingState = SignalingState.Stable;
+                        throw;
+                    }
+                }
+                else
+                {
+                    _sessionVersion++;
+                    candidates = _agent.LocalCandidates;
+                }
+                LocalDescription = WriteDescription(OfferSections(lines), candidates);
+                return LocalDescription.ToString();
             }
-            var candidates = await _agent.GatherCandidatesAsync(cancellationToken).ConfigureAwait(false);
-            LocalDescription = WriteDescription(OfferSections(), candidates);
-            return LocalDescription.ToString();
+            finally
+            {
+                EndNegotiation();
+            }
+        }
+
+        // the media descriptions negotiated, then one of each track not offered yet, of a mid of its own; of _sync held
+        private List<MediaLine> OfferLines()
+        {
+            var lines = _lines.Select(l => new MediaLine { Kind = l.Kind, Protocol = l.Protocol, Mid = l.Mid, FormatIds = l.FormatIds, Track = l.Track }).ToList();
+            foreach (var track in _tracks.Where(t => t.Mid == null && !t.IsStopped))
+            {
+                int next = 0;
+                while (lines.Any(l => l.Mid == next.ToString(CultureInfo.InvariantCulture)) || _tracks.Any(t => t.Mid == next.ToString(CultureInfo.InvariantCulture)))
+                    next++;
+                track.Mid = next.ToString(CultureInfo.InvariantCulture);
+                lines.Add(new MediaLine { Kind = track.Kind, Protocol = "UDP/TLS/RTP/SAVPF", Mid = track.Mid, Track = track });
+            }
+            return lines;
         }
 
         /// <summary>
-        /// The peer's answer to the offer: its ICE credentials, candidates and fingerprint; the DTLS role it leaves this one of
-        /// (RFC 8842 5.3: of "active", the server; of "passive", the client); of each track, the formats it took, or that it
-        /// rejected it. ICE begins.
+        /// The peer's answer to the offer: its ICE credentials, candidates and fingerprint; of the first, the DTLS role it
+        /// leaves this one of (RFC 8842 5.3: of "active", the server; of "passive", the client), and ICE begins; of a later
+        /// one, the same fingerprint and roles. Of each track offered, the formats it took and the direction left of its own
+        /// and the answer's; of one it rejected - of a port of 0, of none of its formats, or of no direction left - stopped.
         /// </summary>
-        /// <exception cref="InvalidOperationException">Of a connection that did not offer, or that has its answer already.</exception>
-        /// <exception cref="NotSupportedException">Of an answer that takes none of the tracks, or of a lite answer to a lite offer.</exception>
+        /// <exception cref="InvalidOperationException">Of no offer under way.</exception>
+        /// <exception cref="NotSupportedException">
+        /// Of a first answer that takes none of the tracks, of a lite answer to a lite offer, or of a later answer of another
+        /// fingerprint or that turns the DTLS roles. Of any of them, nothing of the connection changed.
+        /// </exception>
         public void SetAnswer(string answer)
         {
-            if (_closed)
-                throw new ObjectDisposedException(nameof(PeerConnection));
-            if (!_isOfferer || LocalDescription == null)
-                throw new InvalidOperationException("Of no offer: CreateOfferAsync first.");
-            if (RemoteDescription != null)
-                throw new InvalidOperationException("The answer is set already.");
-
-            var remote = SessionDescription.Parse(answer);
-            var transport = remote.Media.FirstOrDefault(m => m.Port != 0) ?? throw new NotSupportedException("The answer rejects every track.");
-            var (ufrag, password, fingerprint) = ReadTransport(remote, transport, "answer", nameof(answer));
-            SetRemoteFingerprint(fingerprint);
-            // an answer of no "setup" is of the default of an actpass offer's answerer: "active" (RFC 8842 5.2)
-            _isDtlsClient = remote.GetAttribute(transport, "setup") == "passive";
-
-            bool remoteLite = remote.HasAttribute("ice-lite");
-            if (remoteLite && _agent.IsLite)
-                throw new NotSupportedException("The answerer is ICE lite, and so is this offerer: neither would check a pair.");
-
-            // of each track, the media description of its mid, or of its place
-            List<MediaTrack> tracks;
-            lock (_sync)
-                tracks = _tracks.ToList();
-            int accepted = 0;
-            var received = new List<(MediaTrack, MediaDescription)>();
-            for (int i = 0; i < tracks.Count; i++)
+            BeginNegotiation();
+            List<MediaTrack> added;
+            try
             {
-                var track = tracks[i];
-                var media = remote.Media.FirstOrDefault(m => m.Mid == track.Mid) ?? (i < remote.Media.Count ? remote.Media[i] : null);
-                // of the answerer's direction, the one left of this side's: of none left, rejected as of its port 0
-                var negotiated = media == null ? MediaDirection.Inactive : Intersect(track.Direction, Reverse(ParseDirection(media.GetDirection(remote))));
-                var taken = media == null || media.Port == 0 || negotiated == MediaDirection.Inactive
-                    ? new List<RtpFormat>()
-                    : media.GetFormats().Where(f => track.Formats.Any(o => o.PayloadType == f.PayloadType)).ToList();
-                if (taken.Count == 0)
-                {
-                    track.IsRejected = true;
-                    track.CurrentDirection = MediaDirection.Inactive;
-                    Trace($"The answer rejects {track.Kind} {track.Mid}");
-                    continue;
-                }
-                track.Formats = taken;
-                track.CurrentDirection = negotiated;
-                if (Receives(negotiated))
-                    received.Add((track, media));
-                accepted++;
-            }
-            if (accepted == 0)
-                throw new NotSupportedException("The answer rejects every track.");
+                if (SignalingState != SignalingState.HaveLocalOffer)
+                    throw new InvalidOperationException("Of no offer under way: CreateOfferAsync first.");
 
-            lock (_sync)
-                _demux = RtpDemux.Create(received);
-            RemoteDescription = remote;
-            _agent.SetRemoteLite(remoteLite);
-            Begin(remote, ufrag, password);
+                var remote = SessionDescription.Parse(answer);
+                var transport = remote.Media.FirstOrDefault(m => m.Port != 0) ?? throw new NotSupportedException("The answer rejects every track.");
+                var (ufrag, password, fingerprint) = ReadTransport(remote, transport, "answer", nameof(answer));
+                bool first = RemoteDescription == null;
+                // an answer of no "setup" is of the default of an actpass offer's answerer: "active" (RFC 8842 5.2)
+                string setup = remote.GetAttribute(transport, "setup") ?? "active";
+                if (!first)
+                {
+                    CheckFingerprint(fingerprint, "answer");
+                    if ((setup == "active" && _isDtlsClient) || (setup == "passive" && !_isDtlsClient))
+                        throw new NotSupportedException("The answer turns the DTLS roles: a new DTLS association is not done.");
+                }
+                bool remoteLite = remote.HasAttribute("ice-lite");
+                if (remoteLite && _agent.IsLite)
+                    throw new NotSupportedException("The answerer is ICE lite, and so is this offerer: neither would check a pair.");
+
+                // of each track offered, the media description of its mid, or of its place; what is left of it
+                var taken = new List<(MediaTrack Track, MediaDescription Media, List<RtpFormat> Formats, MediaDirection Direction)>();
+                var lines = _offeredLines;
+                for (int i = 0; i < lines.Count; i++)
+                {
+                    var track = lines[i].Track;
+                    if (track == null || track.IsStopped)
+                        continue;
+                    var media = remote.Media.FirstOrDefault(m => m.Mid == lines[i].Mid) ?? (i < remote.Media.Count ? remote.Media[i] : null);
+                    // of the answerer's direction, the one left of this side's: of none left, rejected as of its port 0
+                    var negotiated = media == null ? MediaDirection.Inactive : Intersect(track.Direction, Reverse(ParseDirection(media.GetDirection(remote))));
+                    var formats = media == null || media.Port == 0 || negotiated == MediaDirection.Inactive
+                        ? new List<RtpFormat>()
+                        : media.GetFormats().Where(f => track.Formats.Any(o => o.PayloadType == f.PayloadType)).ToList();
+                    taken.Add((track, media, formats, negotiated));
+                }
+                if (first && taken.All(t => t.Formats.Count == 0))
+                    throw new NotSupportedException("The answer rejects every track.");
+
+                lock (_sync)
+                {
+                    var receiving = new HashSet<MediaTrack>(_tracks.Where(t => t.IsReceiving));
+                    var received = new List<(MediaTrack, MediaDescription)>();
+                    foreach (var (track, media, formats, negotiated) in taken)
+                    {
+                        if (formats.Count == 0)
+                        {
+                            track.IsRejected = true;
+                            track.IsStopped = true;
+                            track.CurrentDirection = MediaDirection.Inactive;
+                            Trace($"The answer rejects {track.Kind} {track.Mid}");
+                            continue;
+                        }
+                        track.Formats = formats;
+                        track.CurrentDirection = negotiated;
+                        if (Receives(negotiated))
+                            received.Add((track, media));
+                    }
+                    if (first)
+                    {
+                        SetRemoteFingerprint(fingerprint);
+                        _isDtlsClient = setup == "passive";
+                    }
+                    _lines = lines.Select(l => new MediaLine
+                    {
+                        Kind = l.Kind,
+                        Protocol = l.Protocol,
+                        Mid = l.Mid,
+                        FormatIds = l.Track != null ? l.Track.Formats.Select(f => f.PayloadType.ToString(CultureInfo.InvariantCulture)).ToList() : l.FormatIds,
+                        Track = l.Track,
+                    }).ToList();
+                    _offeredLines = null;
+                    _demux = RtpDemux.Create(received, first ? null : _demux);
+                    SignalingState = SignalingState.Stable;
+                    added = _tracks.Where(t => t.IsReceiving && !receiving.Contains(t)).ToList();
+                }
+
+                RemoteDescription = remote;
+                _agent.SetRemoteLite(remoteLite);
+                if (first)
+                {
+                    Begin(remote, ufrag, password);
+                }
+                else
+                {
+                    if (_agent.SetRemoteCredentials(ufrag, password))
+                        Trace("ICE restart of the answer");
+                    AddRemoteCandidates(remote);
+                }
+            }
+            finally
+            {
+                EndNegotiation();
+            }
+            Negotiated(added);
         }
 
         #endregion // Offer and answer
@@ -823,23 +1149,41 @@ namespace SharpWebRTC
             }
         }
 
-        // of each track, its media description: its DTLS "actpass"; of video, of no feedback given, NACK, PLI and FIR
-        private List<MediaSection> OfferSections()
+        // of each media description offered, of a track: its formats - of one negotiated, those negotiated - its DTLS
+        // "actpass"; of a format given, its feedback, or of video of none given, NACK, PLI and FIR; of one negotiated, what
+        // this side does of the feedback. Of one stopped or rejected, its port 0
+        private List<MediaSection> OfferSections(List<MediaLine> lines)
         {
-            List<MediaTrack> tracks;
-            lock (_sync)
-                tracks = _tracks.ToList();
-            return tracks.Select(track => new MediaSection
+            int midExtensionId = _demux.MidExtensionId != 0 ? _demux.MidExtensionId : OfferedMidExtensionId;
+            return lines.Select(line =>
             {
-                Kind = track.Kind,
-                Protocol = "UDP/TLS/RTP/SAVPF",
-                Mid = track.Mid,
-                Formats = track.Formats,
-                Feedback = format => format.Feedback.Count > 0 || track.Kind != "video" ? (IEnumerable<string>)format.Feedback : new[] { "nack", "nack pli", "ccm fir" },
-                Setup = "actpass",
-                Direction = track.Direction,
-                MidExtensionId = Receives(track.Direction) ? OfferedMidExtensionId : 0,
-                Track = track,
+                var track = line.Track;
+                if (track == null || track.IsStopped)
+                {
+                    return new MediaSection
+                    {
+                        Kind = line.Kind,
+                        Protocol = line.Protocol,
+                        Mid = line.Mid,
+                        IsRejected = true,
+                        RejectedFormatIds = line.FormatIds ?? track?.Formats.Select(f => f.PayloadType.ToString(CultureInfo.InvariantCulture)).ToList(),
+                    };
+                }
+                var direction = track.Direction;
+                return new MediaSection
+                {
+                    Kind = track.Kind,
+                    Protocol = line.Protocol,
+                    Mid = track.Mid,
+                    Formats = track.Formats,
+                    Feedback = format => track.LocalFormats != null && track.LocalFormats.Contains(format)
+                        ? (format.Feedback.Count > 0 || track.Kind != "video" ? (IEnumerable<string>)format.Feedback : new[] { "nack", "nack pli", "ccm fir" })
+                        : AnswerFeedback(format, direction),
+                    Setup = "actpass",
+                    Direction = direction,
+                    MidExtensionId = Receives(direction) ? midExtensionId : 0,
+                    Track = track,
+                };
             }).ToList();
         }
 
@@ -1126,7 +1470,8 @@ namespace SharpWebRTC
                 }
                 int payloadType = buffer[1] & 0x7F;
                 var track = _demux.Route(buffer.AsSpan(0, length));
-                if (track == null)
+                // of a track stopped, nothing more, though the peer is yet to be told
+                if (track == null || track.IsStopped)
                     return;
 
                 var packet = new RtpPacketEventArgs(track, track.GetFormat(payloadType), buffer, length, arrival);
@@ -1439,6 +1784,8 @@ namespace SharpWebRTC
             }
             _dtls?.Close();
             _agent?.Close();
+            lock (_sync)
+                SignalingState = SignalingState.Closed;
             SetState(PeerConnectionState.Closed);
         }
 
