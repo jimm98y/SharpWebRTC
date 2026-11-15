@@ -1,0 +1,7 @@
+SharpWebRTC.MediaDirection
+SharpWebRTC.MediaDirection.Inactive = 3 -> SharpWebRTC.MediaDirection
+SharpWebRTC.MediaDirection.RecvOnly = 2 -> SharpWebRTC.MediaDirection
+SharpWebRTC.MediaDirection.SendOnly = 1 -> SharpWebRTC.MediaDirection
+SharpWebRTC.MediaDirection.SendRecv = 0 -> SharpWebRTC.MediaDirection
+SharpWebRTC.MediaTrack.CurrentDirection.get -> SharpWebRTC.MediaDirection?
+SharpWebRTC.MediaTrack.Direction.get -> SharpWebRTC.MediaDirection

@@ -94,6 +94,7 @@ namespace SharpWebRTC.Tests
             Assert.AreEqual("2", answer.Media[2].Mid);
 
             Assert.AreEqual(2, connection.Tracks.Count);
+            Assert.IsTrue(connection.Tracks.All(t => t.Direction == MediaDirection.RecvOnly && t.CurrentDirection == MediaDirection.RecvOnly));
             Assert.AreEqual(PeerConnectionState.Connecting, connection.State);
         }
 

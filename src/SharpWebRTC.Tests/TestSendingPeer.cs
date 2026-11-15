@@ -262,12 +262,17 @@ namespace SharpWebRTC.Tests
             });
             var video = offerer.AddTrack("video", new RtpFormat { PayloadType = 98, Name = "VP8", ClockRate = 90000 }, H264());
             var audio = offerer.AddTrack("audio", Opus());
+            Assert.AreEqual(MediaDirection.SendOnly, video.Direction);
+            Assert.IsNull(video.CurrentDirection, "of no answer yet");
 
             await Connect(offerer, answerer, trace);
 
             Assert.IsFalse(video.IsRejected);
+            Assert.AreEqual(MediaDirection.SendOnly, video.CurrentDirection);
             Assert.AreEqual("H264", video.Formats.Single().Name, "the format the answer took");
             Assert.IsTrue(audio.IsRejected);
+            Assert.AreEqual(MediaDirection.Inactive, audio.CurrentDirection);
+            Assert.AreEqual(MediaDirection.RecvOnly, answerer.Tracks.Single().CurrentDirection);
             Assert.IsFalse(offerer.SendRtp(audio, new byte[10], 0, false, 111), "a rejected track sends nothing");
             Assert.IsFalse(offerer.SendRtp(video, new byte[10], 0, false, 98), "nor of a format not taken");
             Assert.IsTrue(offerer.SendRtp(video, new byte[10], 0, false, 96));

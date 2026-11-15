@@ -52,6 +52,15 @@ namespace SharpWebRTC
         Closed
     }
 
+    /// <summary>The direction of a media description (RFC 8866 6.7), from this connection's side.</summary>
+    public enum MediaDirection
+    {
+        SendRecv,
+        SendOnly,
+        RecvOnly,
+        Inactive
+    }
+
     /// <summary>
     /// A media description of the session: of an offer that was answered, one it receives, of the formats the answer took of
     /// it; of one this connection offered, one it sends - <see cref="PeerConnection.AddTrack"/> - of the formats the answer
@@ -59,11 +68,12 @@ namespace SharpWebRTC
     /// </summary>
     public sealed class MediaTrack
     {
-        internal MediaTrack(string kind, string mid, IReadOnlyList<RtpFormat> formats, RtpSender sender = null)
+        internal MediaTrack(string kind, string mid, IReadOnlyList<RtpFormat> formats, MediaDirection direction, RtpSender sender = null)
         {
             Kind = kind;
             Mid = mid;
             Formats = formats;
+            Direction = direction;
             Sender = sender;
         }
 
@@ -71,6 +81,12 @@ namespace SharpWebRTC
         public string Kind { get; }
         public string Mid { get; }
         public IReadOnlyList<RtpFormat> Formats { get; internal set; }
+
+        /// <summary>The direction this connection asks for it, in the descriptions it writes.</summary>
+        public MediaDirection Direction { get; internal set; }
+
+        /// <summary>The direction last negotiated of it: null until its offer is answered; of one rejected, inactive.</summary>
+        public MediaDirection? CurrentDirection { get; internal set; }
 
         /// <summary>Whether it is one this connection sends, rather than receives.</summary>
         public bool IsSending => Sender != null;
@@ -310,52 +326,99 @@ namespace SharpWebRTC
                 throw new ObjectDisposedException(nameof(PeerConnection));
             if (_isOfferer)
                 throw new InvalidOperationException("It offered: the peer's answer is of SetAnswer.");
-            if (RemoteDescription != null)
-                return AnswerAgain(offer);
 
             var remote = SessionDescription.Parse(offer);
             var transport = remote.Media.FirstOrDefault(m => m.Port != 0) ?? throw new ArgumentException("The offer has no media.", nameof(offer));
+            var (ufrag, password, fingerprint) = ReadTransport(remote, transport, "offer", nameof(offer));
+            bool remoteLite = remote.HasAttribute("ice-lite");
+            bool again = RemoteDescription != null;
+
+            Dictionary<MediaDescription, List<RtpFormat>> accepted;
+            IReadOnlyList<IceCandidate> candidates;
+            if (!again)
+            {
+                SetRemoteFingerprint(fingerprint);
+                // RFC 8842 5.3: "active" of the offer leaves the answerer passive, the DTLS server; else - "actpass", "passive" -
+                // the answerer is the client
+                string setup = remote.GetAttribute(transport, "setup") ?? "actpass";
+                _isDtlsClient = setup != "active";
+
+                // RFC 8445 6.1.1: of a lite peer, the full agent controls; of two lite ones, neither would check
+                if (remoteLite && _options.Ice.Lite)
+                    throw new NotSupportedException("The offerer is ICE lite, and so is this answerer: neither would check a pair.");
+                _options.Ice.Role = IceRole.Controlled;
+                CreateAgent();
+                _agent.SetRemoteLite(remoteLite);
+
+                accepted = Accept(remote);
+                if (accepted.Count == 0)
+                    throw new NotSupportedException("The offer sends none of the media of the formats accepted.");
+
+                lock (_sync)
+                {
+                    foreach (var media in remote.Media.Where(accepted.ContainsKey))
+                    {
+                        var track = new MediaTrack(media.Kind, media.Mid, accepted[media], MediaDirection.RecvOnly) { CurrentDirection = MediaDirection.RecvOnly };
+                        _tracks.Add(track);
+                        foreach (var format in track.Formats)
+                            _tracksByPayloadType[format.PayloadType] = track;
+                    }
+                }
+                candidates = await _agent.GatherCandidatesAsync(cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                // a later offer: of new ICE credentials, a restart; of the media and the DTLS association as they were
+                int space = fingerprint.IndexOf(' ');
+                if (!string.Equals(fingerprint.Substring(space + 1).Trim(), _remoteFingerprint, StringComparison.OrdinalIgnoreCase))
+                    throw new NotSupportedException("The offer is of another fingerprint: a new DTLS association is not done.");
+
+                accepted = Accept(remote);
+                var mids = remote.Media.Where(accepted.ContainsKey).Select(m => m.Kind + " " + m.Mid).ToList();
+                List<string> before;
+                lock (_sync)
+                    before = _tracks.Select(t => t.Kind + " " + t.Mid).ToList();
+                if (!mids.SequenceEqual(before))
+                    throw new NotSupportedException("The offer is of other media than the first: only ICE is renegotiated.");
+
+                if (remoteLite && _agent.IsLite)
+                    throw new NotSupportedException("The offerer is ICE lite, and so is this answerer: neither would check a pair.");
+                _agent.SetRemoteLite(remoteLite);
+                if (_agent.SetRemoteCredentials(ufrag, password))
+                    Trace("ICE restart of the offer");
+                AddRemoteCandidates(remote);
+                _sessionVersion++;
+                candidates = _agent.LocalCandidates;
+            }
+
+            RemoteDescription = remote;
+            LocalDescription = WriteDescription(AnswerSections(remote, accepted), candidates);
+            if (!again)
+                Begin(remote, ufrag, password);
+            return LocalDescription.ToString();
+        }
+
+        // the ICE credentials and the fingerprint of a description, of its first media description that is not rejected
+        private static (string Ufrag, string Password, string Fingerprint) ReadTransport(SessionDescription remote, MediaDescription transport, string what, string parameter)
+        {
             string ufrag = remote.GetAttribute(transport, "ice-ufrag");
             string password = remote.GetAttribute(transport, "ice-pwd");
             string fingerprint = remote.GetAttribute(transport, "fingerprint");
             if (ufrag == null || password == null || fingerprint == null)
-                throw new ArgumentException("The offer has no ICE credentials, or no fingerprint.", nameof(offer));
+                throw new ArgumentException($"The {what} has no ICE credentials, or no fingerprint.", parameter);
+            return (ufrag, password, fingerprint);
+        }
+
+        private void SetRemoteFingerprint(string fingerprint)
+        {
             int space = fingerprint.IndexOf(' ');
             _remoteFingerprintAlgorithm = fingerprint.Substring(0, space).Trim();
             _remoteFingerprint = fingerprint.Substring(space + 1).Trim().ToUpperInvariant();
+        }
 
-            // RFC 8842 5.3: "active" of the offer leaves the answerer passive, the DTLS server; else - "actpass", "passive" -
-            // the answerer is the client
-            string setup = remote.GetAttribute(transport, "setup") ?? "actpass";
-            _isDtlsClient = setup != "active";
-
-            // RFC 8445 6.1.1: of a lite peer, the full agent controls; of two lite ones, neither would check
-            bool remoteLite = remote.HasAttribute("ice-lite");
-            if (remoteLite && _options.Ice.Lite)
-                throw new NotSupportedException("The offerer is ICE lite, and so is this answerer: neither would check a pair.");
-            _options.Ice.Role = IceRole.Controlled;
-            CreateAgent();
-            _agent.SetRemoteLite(remoteLite);
-
-            var accepted = Accept(remote);
-            if (accepted.Count == 0)
-                throw new NotSupportedException("The offer sends none of the media of the formats accepted.");
-
-            lock (_sync)
-            {
-                foreach (var media in remote.Media.Where(accepted.ContainsKey))
-                {
-                    var track = new MediaTrack(media.Kind, media.Mid, accepted[media]);
-                    _tracks.Add(track);
-                    foreach (var format in track.Formats)
-                        _tracksByPayloadType[format.PayloadType] = track;
-                }
-            }
-
-            var candidates = await _agent.GatherCandidatesAsync(cancellationToken).ConfigureAwait(false);
-            RemoteDescription = remote;
-            LocalDescription = CreateAnswer(remote, accepted, candidates);
-
+        // of the first description of the peer: its credentials and candidates, those trickled before it, and ICE begun
+        private void Begin(SessionDescription remote, string ufrag, string password)
+        {
             _agent.SetRemoteCredentials(ufrag, password);
             AddRemoteCandidates(remote);
             List<string> pending;
@@ -368,7 +431,6 @@ namespace SharpWebRTC
                 _agent.AddRemoteCandidate(candidate);
             _agent.Start();
             SetState(PeerConnectionState.Connecting);
-            return LocalDescription.ToString();
         }
 
         private void CreateAgent()
@@ -414,42 +476,6 @@ namespace SharpWebRTC
                 _agent.SetRemoteGatheringComplete();
         }
 
-        // a later offer: of new ICE credentials, a restart; of the media and the DTLS association as they were
-        private string AnswerAgain(string offer)
-        {
-            var remote = SessionDescription.Parse(offer);
-            var transport = remote.Media.FirstOrDefault(m => m.Port != 0) ?? throw new ArgumentException("The offer has no media.", nameof(offer));
-            string ufrag = remote.GetAttribute(transport, "ice-ufrag");
-            string password = remote.GetAttribute(transport, "ice-pwd");
-            string fingerprint = remote.GetAttribute(transport, "fingerprint");
-            if (ufrag == null || password == null || fingerprint == null)
-                throw new ArgumentException("The offer has no ICE credentials, or no fingerprint.", nameof(offer));
-            int space = fingerprint.IndexOf(' ');
-            if (!string.Equals(fingerprint.Substring(space + 1).Trim(), _remoteFingerprint, StringComparison.OrdinalIgnoreCase))
-                throw new NotSupportedException("The offer is of another fingerprint: a new DTLS association is not done.");
-
-            var accepted = Accept(remote);
-            var mids = remote.Media.Where(accepted.ContainsKey).Select(m => m.Kind + " " + m.Mid).ToList();
-            List<string> before;
-            lock (_sync)
-                before = _tracks.Select(t => t.Kind + " " + t.Mid).ToList();
-            if (!mids.SequenceEqual(before))
-                throw new NotSupportedException("The offer is of other media than the first: only ICE is renegotiated.");
-
-            bool remoteLite = remote.HasAttribute("ice-lite");
-            if (remoteLite && _agent.IsLite)
-                throw new NotSupportedException("The offerer is ICE lite, and so is this answerer: neither would check a pair.");
-            _agent.SetRemoteLite(remoteLite);
-            if (_agent.SetRemoteCredentials(ufrag, password))
-                Trace("ICE restart of the offer");
-            AddRemoteCandidates(remote);
-
-            RemoteDescription = remote;
-            _sessionVersion++;
-            LocalDescription = CreateAnswer(remote, accepted, _agent.LocalCandidates);
-            return LocalDescription.ToString();
-        }
-
         /// <summary>
         /// A candidate the peer trickled (RFC 8838): "candidate:..." of its "a=candidate" line; of "end-of-candidates", or of an
         /// empty one - a browser's last - the peer has no more. One that comes before the peer's description - its offer
@@ -474,78 +500,6 @@ namespace SharpWebRTC
                 }
             }
             return _agent.AddRemoteCandidate(candidate);
-        }
-
-        private SessionDescription CreateAnswer(SessionDescription offer, Dictionary<MediaDescription, List<RtpFormat>> accepted, IReadOnlyList<IceCandidate> candidates)
-        {
-            var answer = new SessionDescription();
-            answer.Lines.Add(new SdpLine('v', "0"));
-            // one session, its version up of each answer (RFC 8866 5.2)
-            answer.Lines.Add(new SdpLine('o', $"- {_sessionId} {_sessionVersion.ToString(CultureInfo.InvariantCulture)} IN IP4 127.0.0.1"));
-            answer.Lines.Add(new SdpLine('s', "-"));
-            answer.Lines.Add(new SdpLine('t', "0 0"));
-            if (_agent.IsLite)
-                answer.Lines.Add(SdpLine.Attribute("ice-lite"));
-            var mids = offer.Media.Where(accepted.ContainsKey).Select(m => m.Mid).Where(mid => mid != null).ToList();
-            if (mids.Count > 0)
-                answer.Lines.Add(SdpLine.Attribute("group", "BUNDLE " + string.Join(" ", mids)));
-
-            bool first = true;
-            foreach (var media in offer.Media)
-            {
-                var description = new MediaDescription { Kind = media.Kind, Protocol = media.Protocol };
-                if (!accepted.TryGetValue(media, out var formats))
-                {
-                    // rejected: of its port 0, its formats as they were (RFC 8866 5.14)
-                    description.Port = 0;
-                    description.FormatIds.AddRange(media.FormatIds);
-                    description.Lines.Add(new SdpLine('c', "IN IP4 0.0.0.0"));
-                    if (media.Mid != null)
-                        description.Lines.Add(SdpLine.Attribute("mid", media.Mid));
-                    description.Lines.Add(SdpLine.Attribute("inactive"));
-                    answer.Media.Add(description);
-                    continue;
-                }
-
-                description.Port = 9;
-                description.FormatIds.AddRange(formats.Select(f => f.PayloadType.ToString(CultureInfo.InvariantCulture)));
-                description.Lines.Add(new SdpLine('c', "IN IP4 0.0.0.0"));
-                description.Lines.Add(SdpLine.Attribute("rtcp", "9 IN IP4 0.0.0.0"));
-                description.Lines.Add(SdpLine.Attribute("ice-ufrag", _agent.LocalUfrag));
-                description.Lines.Add(SdpLine.Attribute("ice-pwd", _agent.LocalPassword));
-                description.Lines.Add(SdpLine.Attribute("ice-options", "trickle"));
-                description.Lines.Add(SdpLine.Attribute("fingerprint", "sha-256 " + LocalFingerprint));
-                description.Lines.Add(SdpLine.Attribute("setup", _isDtlsClient ? "active" : "passive"));
-                if (media.Mid != null)
-                    description.Lines.Add(SdpLine.Attribute("mid", media.Mid));
-                description.Lines.Add(SdpLine.Attribute("recvonly"));
-                description.Lines.Add(SdpLine.Attribute("rtcp-mux"));
-                if (media.HasAttribute("rtcp-rsize"))
-                    description.Lines.Add(SdpLine.Attribute("rtcp-rsize"));
-
-                foreach (var format in formats)
-                {
-                    string id = format.PayloadType.ToString(CultureInfo.InvariantCulture);
-                    string channels = format.Channels > 1 ? "/" + format.Channels.ToString(CultureInfo.InvariantCulture) : "";
-                    description.Lines.Add(SdpLine.Attribute("rtpmap", $"{id} {format.Name}/{format.ClockRate.ToString(CultureInfo.InvariantCulture)}{channels}"));
-                    // of feedback, the PLI this connection sends alone
-                    if (format.Feedback.Contains("nack pli"))
-                        description.Lines.Add(SdpLine.Attribute("rtcp-fb", id + " nack pli"));
-                    if (!string.IsNullOrEmpty(format.Parameters))
-                        description.Lines.Add(SdpLine.Attribute("fmtp", id + " " + format.Parameters));
-                }
-
-                // the candidates of the one transport, in its first media description, gathered all
-                if (first)
-                {
-                    foreach (var candidate in candidates)
-                        description.Lines.Add(SdpLine.Attribute("candidate", candidate.ToString().Substring("candidate:".Length)));
-                    description.Lines.Add(SdpLine.Attribute("end-of-candidates"));
-                    first = false;
-                }
-                answer.Media.Add(description);
-            }
-            return answer;
         }
 
         /// <summary>
@@ -582,7 +536,7 @@ namespace SharpWebRTC
                 }
                 while (ssrc == 0 || ssrc == _ssrc || _tracks.Any(t => t.LocalSsrc == ssrc));
                 var sender = new RtpSender(ssrc, BinaryPrimitives.ReadUInt16LittleEndian(random.AsSpan(4)), _options.RetransmissionHistory, _options.MaxRetransmissionsPerSecond);
-                var track = new MediaTrack(kind, _tracks.Count.ToString(CultureInfo.InvariantCulture), formats.ToList(), sender);
+                var track = new MediaTrack(kind, _tracks.Count.ToString(CultureInfo.InvariantCulture), formats.ToList(), MediaDirection.SendOnly, sender);
                 _tracks.Add(track);
                 return track;
             }
@@ -610,69 +564,8 @@ namespace SharpWebRTC
                 CreateAgent();
             }
             var candidates = await _agent.GatherCandidatesAsync(cancellationToken).ConfigureAwait(false);
-            LocalDescription = CreateOffer(candidates);
+            LocalDescription = WriteDescription(OfferSections(), candidates);
             return LocalDescription.ToString();
-        }
-
-        private SessionDescription CreateOffer(IReadOnlyList<IceCandidate> candidates)
-        {
-            var offer = new SessionDescription();
-            offer.Lines.Add(new SdpLine('v', "0"));
-            offer.Lines.Add(new SdpLine('o', $"- {_sessionId} {_sessionVersion.ToString(CultureInfo.InvariantCulture)} IN IP4 127.0.0.1"));
-            offer.Lines.Add(new SdpLine('s', "-"));
-            offer.Lines.Add(new SdpLine('t', "0 0"));
-            if (_agent.IsLite)
-                offer.Lines.Add(SdpLine.Attribute("ice-lite"));
-            List<MediaTrack> tracks;
-            lock (_sync)
-                tracks = _tracks.ToList();
-            offer.Lines.Add(SdpLine.Attribute("group", "BUNDLE " + string.Join(" ", tracks.Select(t => t.Mid))));
-            offer.Lines.Add(SdpLine.Attribute("msid-semantic", " WMS " + _streamId));
-
-            bool first = true;
-            foreach (var track in tracks)
-            {
-                var description = new MediaDescription { Kind = track.Kind, Port = 9, Protocol = "UDP/TLS/RTP/SAVPF" };
-                description.FormatIds.AddRange(track.Formats.Select(f => f.PayloadType.ToString(CultureInfo.InvariantCulture)));
-                description.Lines.Add(new SdpLine('c', "IN IP4 0.0.0.0"));
-                description.Lines.Add(SdpLine.Attribute("rtcp", "9 IN IP4 0.0.0.0"));
-                description.Lines.Add(SdpLine.Attribute("ice-ufrag", _agent.LocalUfrag));
-                description.Lines.Add(SdpLine.Attribute("ice-pwd", _agent.LocalPassword));
-                description.Lines.Add(SdpLine.Attribute("ice-options", "trickle"));
-                description.Lines.Add(SdpLine.Attribute("fingerprint", "sha-256 " + LocalFingerprint));
-                description.Lines.Add(SdpLine.Attribute("setup", "actpass"));
-                description.Lines.Add(SdpLine.Attribute("mid", track.Mid));
-                description.Lines.Add(SdpLine.Attribute("msid", _streamId + " " + track.Id));
-                description.Lines.Add(SdpLine.Attribute("sendonly"));
-                description.Lines.Add(SdpLine.Attribute("rtcp-mux"));
-
-                foreach (var format in track.Formats)
-                {
-                    string id = format.PayloadType.ToString(CultureInfo.InvariantCulture);
-                    string channels = format.Channels > 1 ? "/" + format.Channels.ToString(CultureInfo.InvariantCulture) : "";
-                    description.Lines.Add(SdpLine.Attribute("rtpmap", $"{id} {format.Name}/{format.ClockRate.ToString(CultureInfo.InvariantCulture)}{channels}"));
-                    var feedback = format.Feedback.Count > 0 || track.Kind != "video" ? (IEnumerable<string>)format.Feedback : new[] { "nack", "nack pli", "ccm fir" };
-                    foreach (string type in feedback)
-                        description.Lines.Add(SdpLine.Attribute("rtcp-fb", id + " " + type));
-                    if (!string.IsNullOrEmpty(format.Parameters))
-                        description.Lines.Add(SdpLine.Attribute("fmtp", id + " " + format.Parameters));
-                }
-                // its source, and the stream and track it is of (RFC 5576, RFC 8830)
-                string ssrc = track.LocalSsrc.ToString(CultureInfo.InvariantCulture);
-                description.Lines.Add(SdpLine.Attribute("ssrc", ssrc + " cname:" + _cname));
-                description.Lines.Add(SdpLine.Attribute("ssrc", ssrc + " msid:" + _streamId + " " + track.Id));
-
-                // the candidates of the one transport, in its first media description, gathered all
-                if (first)
-                {
-                    foreach (var candidate in candidates)
-                        description.Lines.Add(SdpLine.Attribute("candidate", candidate.ToString().Substring("candidate:".Length)));
-                    description.Lines.Add(SdpLine.Attribute("end-of-candidates"));
-                    first = false;
-                }
-                offer.Media.Add(description);
-            }
-            return offer;
         }
 
         /// <summary>
@@ -693,14 +586,8 @@ namespace SharpWebRTC
 
             var remote = SessionDescription.Parse(answer);
             var transport = remote.Media.FirstOrDefault(m => m.Port != 0) ?? throw new NotSupportedException("The answer rejects every track.");
-            string ufrag = remote.GetAttribute(transport, "ice-ufrag");
-            string password = remote.GetAttribute(transport, "ice-pwd");
-            string fingerprint = remote.GetAttribute(transport, "fingerprint");
-            if (ufrag == null || password == null || fingerprint == null)
-                throw new ArgumentException("The answer has no ICE credentials, or no fingerprint.", nameof(answer));
-            int space = fingerprint.IndexOf(' ');
-            _remoteFingerprintAlgorithm = fingerprint.Substring(0, space).Trim();
-            _remoteFingerprint = fingerprint.Substring(space + 1).Trim().ToUpperInvariant();
+            var (ufrag, password, fingerprint) = ReadTransport(remote, transport, "answer", nameof(answer));
+            SetRemoteFingerprint(fingerprint);
             // an answer of no "setup" is of the default of an actpass offer's answerer: "active" (RFC 8842 5.2)
             _isDtlsClient = remote.GetAttribute(transport, "setup") == "passive";
 
@@ -724,10 +611,12 @@ namespace SharpWebRTC
                 if (taken.Count == 0)
                 {
                     track.IsRejected = true;
+                    track.CurrentDirection = MediaDirection.Inactive;
                     Trace($"The answer rejects {track.Kind} {track.Mid}");
                     continue;
                 }
                 track.Formats = taken;
+                track.CurrentDirection = track.Direction;
                 accepted++;
             }
             if (accepted == 0)
@@ -735,21 +624,176 @@ namespace SharpWebRTC
 
             RemoteDescription = remote;
             _agent.SetRemoteLite(remoteLite);
-            _agent.SetRemoteCredentials(ufrag, password);
-            AddRemoteCandidates(remote);
-            List<string> pending;
-            lock (_sync)
-            {
-                pending = _pendingCandidates.ToList();
-                _pendingCandidates.Clear();
-            }
-            foreach (string candidate in pending)
-                _agent.AddRemoteCandidate(candidate);
-            _agent.Start();
-            SetState(PeerConnectionState.Connecting);
+            Begin(remote, ufrag, password);
         }
 
         #endregion // Offer and answer
+
+        #region Descriptions written
+
+        // a media description this connection writes, of a track it offers or of a media description of the peer's offer
+        private sealed class MediaSection
+        {
+            public string Kind;
+            public string Protocol;
+            public string Mid;
+            // of one rejected: its port 0, of the formats of the offer as they were (RFC 8866 5.14)
+            public bool IsRejected;
+            public IReadOnlyList<string> RejectedFormatIds;
+            public IReadOnlyList<RtpFormat> Formats;
+            public Func<RtpFormat, IEnumerable<string>> Feedback;
+            public string Setup;
+            public MediaDirection Direction;
+            public bool ReducedSize;
+            // of one that sends, its source and its "a=msid"
+            public MediaTrack Track;
+        }
+
+        private static bool Sends(MediaDirection direction) => direction == MediaDirection.SendRecv || direction == MediaDirection.SendOnly;
+
+        private static string ToSdp(MediaDirection direction)
+        {
+            switch (direction)
+            {
+                case MediaDirection.SendRecv: return "sendrecv";
+                case MediaDirection.SendOnly: return "sendonly";
+                case MediaDirection.RecvOnly: return "recvonly";
+                default: return "inactive";
+            }
+        }
+
+        // of each track, its media description: its DTLS "actpass"; of video, of no feedback given, NACK, PLI and FIR
+        private List<MediaSection> OfferSections()
+        {
+            List<MediaTrack> tracks;
+            lock (_sync)
+                tracks = _tracks.ToList();
+            return tracks.Select(track => new MediaSection
+            {
+                Kind = track.Kind,
+                Protocol = "UDP/TLS/RTP/SAVPF",
+                Mid = track.Mid,
+                Formats = track.Formats,
+                Feedback = format => format.Feedback.Count > 0 || track.Kind != "video" ? (IEnumerable<string>)format.Feedback : new[] { "nack", "nack pli", "ccm fir" },
+                Setup = "actpass",
+                Direction = track.Direction,
+                Track = track,
+            }).ToList();
+        }
+
+        // of each media description of the offer, the answer's: of the formats accepted, received; the rest rejected
+        private List<MediaSection> AnswerSections(SessionDescription offer, Dictionary<MediaDescription, List<RtpFormat>> accepted)
+        {
+            return offer.Media.Select(media => accepted.TryGetValue(media, out var formats)
+                ? new MediaSection
+                {
+                    Kind = media.Kind,
+                    Protocol = media.Protocol,
+                    Mid = media.Mid,
+                    Formats = formats,
+                    // of feedback, the PLI this connection sends alone
+                    Feedback = format => format.Feedback.Contains("nack pli") ? new[] { "nack pli" } : Array.Empty<string>(),
+                    Setup = _isDtlsClient ? "active" : "passive",
+                    Direction = MediaDirection.RecvOnly,
+                    ReducedSize = media.HasAttribute("rtcp-rsize"),
+                }
+                : new MediaSection
+                {
+                    Kind = media.Kind,
+                    Protocol = media.Protocol,
+                    Mid = media.Mid,
+                    IsRejected = true,
+                    RejectedFormatIds = media.FormatIds,
+                }).ToList();
+        }
+
+        private SessionDescription WriteDescription(IReadOnlyList<MediaSection> sections, IReadOnlyList<IceCandidate> candidates)
+        {
+            var description = new SessionDescription();
+            description.Lines.Add(new SdpLine('v', "0"));
+            // one session, its version up of each answer (RFC 8866 5.2)
+            description.Lines.Add(new SdpLine('o', $"- {_sessionId} {_sessionVersion.ToString(CultureInfo.InvariantCulture)} IN IP4 127.0.0.1"));
+            description.Lines.Add(new SdpLine('s', "-"));
+            description.Lines.Add(new SdpLine('t', "0 0"));
+            if (_agent.IsLite)
+                description.Lines.Add(SdpLine.Attribute("ice-lite"));
+            var mids = sections.Where(s => !s.IsRejected && s.Mid != null).Select(s => s.Mid).ToList();
+            if (mids.Count > 0)
+                description.Lines.Add(SdpLine.Attribute("group", "BUNDLE " + string.Join(" ", mids)));
+            if (sections.Any(s => !s.IsRejected && Sends(s.Direction)))
+                description.Lines.Add(SdpLine.Attribute("msid-semantic", " WMS " + _streamId));
+
+            // the candidates of the one transport, in its first media description, gathered all
+            bool first = true;
+            foreach (var section in sections)
+            {
+                description.Media.Add(section.IsRejected ? WriteRejected(section) : WriteMedia(section, first ? candidates : null));
+                first &= section.IsRejected;
+            }
+            return description;
+        }
+
+        private static MediaDescription WriteRejected(MediaSection section)
+        {
+            var media = new MediaDescription { Kind = section.Kind, Port = 0, Protocol = section.Protocol };
+            media.FormatIds.AddRange(section.RejectedFormatIds);
+            media.Lines.Add(new SdpLine('c', "IN IP4 0.0.0.0"));
+            if (section.Mid != null)
+                media.Lines.Add(SdpLine.Attribute("mid", section.Mid));
+            media.Lines.Add(SdpLine.Attribute("inactive"));
+            return media;
+        }
+
+        private MediaDescription WriteMedia(MediaSection section, IReadOnlyList<IceCandidate> candidates)
+        {
+            bool sends = Sends(section.Direction);
+            var media = new MediaDescription { Kind = section.Kind, Port = 9, Protocol = section.Protocol };
+            media.FormatIds.AddRange(section.Formats.Select(f => f.PayloadType.ToString(CultureInfo.InvariantCulture)));
+            media.Lines.Add(new SdpLine('c', "IN IP4 0.0.0.0"));
+            media.Lines.Add(SdpLine.Attribute("rtcp", "9 IN IP4 0.0.0.0"));
+            media.Lines.Add(SdpLine.Attribute("ice-ufrag", _agent.LocalUfrag));
+            media.Lines.Add(SdpLine.Attribute("ice-pwd", _agent.LocalPassword));
+            media.Lines.Add(SdpLine.Attribute("ice-options", "trickle"));
+            media.Lines.Add(SdpLine.Attribute("fingerprint", "sha-256 " + LocalFingerprint));
+            media.Lines.Add(SdpLine.Attribute("setup", section.Setup));
+            if (section.Mid != null)
+                media.Lines.Add(SdpLine.Attribute("mid", section.Mid));
+            if (sends)
+                media.Lines.Add(SdpLine.Attribute("msid", _streamId + " " + section.Track.Id));
+            media.Lines.Add(SdpLine.Attribute(ToSdp(section.Direction)));
+            media.Lines.Add(SdpLine.Attribute("rtcp-mux"));
+            if (section.ReducedSize)
+                media.Lines.Add(SdpLine.Attribute("rtcp-rsize"));
+
+            foreach (var format in section.Formats)
+            {
+                string id = format.PayloadType.ToString(CultureInfo.InvariantCulture);
+                string channels = format.Channels > 1 ? "/" + format.Channels.ToString(CultureInfo.InvariantCulture) : "";
+                media.Lines.Add(SdpLine.Attribute("rtpmap", $"{id} {format.Name}/{format.ClockRate.ToString(CultureInfo.InvariantCulture)}{channels}"));
+                foreach (string type in section.Feedback(format))
+                    media.Lines.Add(SdpLine.Attribute("rtcp-fb", id + " " + type));
+                if (!string.IsNullOrEmpty(format.Parameters))
+                    media.Lines.Add(SdpLine.Attribute("fmtp", id + " " + format.Parameters));
+            }
+
+            if (sends)
+            {
+                // its source, and the stream and track it is of (RFC 5576, RFC 8830)
+                string ssrc = section.Track.LocalSsrc.ToString(CultureInfo.InvariantCulture);
+                media.Lines.Add(SdpLine.Attribute("ssrc", ssrc + " cname:" + _cname));
+                media.Lines.Add(SdpLine.Attribute("ssrc", ssrc + " msid:" + _streamId + " " + section.Track.Id));
+            }
+
+            if (candidates != null)
+            {
+                foreach (var candidate in candidates)
+                    media.Lines.Add(SdpLine.Attribute("candidate", candidate.ToString().Substring("candidate:".Length)));
+                media.Lines.Add(SdpLine.Attribute("end-of-candidates"));
+            }
+            return media;
+        }
+
+        #endregion // Descriptions written
 
         #region DTLS
 
