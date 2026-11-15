@@ -8,6 +8,7 @@ Built of:
 What it does:
 1. SDP offer and answer [RFC8829](https://www.rfc-editor.org/rfc/rfc8829): the media the offer sends, of the formats accepted, received; the rest rejected
 1. One transport for all media: BUNDLE [RFC9143](https://www.rfc-editor.org/rfc/rfc9143) and rtcp-mux [RFC5761](https://www.rfc-editor.org/rfc/rfc5761)
+1. Each RTP packet of its track: of its source bound, of its MID header extension [RFC8285](https://www.rfc-editor.org/rfc/rfc8285), of the sources the offer signals [RFC5576](https://www.rfc-editor.org/rfc/rfc5576), or of a payload type of one track alone, as browsers share them across tracks
 1. ICE of the offer's: an offerer of ICE lite controlled, a lite answerer of its options saying "a=ice-lite", end-of-candidates of the offer or trickled [RFC8838](https://www.rfc-editor.org/rfc/rfc8838), candidates of TCP [RFC6544](https://www.rfc-editor.org/rfc/rfc6544) and of mDNS names
 1. ICE restart [RFC8445](https://www.rfc-editor.org/rfc/rfc8445): a new offer of new ICE credentials answered of the agent's new ones, the media and the DTLS association as they were
 1. DTLS as the client or the server [RFC8842](https://www.rfc-editor.org/rfc/rfc8842), the peer's certificate checked against the offer's fingerprint [RFC8122](https://www.rfc-editor.org/rfc/rfc8122)

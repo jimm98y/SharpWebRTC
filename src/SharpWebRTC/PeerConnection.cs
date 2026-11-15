@@ -237,7 +237,8 @@ namespace SharpWebRTC
         private readonly object _sync = new object();
         private readonly Certificate _certificate;
         private readonly AsymmetricKeyParameter _privateKey;
-        private readonly Dictionary<int, MediaTrack> _tracksByPayloadType = new Dictionary<int, MediaTrack>();
+        // of each RTP packet, its track: of the descriptions last negotiated, swapped whole of each new one
+        private volatile RtpDemux _demux = RtpDemux.Empty;
         private readonly Dictionary<uint, ReceptionStatistics> _statistics = new Dictionary<uint, ReceptionStatistics>();
         private readonly List<MediaTrack> _tracks = new List<MediaTrack>();
         // the peer's candidates trickled before its offer was answered
@@ -354,15 +355,16 @@ namespace SharpWebRTC
                 if (accepted.Count == 0)
                     throw new NotSupportedException("The offer sends none of the media of the formats accepted.");
 
+                var received = new List<(MediaTrack, MediaDescription)>();
                 lock (_sync)
                 {
                     foreach (var media in remote.Media.Where(accepted.ContainsKey))
                     {
                         var track = new MediaTrack(media.Kind, media.Mid, accepted[media], MediaDirection.RecvOnly) { CurrentDirection = MediaDirection.RecvOnly };
                         _tracks.Add(track);
-                        foreach (var format in track.Formats)
-                            _tracksByPayloadType[format.PayloadType] = track;
+                        received.Add((track, media));
                     }
+                    _demux = RtpDemux.Create(received);
                 }
                 candidates = await _agent.GatherCandidatesAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -374,15 +376,18 @@ namespace SharpWebRTC
                     throw new NotSupportedException("The offer is of another fingerprint: a new DTLS association is not done.");
 
                 accepted = Accept(remote);
-                var mids = remote.Media.Where(accepted.ContainsKey).Select(m => m.Kind + " " + m.Mid).ToList();
-                List<string> before;
+                var offered = remote.Media.Where(accepted.ContainsKey).ToList();
+                List<MediaTrack> tracks;
                 lock (_sync)
-                    before = _tracks.Select(t => t.Kind + " " + t.Mid).ToList();
-                if (!mids.SequenceEqual(before))
+                    tracks = _tracks.ToList();
+                if (!offered.Select(m => m.Kind + " " + m.Mid).SequenceEqual(tracks.Select(t => t.Kind + " " + t.Mid)))
                     throw new NotSupportedException("The offer is of other media than the first: only ICE is renegotiated.");
 
                 if (remoteLite && _agent.IsLite)
                     throw new NotSupportedException("The offerer is ICE lite, and so is this answerer: neither would check a pair.");
+                // of the same media, what it signals now of their sources and their MID extension
+                lock (_sync)
+                    _demux = RtpDemux.Create(tracks.Zip(offered, (track, media) => (track, media)), _demux);
                 _agent.SetRemoteLite(remoteLite);
                 if (_agent.SetRemoteCredentials(ufrag, password))
                     Trace("ICE restart of the offer");
@@ -600,6 +605,7 @@ namespace SharpWebRTC
             lock (_sync)
                 tracks = _tracks.ToList();
             int accepted = 0;
+            var received = new List<(MediaTrack, MediaDescription)>();
             for (int i = 0; i < tracks.Count; i++)
             {
                 var track = tracks[i];
@@ -617,11 +623,15 @@ namespace SharpWebRTC
                 }
                 track.Formats = taken;
                 track.CurrentDirection = track.Direction;
+                if (Receives(track.Direction))
+                    received.Add((track, media));
                 accepted++;
             }
             if (accepted == 0)
                 throw new NotSupportedException("The answer rejects every track.");
 
+            lock (_sync)
+                _demux = RtpDemux.Create(received);
             RemoteDescription = remote;
             _agent.SetRemoteLite(remoteLite);
             Begin(remote, ufrag, password);
@@ -645,11 +655,18 @@ namespace SharpWebRTC
             public string Setup;
             public MediaDirection Direction;
             public bool ReducedSize;
+            // of the MID header extension, its "a=extmap" ID; 0 of none
+            public int MidExtensionId;
             // of one that sends, its source and its "a=msid"
             public MediaTrack Track;
         }
 
         private static bool Sends(MediaDirection direction) => direction == MediaDirection.SendRecv || direction == MediaDirection.SendOnly;
+
+        private static bool Receives(MediaDirection direction) => direction == MediaDirection.SendRecv || direction == MediaDirection.RecvOnly;
+
+        // the ID this connection offers the MID header extension of, of a media description it receives
+        private const int OfferedMidExtensionId = 1;
 
         private static string ToSdp(MediaDirection direction)
         {
@@ -677,6 +694,7 @@ namespace SharpWebRTC
                 Feedback = format => format.Feedback.Count > 0 || track.Kind != "video" ? (IEnumerable<string>)format.Feedback : new[] { "nack", "nack pli", "ccm fir" },
                 Setup = "actpass",
                 Direction = track.Direction,
+                MidExtensionId = Receives(track.Direction) ? OfferedMidExtensionId : 0,
                 Track = track,
             }).ToList();
         }
@@ -696,6 +714,8 @@ namespace SharpWebRTC
                     Setup = _isDtlsClient ? "active" : "passive",
                     Direction = MediaDirection.RecvOnly,
                     ReducedSize = media.HasAttribute("rtcp-rsize"),
+                    // of the offer's header extensions, the MID alone, of the offer's ID (RFC 8285 6)
+                    MidExtensionId = RtpDemux.ExtensionId(media, RtpDemux.MidExtensionUri),
                 }
                 : new MediaSection
                 {
@@ -764,6 +784,8 @@ namespace SharpWebRTC
             media.Lines.Add(SdpLine.Attribute("rtcp-mux"));
             if (section.ReducedSize)
                 media.Lines.Add(SdpLine.Attribute("rtcp-rsize"));
+            if (section.MidExtensionId != 0)
+                media.Lines.Add(SdpLine.Attribute("extmap", section.MidExtensionId.ToString(CultureInfo.InvariantCulture) + " " + RtpDemux.MidExtensionUri));
 
             foreach (var format in section.Formats)
             {
@@ -949,9 +971,7 @@ namespace SharpWebRTC
                     return;
                 }
                 int payloadType = buffer[1] & 0x7F;
-                MediaTrack track;
-                lock (_sync)
-                    _tracksByPayloadType.TryGetValue(payloadType, out track);
+                var track = _demux.Route(buffer.AsSpan(0, length));
                 if (track == null)
                     return;
 

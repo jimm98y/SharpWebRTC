@@ -40,6 +40,42 @@ namespace SharpWebRTC.Tests
         }
 
         [TestMethod]
+        [DataRow(true, 0, DisplayName = "of the sources signaled")]
+        [DataRow(false, 3, DisplayName = "of the MID header extension")]
+        public async Task TellsApartTwoVideosOfOnePayloadType(bool signalSsrcs, int midExtensionId)
+        {
+            var trace = new ConcurrentQueue<string>();
+            using var offerer = new TestOfferer { SecondVideo = true, SignalSsrcs = signalSsrcs, MidExtensionId = midExtensionId };
+            using var answerer = CreateAnswerer(trace);
+            var received = new ConcurrentQueue<(string Mid, uint Ssrc)>();
+            answerer.RtpPacketReceived += (s, e) => received.Enqueue((e.Track.Mid, e.Ssrc));
+
+            await Connect(offerer, answerer, trace);
+            CollectionAssert.AreEqual(new[] { "0", "1", "2" }, answerer.Tracks.Select(t => t.Mid).ToArray());
+            var extmaps = answerer.LocalDescription.Media.SelectMany(m => m.GetAttributes("extmap")).ToList();
+            if (midExtensionId == 0)
+                Assert.AreEqual(0, extmaps.Count, "of an offer of no MID extension, none");
+            else
+                Assert.IsTrue(extmaps.Count == 3 && extmaps.All(e => e == "3 urn:ietf:params:rtp-hdrext:sdes:mid"), "the offer's MID extension, of its ID");
+
+            // of the MID, its first packets alone, as a browser's: the source bound of them, the rest of no MID
+            string first = midExtensionId != 0 ? "0" : null, second = midExtensionId != 0 ? "2" : null;
+            for (int i = 0; i < 6; i++)
+            {
+                offerer.SendRtp(offerer.VideoSsrc, TestOfferer.VideoPayloadType, new byte[100], (uint)(3000 * i), true, i < 2 ? first : null);
+                offerer.SendRtp(offerer.SecondVideoSsrc, TestOfferer.VideoPayloadType, new byte[100], (uint)(3000 * i), true, i < 2 ? second : null);
+            }
+            offerer.SendRtp(TestOfferer.AudioPayloadType, new byte[160], 160, false);
+
+            await Until(() => received.Count >= 13, "the RTP\r\n" + string.Join("\r\n", trace));
+            Assert.AreEqual(6, received.Count(r => r.Mid == "0" && r.Ssrc == offerer.VideoSsrc));
+            Assert.AreEqual(6, received.Count(r => r.Mid == "2" && r.Ssrc == offerer.SecondVideoSsrc));
+            Assert.AreEqual(1, received.Count(r => r.Mid == "1" && r.Ssrc == offerer.AudioSsrc));
+            Assert.AreEqual(13, received.Count, "none of another track");
+            CollectionAssert.AreEqual(new[] { offerer.SecondVideoSsrc }, answerer.Tracks[2].Ssrcs.ToArray());
+        }
+
+        [TestMethod]
         public async Task ReceivesWhatTheOffererSends()
         {
             var trace = new ConcurrentQueue<string>();

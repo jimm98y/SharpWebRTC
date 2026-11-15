@@ -36,9 +36,8 @@ namespace SharpWebRTC.Tests
         private Thread _dtlsThread;
         private ISrtpContext _srtp;
         private string _answerFingerprint;
-        // from 0, as a sender's random first may be: what SRTP's replay window once refused
-        private ushort _videoSequence;
-        private ushort _audioSequence;
+        // of each source, from 0, as a sender's random first may be: what SRTP's replay window once refused
+        private readonly ConcurrentDictionary<uint, ushort> _sequences = new ConcurrentDictionary<uint, ushort>();
 
         /// <summary>Of the ICE options given - lite, of TCP - or else of the loopback's, controlling.</summary>
         public TestOfferer(IceAgentOptions ice = null)
@@ -70,6 +69,16 @@ namespace SharpWebRTC.Tests
 
         public uint VideoSsrc { get; } = 0x11111111;
         public uint AudioSsrc { get; } = 0x22222222;
+        public uint SecondVideoSsrc { get; } = 0x33333333;
+
+        /// <summary>Whether it offers a second video, of mid "2", of the first's payload type: as a browser's two cameras are.</summary>
+        public bool SecondVideo { get; set; }
+
+        /// <summary>Whether its offer signals the source of each media description: "a=ssrc".</summary>
+        public bool SignalSsrcs { get; set; }
+
+        /// <summary>The ID of the MID header extension its offer has of each media description; 0 of none.</summary>
+        public int MidExtensionId { get; set; }
 
         /// <summary>The fingerprint of its certificate; another, of the offer, to have the answerer refuse it.</summary>
         public string Fingerprint { get; set; }
@@ -90,20 +99,27 @@ namespace SharpWebRTC.Tests
         {
             var candidates = _ice.GatherCandidatesAsync().GetAwaiter().GetResult();
             var sb = new StringBuilder();
-            sb.Append("v=0\r\no=- 1 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\n");
+            sb.Append("v=0\r\no=- 1 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1" + (SecondVideo ? " 2" : "") + "\r\n");
             if (_ice.IsLite)
                 sb.Append("a=ice-lite\r\n");
-            AppendMedia(sb, "video", "0", VideoPayloadType, "a=rtpmap:96 H264/90000\r\na=rtcp-fb:96 nack pli\r\na=fmtp:96 profile-level-id=42e01f;packetization-mode=1\r\n", candidates);
-            AppendMedia(sb, "audio", "1", AudioPayloadType, "a=rtpmap:0 PCMU/8000\r\n", null);
+            const string video = "a=rtpmap:96 H264/90000\r\na=rtcp-fb:96 nack pli\r\na=fmtp:96 profile-level-id=42e01f;packetization-mode=1\r\n";
+            AppendMedia(sb, "video", "0", VideoPayloadType, VideoSsrc, video, candidates);
+            AppendMedia(sb, "audio", "1", AudioPayloadType, AudioSsrc, "a=rtpmap:0 PCMU/8000\r\n", null);
+            if (SecondVideo)
+                AppendMedia(sb, "video", "2", VideoPayloadType, SecondVideoSsrc, video, null);
             return sb.ToString();
         }
 
-        private void AppendMedia(StringBuilder sb, string kind, string mid, int payloadType, string formats, System.Collections.Generic.IReadOnlyList<IceCandidate> candidates)
+        private void AppendMedia(StringBuilder sb, string kind, string mid, int payloadType, uint ssrc, string formats, System.Collections.Generic.IReadOnlyList<IceCandidate> candidates)
         {
             sb.Append($"m={kind} 9 UDP/TLS/RTP/SAVPF {payloadType}\r\nc=IN IP4 0.0.0.0\r\n");
             sb.Append($"a=ice-ufrag:{_ice.LocalUfrag}\r\na=ice-pwd:{_ice.LocalPassword}\r\n");
             sb.Append($"a=fingerprint:sha-256 {Fingerprint}\r\na=setup:actpass\r\na=mid:{mid}\r\na=sendonly\r\na=rtcp-mux\r\n");
+            if (MidExtensionId != 0)
+                sb.Append($"a=extmap:{MidExtensionId} urn:ietf:params:rtp-hdrext:sdes:mid\r\n");
             sb.Append(formats);
+            if (SignalSsrcs)
+                sb.Append($"a=ssrc:{ssrc} cname:offerer\r\n");
             foreach (var candidate in candidates ?? Array.Empty<IceCandidate>())
                 sb.Append("a=").Append(candidate).Append("\r\n");
             if (candidates != null && EndOfCandidates)
@@ -179,15 +195,35 @@ namespace SharpWebRTC.Tests
 
         /// <summary>An RTP packet of the payload given: of the video's or the sound's source, its sequence counting up.</summary>
         public void SendRtp(int payloadType, byte[] payload, uint timestamp, bool marker)
+            => SendRtp(payloadType == VideoPayloadType ? VideoSsrc : AudioSsrc, payloadType, payload, timestamp, marker);
+
+        /// <summary>
+        /// An RTP packet of the source given, its sequence counting up of it; of a MID given, of its header extension too - of
+        /// the one-byte form (RFC 8285 4.2) and of the ID of <see cref="MidExtensionId"/>.
+        /// </summary>
+        public void SendRtp(uint ssrc, int payloadType, byte[] payload, uint timestamp, bool marker, string mid = null)
         {
-            bool video = payloadType == VideoPayloadType;
-            byte[] packet = new byte[12 + payload.Length];
-            packet[0] = 0x80;
+            byte[] extension = Array.Empty<byte>();
+            if (mid != null)
+            {
+                // its element - ID, length less one, the MID - padded to 32 bits
+                byte[] value = Encoding.ASCII.GetBytes(mid);
+                int words = (1 + value.Length + 3) / 4;
+                extension = new byte[4 + 4 * words];
+                BinaryPrimitives.WriteUInt16BigEndian(extension.AsSpan(0), 0xBEDE);
+                BinaryPrimitives.WriteUInt16BigEndian(extension.AsSpan(2), (ushort)words);
+                extension[4] = (byte)((MidExtensionId << 4) | (value.Length - 1));
+                Buffer.BlockCopy(value, 0, extension, 5, value.Length);
+            }
+            byte[] packet = new byte[12 + extension.Length + payload.Length];
+            packet[0] = (byte)(mid != null ? 0x90 : 0x80);
             packet[1] = (byte)((marker ? 0x80 : 0) | payloadType);
-            BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(2), video ? _videoSequence++ : _audioSequence++);
+            ushort sequence = _sequences.AddOrUpdate(ssrc, 0, (key, last) => (ushort)(last + 1));
+            BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(2), sequence);
             BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(4), timestamp);
-            BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(8), video ? VideoSsrc : AudioSsrc);
-            Buffer.BlockCopy(payload, 0, packet, 12, payload.Length);
+            BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(8), ssrc);
+            Buffer.BlockCopy(extension, 0, packet, 12, extension.Length);
+            Buffer.BlockCopy(payload, 0, packet, 12 + extension.Length, payload.Length);
             SendProtected(packet, false);
         }
 
