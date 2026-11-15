@@ -123,7 +123,8 @@ namespace SharpWebRTC.Tests
             Assert.AreEqual(audio.LocalSsrc, sent.Ssrc);
             Assert.AreEqual(960u, sent.Timestamp);
             CollectionAssert.AreEqual(sound, sent.Payload);
-            Assert.ThrowsExactly<ArgumentException>(() => answerer.SendRtp(answerer.Tracks[0], sound, 0, false, 96), "a track that receives sends nothing");
+            Assert.IsFalse(answerer.Tracks[0].IsSending);
+            Assert.IsFalse(answerer.SendRtp(answerer.Tracks[0], sound, 0, false, 96), "a track that receives sends nothing");
         }
 
         [TestMethod]

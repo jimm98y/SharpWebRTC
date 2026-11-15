@@ -62,24 +62,32 @@ namespace SharpWebRTC
     }
 
     /// <summary>
-    /// A media description of the session: of an offer that was answered, one it receives, of the formats the answer took of
-    /// it; of one this connection offered, one it sends - <see cref="PeerConnection.AddTrack"/> - of the formats the answer
-    /// took of the offer's, once answered.
+    /// A media description of the session, of either direction: one added - <see cref="PeerConnection.AddTrack(string, MediaDirection, RtpFormat[])"/> -
+    /// that is offered, or that answers a media description of the peer's offer of its kind; or one the peer's offer made, that
+    /// receives. Of the formats negotiated, once answered.
     /// </summary>
     public sealed class MediaTrack
     {
-        internal MediaTrack(string kind, string mid, IReadOnlyList<RtpFormat> formats, MediaDirection direction, RtpSender sender = null)
+        internal MediaTrack(string kind, string mid, IReadOnlyList<RtpFormat> formats, MediaDirection direction, RtpSender sender = null, IReadOnlyList<RtpFormat> localFormats = null)
         {
             Kind = kind;
             Mid = mid;
             Formats = formats;
             Direction = direction;
             Sender = sender;
+            LocalFormats = localFormats;
         }
 
         /// <summary>"audio" or "video".</summary>
         public string Kind { get; }
-        public string Mid { get; }
+
+        /// <summary>Its media description's: of one added, null until it is offered or answers one.</summary>
+        public string Mid { get; internal set; }
+
+        /// <summary>
+        /// Its formats: of one added, those given until negotiated; then those negotiated, of the payload types of the offer -
+        /// of one that answered, the offerer's, which it is to send of.
+        /// </summary>
         public IReadOnlyList<RtpFormat> Formats { get; internal set; }
 
         /// <summary>The direction this connection asks for it, in the descriptions it writes.</summary>
@@ -88,16 +96,22 @@ namespace SharpWebRTC
         /// <summary>The direction last negotiated of it: null until its offer is answered; of one rejected, inactive.</summary>
         public MediaDirection? CurrentDirection { get; internal set; }
 
-        /// <summary>Whether it is one this connection sends, rather than receives.</summary>
-        public bool IsSending => Sender != null;
+        /// <summary>Whether it is negotiated to send: sendrecv or sendonly, and not rejected.</summary>
+        public bool IsSending => !IsRejected && (CurrentDirection == MediaDirection.SendRecv || CurrentDirection == MediaDirection.SendOnly);
 
-        /// <summary>The source of its packets, of one that sends; 0 of one that receives.</summary>
+        /// <summary>Whether it is negotiated to receive: sendrecv or recvonly, and not rejected.</summary>
+        public bool IsReceiving => !IsRejected && (CurrentDirection == MediaDirection.SendRecv || CurrentDirection == MediaDirection.RecvOnly);
+
+        /// <summary>The source of the packets it sends, of its own from the first, whether it sends yet or not.</summary>
         public uint LocalSsrc => Sender?.Ssrc ?? 0;
 
-        /// <summary>Of one that sends, whether the answer rejected it: of its port 0, or of none of its formats.</summary>
+        /// <summary>Of one offered, whether the answer rejected it: of its port 0, of none of its formats, or of no direction left.</summary>
         public bool IsRejected { get; internal set; }
 
         internal RtpSender Sender { get; }
+
+        // of one added, the formats given, which an offer's are matched against; null of one the offer made
+        internal IReadOnlyList<RtpFormat> LocalFormats { get; }
 
         // what "a=msid" names it of, of one that sends
         internal string Id { get; } = Guid.NewGuid().ToString("N");
@@ -334,7 +348,7 @@ namespace SharpWebRTC
             bool remoteLite = remote.HasAttribute("ice-lite");
             bool again = RemoteDescription != null;
 
-            Dictionary<MediaDescription, List<RtpFormat>> accepted;
+            List<Answered> answered;
             IReadOnlyList<IceCandidate> candidates;
             if (!again)
             {
@@ -351,20 +365,29 @@ namespace SharpWebRTC
                 CreateAgent();
                 _agent.SetRemoteLite(remoteLite);
 
-                accepted = Accept(remote);
-                if (accepted.Count == 0)
-                    throw new NotSupportedException("The offer sends none of the media of the formats accepted.");
-
-                var received = new List<(MediaTrack, MediaDescription)>();
                 lock (_sync)
                 {
-                    foreach (var media in remote.Media.Where(accepted.ContainsKey))
+                    answered = Match(remote, _tracks.ToList());
+                    if (answered.All(a => a == null))
+                        throw new NotSupportedException("The offer is of none of the media of the formats accepted, nor of the tracks added.");
+
+                    // of each media description taken, its track - one added, or one made of it to receive - in the offer's
+                    // order; the tracks added that took none after them, to be offered later
+                    var negotiated = new List<MediaTrack>();
+                    foreach (var a in answered.Where(a => a != null))
                     {
-                        var track = new MediaTrack(media.Kind, media.Mid, accepted[media], MediaDirection.RecvOnly) { CurrentDirection = MediaDirection.RecvOnly };
-                        _tracks.Add(track);
-                        received.Add((track, media));
+                        if (a.Track == null)
+                            a.Track = new MediaTrack(a.Media.Kind, a.Media.Mid, a.Formats, MediaDirection.RecvOnly, NewSender());
+                        a.Track.Mid = a.Media.Mid;
+                        a.Track.Formats = a.Formats;
+                        a.Track.CurrentDirection = a.Direction;
+                        negotiated.Add(a.Track);
                     }
-                    _demux = RtpDemux.Create(received);
+                    var rest = _tracks.Where(t => !negotiated.Contains(t)).ToList();
+                    _tracks.Clear();
+                    _tracks.AddRange(negotiated);
+                    _tracks.AddRange(rest);
+                    _demux = RtpDemux.Create(Received(answered));
                 }
                 candidates = await _agent.GatherCandidatesAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -375,19 +398,28 @@ namespace SharpWebRTC
                 if (!string.Equals(fingerprint.Substring(space + 1).Trim(), _remoteFingerprint, StringComparison.OrdinalIgnoreCase))
                     throw new NotSupportedException("The offer is of another fingerprint: a new DTLS association is not done.");
 
-                accepted = Accept(remote);
-                var offered = remote.Media.Where(accepted.ContainsKey).ToList();
                 List<MediaTrack> tracks;
                 lock (_sync)
                     tracks = _tracks.ToList();
-                if (!offered.Select(m => m.Kind + " " + m.Mid).SequenceEqual(tracks.Select(t => t.Kind + " " + t.Mid)))
+                answered = Match(remote, tracks);
+                // the media as they were: each media description taken of the track negotiated of it, in the same order
+                var taken = answered.Where(a => a != null).Select(a => a.Track).ToList();
+                if (taken.Contains(null) || !taken.SequenceEqual(tracks.Where(t => t.CurrentDirection != null)))
                     throw new NotSupportedException("The offer is of other media than the first: only ICE is renegotiated.");
 
                 if (remoteLite && _agent.IsLite)
                     throw new NotSupportedException("The offerer is ICE lite, and so is this answerer: neither would check a pair.");
-                // of the same media, what it signals now of their sources and their MID extension
+                // of the same media, their formats and directions as the offer has them now, and what it signals of their
+                // sources and their MID extension
                 lock (_sync)
-                    _demux = RtpDemux.Create(tracks.Zip(offered, (track, media) => (track, media)), _demux);
+                {
+                    foreach (var a in answered.Where(a => a != null))
+                    {
+                        a.Track.Formats = a.Formats;
+                        a.Track.CurrentDirection = a.Direction;
+                    }
+                    _demux = RtpDemux.Create(Received(answered), _demux);
+                }
                 _agent.SetRemoteLite(remoteLite);
                 if (_agent.SetRemoteCredentials(ufrag, password))
                     Trace("ICE restart of the offer");
@@ -397,7 +429,7 @@ namespace SharpWebRTC
             }
 
             RemoteDescription = remote;
-            LocalDescription = WriteDescription(AnswerSections(remote, accepted), candidates);
+            LocalDescription = WriteDescription(AnswerSections(remote, answered), candidates);
             if (!again)
                 Begin(remote, ufrag, password);
             return LocalDescription.ToString();
@@ -449,22 +481,93 @@ namespace SharpWebRTC
             _agent.SelectedPairChanged += (s, pair) => StartDtls();
         }
 
-        // what is accepted of each media description: of the media it sends, the formats the options take
-        private Dictionary<MediaDescription, List<RtpFormat>> Accept(SessionDescription remote)
+        // of a media description of the offer, what the answer takes of it: its track - null of one to be made of it - its
+        // formats, of the offer's payload types, and the direction left of the offer's and the track's
+        private sealed class Answered
         {
-            var accepted = new Dictionary<MediaDescription, List<RtpFormat>>();
-            foreach (var media in remote.Media)
-            {
-                string direction = media.GetDirection(remote);
-                bool sends = direction == "sendonly" || direction == "sendrecv";
-                if (media.Port == 0 || !sends || (media.Kind != "audio" && media.Kind != "video") || !media.Protocol.Contains("RTP"))
-                    continue;
-                var formats = media.GetFormats().Where(f => _options.AcceptFormat(media.Kind, f)).ToList();
-                if (formats.Count > 0)
-                    accepted[media] = formats;
-            }
-            return accepted;
+            public MediaDescription Media;
+            public MediaTrack Track;
+            public List<RtpFormat> Formats;
+            public MediaDirection Direction;
         }
+
+        /// <summary>
+        /// Of each media description of the offer, what the answer takes of it, of null rejected: the track negotiated of its
+        /// mid; else the first track added and not negotiated, of its kind, of a format of it and of a direction left; else, of
+        /// one the offer sends, a track to be made of it, of the formats the options accept.
+        /// </summary>
+        private List<Answered> Match(SessionDescription offer, IReadOnlyList<MediaTrack> tracks)
+        {
+            var answered = new List<Answered>();
+            var used = new HashSet<MediaTrack>();
+            foreach (var media in offer.Media)
+            {
+                if (media.Port == 0 || (media.Kind != "audio" && media.Kind != "video") || media.Protocol == null || !media.Protocol.Contains("RTP"))
+                {
+                    answered.Add(null);
+                    continue;
+                }
+                // of this side, what the offer leaves it: of an offer that sends, to receive
+                var offered = Reverse(ParseDirection(media.GetDirection(offer)));
+                var formats = media.GetFormats();
+
+                Answered match = null;
+                var negotiated = tracks.FirstOrDefault(t => !used.Contains(t) && t.CurrentDirection != null && t.Kind == media.Kind && t.Mid == media.Mid);
+                if (negotiated != null)
+                {
+                    match = Take(negotiated, media, formats, offered);
+                }
+                else
+                {
+                    foreach (var added in tracks.Where(t => !used.Contains(t) && t.CurrentDirection == null && t.Mid == null && t.Kind == media.Kind))
+                    {
+                        match = Take(added, media, formats, offered);
+                        if (match != null && match.Direction != MediaDirection.Inactive)
+                            break;
+                        match = null;
+                    }
+                    if (match == null && Receives(offered))
+                    {
+                        var accepted = formats.Where(f => _options.AcceptFormat(media.Kind, f)).ToList();
+                        if (accepted.Count > 0)
+                            match = new Answered { Media = media, Formats = accepted, Direction = MediaDirection.RecvOnly };
+                    }
+                }
+                if (match?.Track != null)
+                    used.Add(match.Track);
+                answered.Add(match);
+            }
+            return answered;
+        }
+
+        // of a track and a media description of the offer: the offer's formats of the track's - of one the offer made, those
+        // the options accept - and the direction left; of no format, null
+        private Answered Take(MediaTrack track, MediaDescription media, List<RtpFormat> offered, MediaDirection direction)
+        {
+            var formats = track.LocalFormats == null
+                ? offered.Where(f => _options.AcceptFormat(media.Kind, f)).ToList()
+                : offered.Where(f => track.LocalFormats.Any(local => IsSameCodec(local, f))).ToList();
+            if (formats.Count == 0)
+                return null;
+            return new Answered { Media = media, Track = track, Formats = formats, Direction = Intersect(track.Direction, direction) };
+        }
+
+        // of the name, the clock rate and the channels; of H.264, of the packetization mode too (RFC 6184 8.1), which is
+        // another payload format
+        private static bool IsSameCodec(RtpFormat local, RtpFormat offered)
+        {
+            if (!string.Equals(local.Name, offered.Name, StringComparison.OrdinalIgnoreCase) || local.ClockRate != offered.ClockRate || local.Channels != offered.Channels)
+                return false;
+            if (!string.Equals(local.Name, "H264", StringComparison.OrdinalIgnoreCase))
+                return true;
+            return PacketizationMode(local) == PacketizationMode(offered);
+        }
+
+        private static string PacketizationMode(RtpFormat format) => format.GetParameters().TryGetValue("packetization-mode", out string mode) ? mode : "0";
+
+        // the tracks the answer receives, each of its media description of the offer
+        private static IEnumerable<(MediaTrack, MediaDescription)> Received(IEnumerable<Answered> answered)
+            => answered.Where(a => a != null && Receives(a.Direction)).Select(a => (a.Track, a.Media)).ToList();
 
         // the candidates of an offer, and its end-of-candidates (RFC 8840 4.4), of the session or of a media description
         private void AddRemoteCandidates(SessionDescription remote)
@@ -507,12 +610,17 @@ namespace SharpWebRTC
             return _agent.AddRemoteCandidate(candidate);
         }
 
+        /// <summary>A track to send, send-only: see <see cref="AddTrack(string, MediaDirection, RtpFormat[])"/>.</summary>
+        public MediaTrack AddTrack(string kind, params RtpFormat[] formats) => AddTrack(kind, MediaDirection.SendOnly, formats);
+
         /// <summary>
-        /// A track to send, before the offer: of the kind - "audio", "video" - and its formats, in the order of preference, each
-        /// of a payload type of its own across the tracks, as BUNDLE tells them apart by it (RFC 9143 9.2). Of video, of no
-        /// feedback given, "nack", "nack pli" and "ccm fir" are offered of each format.
+        /// A track, before the offer or the answer: of the kind - "audio", "video" - the direction asked for, and its formats, in
+        /// the order of preference, each of a payload type of its own across the tracks. Offered, of a media description of its
+        /// own; or answering, of the first media description of the offer of its kind and of a format of its - of the name,
+        /// clock rate and channels, and of H.264 its packetization mode - that no other track took, and of a direction left of
+        /// the offer's and its own. Of video, of no feedback given, "nack", "nack pli" and "ccm fir" are offered of each format.
         /// </summary>
-        public MediaTrack AddTrack(string kind, params RtpFormat[] formats)
+        public MediaTrack AddTrack(string kind, MediaDirection direction, params RtpFormat[] formats)
         {
             if (kind != "audio" && kind != "video")
                 throw new ArgumentException("A track is of audio or of video.", nameof(kind));
@@ -521,7 +629,7 @@ namespace SharpWebRTC
             lock (_sync)
             {
                 if (_agent != null)
-                    throw new InvalidOperationException("The tracks are added before the offer.");
+                    throw new InvalidOperationException("The tracks are added before the offer or the answer.");
                 var used = new HashSet<int>(_tracks.SelectMany(t => t.Formats).Select(f => f.PayloadType));
                 foreach (var format in formats)
                 {
@@ -531,20 +639,26 @@ namespace SharpWebRTC
                         throw new ArgumentException($"The format of {format.PayloadType} has no name or no clock rate.", nameof(formats));
                 }
 
-                byte[] random = new byte[6];
-                uint ssrc;
-                do
-                {
-                    using (var rng = RandomNumberGenerator.Create())
-                        rng.GetBytes(random);
-                    ssrc = BinaryPrimitives.ReadUInt32LittleEndian(random);
-                }
-                while (ssrc == 0 || ssrc == _ssrc || _tracks.Any(t => t.LocalSsrc == ssrc));
-                var sender = new RtpSender(ssrc, BinaryPrimitives.ReadUInt16LittleEndian(random.AsSpan(4)), _options.RetransmissionHistory, _options.MaxRetransmissionsPerSecond);
-                var track = new MediaTrack(kind, _tracks.Count.ToString(CultureInfo.InvariantCulture), formats.ToList(), MediaDirection.SendOnly, sender);
+                var given = formats.ToList();
+                var track = new MediaTrack(kind, null, given, direction, NewSender(), given);
                 _tracks.Add(track);
                 return track;
             }
+        }
+
+        // a source of its own, of a random first sequence number (RFC 3550 5.1); of _sync held
+        private RtpSender NewSender()
+        {
+            byte[] random = new byte[6];
+            uint ssrc;
+            do
+            {
+                using (var rng = RandomNumberGenerator.Create())
+                    rng.GetBytes(random);
+                ssrc = BinaryPrimitives.ReadUInt32LittleEndian(random);
+            }
+            while (ssrc == 0 || ssrc == _ssrc || _tracks.Any(t => t.LocalSsrc == ssrc));
+            return new RtpSender(ssrc, BinaryPrimitives.ReadUInt16LittleEndian(random.AsSpan(4)), _options.RetransmissionHistory, _options.MaxRetransmissionsPerSecond);
         }
 
         /// <summary>
@@ -564,6 +678,14 @@ namespace SharpWebRTC
                 if (_agent != null)
                     throw new InvalidOperationException("It offered or answered already.");
                 _isOfferer = true;
+                // of each track, a mid of its own, of its place
+                foreach (var track in _tracks.Where(t => t.Mid == null))
+                {
+                    int next = 0;
+                    while (_tracks.Any(t => t.Mid == next.ToString(CultureInfo.InvariantCulture)))
+                        next++;
+                    track.Mid = next.ToString(CultureInfo.InvariantCulture);
+                }
                 // RFC 8445 6.1.1: the offerer controls, unless it is lite
                 _options.Ice.Role = _options.Ice.Lite ? IceRole.Controlled : IceRole.Controlling;
                 CreateAgent();
@@ -610,8 +732,9 @@ namespace SharpWebRTC
             {
                 var track = tracks[i];
                 var media = remote.Media.FirstOrDefault(m => m.Mid == track.Mid) ?? (i < remote.Media.Count ? remote.Media[i] : null);
-                string direction = media?.GetDirection(remote);
-                var taken = media == null || media.Port == 0 || (direction != "recvonly" && direction != "sendrecv")
+                // of the answerer's direction, the one left of this side's: of none left, rejected as of its port 0
+                var negotiated = media == null ? MediaDirection.Inactive : Intersect(track.Direction, Reverse(ParseDirection(media.GetDirection(remote))));
+                var taken = media == null || media.Port == 0 || negotiated == MediaDirection.Inactive
                     ? new List<RtpFormat>()
                     : media.GetFormats().Where(f => track.Formats.Any(o => o.PayloadType == f.PayloadType)).ToList();
                 if (taken.Count == 0)
@@ -622,8 +745,8 @@ namespace SharpWebRTC
                     continue;
                 }
                 track.Formats = taken;
-                track.CurrentDirection = track.Direction;
-                if (Receives(track.Direction))
+                track.CurrentDirection = negotiated;
+                if (Receives(negotiated))
                     received.Add((track, media));
                 accepted++;
             }
@@ -665,6 +788,27 @@ namespace SharpWebRTC
 
         private static bool Receives(MediaDirection direction) => direction == MediaDirection.SendRecv || direction == MediaDirection.RecvOnly;
 
+        private static MediaDirection ToDirection(bool sends, bool receives)
+            => sends ? (receives ? MediaDirection.SendRecv : MediaDirection.SendOnly) : (receives ? MediaDirection.RecvOnly : MediaDirection.Inactive);
+
+        // of what both sides ask, what is left: to send, of one that sends and one that receives (RFC 8829 5.3.1)
+        private static MediaDirection Intersect(MediaDirection local, MediaDirection offered)
+            => ToDirection(Sends(local) && Sends(offered), Receives(local) && Receives(offered));
+
+        // the peer's direction, of this side: of its sendonly, this one's recvonly
+        private static MediaDirection Reverse(MediaDirection direction) => ToDirection(Receives(direction), Sends(direction));
+
+        private static MediaDirection ParseDirection(string direction)
+        {
+            switch (direction)
+            {
+                case "sendonly": return MediaDirection.SendOnly;
+                case "recvonly": return MediaDirection.RecvOnly;
+                case "inactive": return MediaDirection.Inactive;
+                default: return MediaDirection.SendRecv;
+            }
+        }
+
         // the ID this connection offers the MID header extension of, of a media description it receives
         private const int OfferedMidExtensionId = 1;
 
@@ -699,23 +843,24 @@ namespace SharpWebRTC
             }).ToList();
         }
 
-        // of each media description of the offer, the answer's: of the formats accepted, received; the rest rejected
-        private List<MediaSection> AnswerSections(SessionDescription offer, Dictionary<MediaDescription, List<RtpFormat>> accepted)
+        // of each media description of the offer, the answer's: of what was taken of it, its track's formats and direction; the
+        // rest rejected
+        private List<MediaSection> AnswerSections(SessionDescription offer, List<Answered> answered)
         {
-            return offer.Media.Select(media => accepted.TryGetValue(media, out var formats)
+            return offer.Media.Select((media, i) => answered[i] is Answered a
                 ? new MediaSection
                 {
                     Kind = media.Kind,
                     Protocol = media.Protocol,
                     Mid = media.Mid,
-                    Formats = formats,
-                    // of feedback, the PLI this connection sends alone
-                    Feedback = format => format.Feedback.Contains("nack pli") ? new[] { "nack pli" } : Array.Empty<string>(),
+                    Formats = a.Formats,
+                    Feedback = format => AnswerFeedback(format, a.Direction),
                     Setup = _isDtlsClient ? "active" : "passive",
-                    Direction = MediaDirection.RecvOnly,
+                    Direction = a.Direction,
                     ReducedSize = media.HasAttribute("rtcp-rsize"),
-                    // of the offer's header extensions, the MID alone, of the offer's ID (RFC 8285 6)
-                    MidExtensionId = RtpDemux.ExtensionId(media, RtpDemux.MidExtensionUri),
+                    // of the offer's header extensions, the MID alone, of the offer's ID (RFC 8285 6), of one it receives
+                    MidExtensionId = Receives(a.Direction) ? RtpDemux.ExtensionId(media, RtpDemux.MidExtensionUri) : 0,
+                    Track = a.Track,
                 }
                 : new MediaSection
                 {
@@ -725,6 +870,15 @@ namespace SharpWebRTC
                     IsRejected = true,
                     RejectedFormatIds = media.FormatIds,
                 }).ToList();
+        }
+
+        // of the offer's feedback of a format, what this side does: of one that receives, the PLI it sends; of one that sends,
+        // the NACK, PLI and FIR it answers
+        private static IEnumerable<string> AnswerFeedback(RtpFormat format, MediaDirection direction)
+        {
+            return format.Feedback.Where(type =>
+                type == "nack pli" ? Receives(direction) || Sends(direction)
+                : (type == "nack" || type == "ccm fir") && Sends(direction)).ToList();
         }
 
         private SessionDescription WriteDescription(IReadOnlyList<MediaSection> sections, IReadOnlyList<IceCandidate> candidates)
@@ -1054,7 +1208,7 @@ namespace SharpWebRTC
         private void RequestedKeyFrame(uint ssrc)
         {
             var track = SendingTrackOf(ssrc);
-            if (track != null && !track.IsRejected)
+            if (track != null && track.IsSending)
                 KeyFrameRequested?.Invoke(this, track);
         }
 
@@ -1095,16 +1249,16 @@ namespace SharpWebRTC
         /// <summary>
         /// Sends a payload of a track: of an RTP header of its source, of its next sequence number, the timestamp, marker and
         /// payload type given - one of the formats the answer took - protected by SRTP into a buffer of a pool. False of none
-        /// sent: of no DTLS keys yet, of a track rejected, of a payload type not taken, or of the connection ended. The
-        /// payload is the caller's again once it returns.
+        /// sent: of no DTLS keys yet, of a track not negotiated to send - rejected, or of a direction that does not send - of
+        /// a payload type not taken, or of the connection ended. The payload is the caller's again once it returns.
         /// </summary>
         public bool SendRtp(MediaTrack track, ReadOnlySpan<byte> payload, uint timestamp, bool marker, int payloadType)
         {
             if (track == null)
                 throw new ArgumentNullException(nameof(track));
-            var sender = track.Sender ?? throw new ArgumentException("Of a track that receives: only one added to send, sends.", nameof(track));
+            var sender = track.Sender;
             var srtp = _srtp;
-            if (srtp == null || _closed || track.IsRejected || State == PeerConnectionState.Failed)
+            if (sender == null || srtp == null || _closed || !track.IsSending || State == PeerConnectionState.Failed)
                 return false;
             var format = track.GetFormat(payloadType);
             if (format == null)
@@ -1185,7 +1339,7 @@ namespace SharpWebRTC
                         block.SSRC = source.Key;
                         blocks.Add(block);
                     }
-                    sending = _tracks.Where(t => t.Sender != null && !t.IsRejected).ToList();
+                    sending = _tracks.Where(t => t.Sender != null && t.IsSending).ToList();
                 }
 
                 bool reported = false;

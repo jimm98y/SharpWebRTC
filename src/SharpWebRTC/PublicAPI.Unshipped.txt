@@ -5,3 +5,5 @@ SharpWebRTC.MediaDirection.SendOnly = 1 -> SharpWebRTC.MediaDirection
 SharpWebRTC.MediaDirection.SendRecv = 0 -> SharpWebRTC.MediaDirection
 SharpWebRTC.MediaTrack.CurrentDirection.get -> SharpWebRTC.MediaDirection?
 SharpWebRTC.MediaTrack.Direction.get -> SharpWebRTC.MediaDirection
+SharpWebRTC.MediaTrack.IsReceiving.get -> bool
+SharpWebRTC.PeerConnection.AddTrack(string kind, SharpWebRTC.MediaDirection direction, params SharpWebRTC.SDP.RtpFormat[] formats) -> SharpWebRTC.MediaTrack
