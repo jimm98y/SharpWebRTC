@@ -333,8 +333,6 @@ namespace SharpWebRTC
         private IceDatagramTransport _dtls;
         private IDtlsTransport _dtlsTransport;
         private ISrtpContext _srtp;
-        // of an AEAD profile, of no HMAC: SRTCP of the E flag clear is refused, as SharpSRTP 0.6.0 takes it unauthenticated
-        private volatile bool _rtcpOfNoHmac;
         private bool _isDtlsClient;
         private string _remoteFingerprintAlgorithm;
         private string _remoteFingerprint;
@@ -1480,7 +1478,6 @@ namespace SharpWebRTC
                 return;
             }
             Trace($"DTLS-SRTP keys of {e.Context.DecodeRtpContext.ProtectionProfile.Cipher}");
-            _rtcpOfNoHmac = e.Context.DecodeRtcpContext.Auth == SrtpAuth.NONE;
             _srtp = new ThreadSafeSrtpSessionContext(e.Context);
         }
 
@@ -1526,9 +1523,6 @@ namespace SharpWebRTC
 
             if (RTCPUtilities.IsRTCP(buffer.AsSpan(0, e.Count)))
             {
-                // of its header, a tag of 4 bytes and its index at least; of no HMAC, of the E flag set, its last byte's
-                if (e.Count < 16 || (_rtcpOfNoHmac && (buffer[e.Count - 4] & 0x80) == 0))
-                    return;
                 if (srtp.UnprotectRtcp(buffer, e.Count, out int length) != 0)
                     return;
                 var reports = RTCPUtilities.ReadSenderReports(buffer.AsSpan(0, length));
