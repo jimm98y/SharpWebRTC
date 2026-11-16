@@ -403,6 +403,9 @@ namespace SharpWebRTC
         private int _negotiating;
         // of a change of the tracks since the last offer, to be told of as NegotiationNeeded once stable
         private bool _negotiationNeeded;
+        // of the offer under way: the local description before it, and whether a negotiation was needed then
+        private SessionDescription _stableLocalDescription;
+        private bool _neededAtOffer;
 
         /// <summary>Where its offer and answer are (RFC 8829 3.2): stable of none under way.</summary>
         public SignalingState SignalingState { get; private set; } = SignalingState.Stable;
@@ -450,7 +453,7 @@ namespace SharpWebRTC
             try
             {
                 if (SignalingState != SignalingState.Stable)
-                    throw new InvalidOperationException("It has an offer of its own under way: the peer's answer is of SetAnswer.");
+                    throw new InvalidOperationException("It has an offer of its own under way: of glare, the polite side rolls back (Rollback) and answers; the peer's answer is of SetAnswer.");
 
                 var remote = SessionDescription.Parse(offer);
                 var transport = remote.Media.FirstOrDefault(m => m.Port != 0) ?? throw new ArgumentException("The offer has no media.", nameof(offer));
@@ -927,6 +930,9 @@ namespace SharpWebRTC
                         CreateAgent();
                     }
                     _offeredLines = lines;
+                    // what a rollback goes back to
+                    _stableLocalDescription = LocalDescription;
+                    _neededAtOffer = _negotiationNeeded;
                     _negotiationNeeded = false;
                     SignalingState = SignalingState.HaveLocalOffer;
                 }
@@ -939,8 +945,7 @@ namespace SharpWebRTC
                     }
                     catch
                     {
-                        lock (_sync)
-                            SignalingState = SignalingState.Stable;
+                        UndoOffer();
                         throw;
                     }
                 }
@@ -956,6 +961,65 @@ namespace SharpWebRTC
             {
                 EndNegotiation();
             }
+        }
+
+        /// <summary>
+        /// Rolls its offer back, unanswered (RFC 8829 4.1.10.2): stable again, of the descriptions and tracks as they were before
+        /// it - the tracks it was the first offer of, of no media description again; the changes it was of to be offered again,
+        /// <see cref="NegotiationNeeded"/>. Of glare - an offer of the peer's that came while its own is under way - the polite
+        /// side rolls back and answers the peer's (<see cref="CreateAnswerAsync"/>); the other side ignores the peer's. Of a
+        /// first offer rolled back, its ICE agent is closed: the next offer or answer is of a new one, of its role.
+        /// </summary>
+        /// <remarks>
+        /// The pattern is of a signaling channel that keeps the order of what each side sends, as a WebSocket does: the polite
+        /// side's answer is to come before the offer it makes after it, of what it rolled back - else the other side, its own
+        /// offer unanswered yet, ignores that offer too, and neither offers again.
+        /// </remarks>
+        /// <exception cref="InvalidOperationException">Of no offer of its own under way, or of an answer being made.</exception>
+        public void Rollback()
+        {
+            BeginNegotiation();
+            try
+            {
+                if (SignalingState != SignalingState.HaveLocalOffer)
+                    throw new InvalidOperationException("Of no offer of its own under way, nothing to roll back.");
+                UndoOffer();
+                Trace("The offer rolled back");
+            }
+            finally
+            {
+                EndNegotiation();
+            }
+            if (Volatile.Read(ref _negotiationNeeded))
+                RaiseNegotiationNeededLater();
+        }
+
+        // of the offer under way, nothing left: the mids of the tracks it was the first of, the description before it, the
+        // changes it was of to be offered again; of the first offer, its agent closed
+        private void UndoOffer()
+        {
+            IceAgent closed = null;
+            lock (_sync)
+            {
+                foreach (var line in _offeredLines.Skip(_lines.Count))
+                {
+                    if (line.Track != null && line.Track.CurrentDirection == null)
+                        line.Track.Mid = null;
+                }
+                _offeredLines = null;
+                LocalDescription = _stableLocalDescription;
+                _stableLocalDescription = null;
+                _negotiationNeeded |= _neededAtOffer || _tracks.Any(t => t.Mid == null && !t.IsStopped);
+                if (RemoteDescription == null)
+                {
+                    // of the first offer: no answer to it, nor a negotiation done of which to tell of one needed
+                    closed = _agent;
+                    _agent = null;
+                    _negotiationNeeded = false;
+                }
+                SignalingState = SignalingState.Stable;
+            }
+            closed?.Close();
         }
 
         // the media descriptions negotiated, then one of each track not offered yet, of a mid of its own; of _sync held

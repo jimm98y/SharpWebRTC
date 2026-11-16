@@ -1,7 +1,7 @@
 # Design: two-way media and renegotiation
 
-Status: steps 1–4 implemented (2026-11-16); rollback and glare (step 5) and the browser check
-(step 6) remain. Data channels are out of scope.
+Status: steps 1–5 implemented (2026-11-16); the browser check (step 6) remains. Data channels
+are out of scope.
 
 Where the implementation differs from the design below:
 
@@ -18,6 +18,12 @@ Where the implementation differs from the design below:
   JSEP treats a port-0 m-line.
 - **`TrackAdded` comes after the call returns.** It is raised after the negotiation call has
   released its guard, so a handler can offer straight away.
+- **Rolling back the first offer closes the ICE agent.** That offer created the agent with the
+  controlling role, which is fixed when it is created. The next offer or answer creates a new one
+  with the right role.
+- **Perfect negotiation needs ordered signalling.** The polite side's answer must reach the peer
+  before the offer it makes right after. If they are reordered, the impolite side ignores that
+  offer too and both sides wait forever. `TestGlare` hit this with an unordered test harness.
 
 ## Where it is today
 
