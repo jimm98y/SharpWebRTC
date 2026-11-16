@@ -3,6 +3,7 @@ using System;
 using System.Diagnostics;
 using System.Linq;
 using System.Text;
+using System.Threading.Tasks;
 
 namespace SharpWebRTC.Tests
 {
@@ -76,6 +77,33 @@ namespace SharpWebRTC.Tests
                 Assert.IsTrue(connection.AddRemoteCandidate($"candidate:{i} 1 udp 2130706431 192.0.2.1 {5000 + i} typ host"));
             Assert.IsFalse(connection.AddRemoteCandidate("candidate:999 1 udp 2130706431 192.0.2.1 6000 typ host"));
             Assert.IsFalse(new PeerConnection().AddRemoteCandidate("candidate:1 1 udp 1 " + new string('a', 5000) + " 1 typ host"), "of a length no candidate is of");
+        }
+
+        [TestMethod]
+        public async Task RefusesAnUnencryptedSrtcpOfAForgedTag()
+        {
+            using var offerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlling) });
+            using var answerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlled) });
+            offerer.AddTrack("video", new RtpFormat { PayloadType = 96, Name = "H264", ClockRate = 90000 });
+            var reports = new System.Collections.Concurrent.ConcurrentQueue<uint>();
+            answerer.RtcpPacketReceived += (s, e) => { foreach (var r in e.SenderReports) reports.Enqueue(r.SSRC); };
+            offerer.SetAnswer(await answerer.CreateAnswerAsync(await offerer.CreateOfferAsync()));
+            var deadline = DateTime.UtcNow.AddSeconds(15);
+            while (answerer.State != PeerConnectionState.Connected && DateTime.UtcNow < deadline)
+                await Task.Delay(20);
+            Assert.AreEqual(PeerConnectionState.Connected, answerer.State);
+
+            // of the offerer's ICE path, of no key: a sender report, a tag of garbage, the E flag clear (RFC 7714 9.1)
+            byte[] forged = new byte[28 + 16 + 4];
+            forged[0] = 0x80;
+            forged[1] = 200;
+            forged[3] = 6;
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(forged.AsSpan(4), 0xDEADBEEF);
+            forged.AsSpan(28, 16).Fill(0xAA);
+            forged[47] = 5;
+            offerer.IceAgent.Send(forged, 0, forged.Length);
+            await Task.Delay(300);
+            Assert.IsFalse(reports.Contains(0xDEADBEEF));
         }
     }
 }
