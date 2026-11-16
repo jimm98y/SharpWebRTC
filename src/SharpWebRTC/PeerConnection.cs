@@ -236,27 +236,30 @@ namespace SharpWebRTC
 
     /// <summary>
     /// A compound RTCP packet received, its SRTCP undone: its sender reports, and its report blocks - of a sender, what the
-    /// peer says of how its packets arrive.
+    /// peer says of how its packets arrive. It, its buffer, its lists and their reports are the connection's own again once
+    /// the event returns, of the next packet: what is kept of them is to be copied.
     /// </summary>
     public sealed class RtcpPacketEventArgs : EventArgs
     {
-        internal RtcpPacketEventArgs(byte[] buffer, int count, IReadOnlyList<SenderReport> senderReports, IReadOnlyList<(uint Reporter, ReportBlock Block)> reportBlocks, DateTime arrival)
+        internal readonly List<SenderReport> _senderReports = new List<SenderReport>();
+        internal readonly List<(uint Reporter, ReportBlock Block)> _reportBlocks = new List<(uint Reporter, ReportBlock Block)>();
+
+        internal RtcpPacketEventArgs Set(byte[] buffer, int count, DateTime arrival)
         {
             Buffer = buffer;
             Count = count;
-            SenderReports = senderReports;
-            ReportBlocks = reportBlocks;
             Arrival = arrival;
+            return this;
         }
 
-        public byte[] Buffer { get; }
+        public byte[] Buffer { get; private set; }
         public int Offset => 0;
-        public int Count { get; }
-        public IReadOnlyList<SenderReport> SenderReports { get; }
+        public int Count { get; private set; }
+        public IReadOnlyList<SenderReport> SenderReports => _senderReports;
 
         /// <summary>The report blocks of its receiver and sender reports, each of the source it reports - of a sender, its own.</summary>
-        public IReadOnlyList<(uint Reporter, ReportBlock Block)> ReportBlocks { get; }
-        public DateTime Arrival { get; }
+        public IReadOnlyList<(uint Reporter, ReportBlock Block)> ReportBlocks => _reportBlocks;
+        public DateTime Arrival { get; private set; }
     }
 
     public sealed class PeerConnectionOptions
@@ -354,6 +357,8 @@ namespace SharpWebRTC
         private static RtpPacketEventArgs _rtpPacket;
         [ThreadStatic]
         private static byte[] _relayed;
+        [ThreadStatic]
+        private static RtcpPacketEventArgs _rtcpPacket;
         private bool _isDtlsClient;
         private string _remoteFingerprintAlgorithm;
         private string _remoteFingerprint;
@@ -1547,7 +1552,10 @@ namespace SharpWebRTC
             {
                 if (srtp.UnprotectRtcp(buffer, e.Count, out int length) != 0)
                     return;
-                var reports = RTCPUtilities.ReadSenderReports(buffer.AsSpan(0, length));
+                // of the thread's own, its lists and reports of the last packet's reused: of no allocation
+                var packet = _rtcpPacket ??= new RtcpPacketEventArgs();
+                var reports = packet._senderReports;
+                RTCPUtilities.ReadSenderReports(buffer.AsSpan(0, length), reports);
                 lock (_sync)
                 {
                     foreach (var report in reports)
@@ -1556,9 +1564,9 @@ namespace SharpWebRTC
                             statistics.RecordSenderReportArrival(report.CompactNTP);
                     }
                 }
-                var blocks = RTCPUtilities.ReadReportBlocks(buffer.AsSpan(0, length));
+                RTCPUtilities.ReadReportBlocks(buffer.AsSpan(0, length), packet._reportBlocks);
                 OnFeedback(buffer, length);
-                RtcpPacketReceived?.Invoke(this, new RtcpPacketEventArgs(buffer, length, reports, blocks, arrival));
+                RtcpPacketReceived?.Invoke(this, packet.Set(buffer, length, arrival));
             }
             else
             {
@@ -1598,7 +1606,7 @@ namespace SharpWebRTC
         // of the tracks that send: a NACK answered of the packets kept, a PLI or FIR told of (RFC 4585 6.2.1, 6.3.1; RFC 5104 4.3.1)
         private void OnFeedback(byte[] buffer, int length)
         {
-            foreach (var (at, size) in RTCPUtilities.SplitCompoundPacket(buffer.AsSpan(0, length)))
+            for (int at = 0, size; (size = RTCPUtilities.GetPacketLength(buffer.AsSpan(0, length), at)) > 0; at += size)
             {
                 if (size < 12)
                     continue;
