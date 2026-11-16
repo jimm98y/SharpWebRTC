@@ -20,7 +20,7 @@
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" Version="5.6.0" PrivateAssets="all" />
     <PackageReference Include="SharpICE" Version="0.0.1" />
     <PackageReference Include="SharpRTCP" Version="0.8.2" />
-    <PackageReference Include="SharpSRTP" Version="0.6.0" />
+    <PackageReference Include="SharpSRTP" Version="0.6.1" />
   </ItemGroup>
 
   <PropertyGroup>
