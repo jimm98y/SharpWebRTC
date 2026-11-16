@@ -80,6 +80,20 @@ namespace SharpWebRTC.Tests
         }
 
         [TestMethod]
+        public async Task RefusesAFingerprintOfNoHashOfNothingChanged()
+        {
+            string malformed = TestSdp.Offer.Replace("a=fingerprint:sha-256 ", "a=fingerprint:sha-256");
+            await Assert.ThrowsExactlyAsync<ArgumentException>(() => new PeerConnection().CreateAnswerAsync(malformed));
+
+            using var offerer = new PeerConnection();
+            var video = offerer.AddTrack("video", new RtpFormat { PayloadType = 96, Name = "H264", ClockRate = 90000 });
+            string answer = await new PeerConnection().CreateAnswerAsync(await offerer.CreateOfferAsync());
+            Assert.ThrowsExactly<ArgumentException>(() => offerer.SetAnswer(answer.Replace("a=fingerprint:sha-256 ", "a=fingerprint:sha-256")));
+            Assert.IsNull(video.CurrentDirection, "the track as it was");
+            Assert.AreEqual(SignalingState.HaveLocalOffer, offerer.SignalingState);
+        }
+
+        [TestMethod]
         public async Task RefusesAnUnencryptedSrtcpOfAForgedTag()
         {
             using var offerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlling) });

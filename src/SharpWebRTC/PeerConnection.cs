@@ -544,6 +544,10 @@ namespace SharpWebRTC
             string fingerprint = remote.GetAttribute(transport, "fingerprint");
             if (ufrag == null || password == null || fingerprint == null)
                 throw new ArgumentException($"The {what} has no ICE credentials, or no fingerprint.", parameter);
+            // "<hash> <value>" (RFC 8122 5), checked before anything is changed of it
+            int space = fingerprint.IndexOf(' ');
+            if (space <= 0 || fingerprint.Substring(space + 1).Trim().Length == 0)
+                throw new ArgumentException($"The {what}'s fingerprint is not of a hash and a value.", parameter);
             return (ufrag, password, fingerprint);
         }
 
