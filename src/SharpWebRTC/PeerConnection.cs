@@ -1904,6 +1904,8 @@ namespace SharpWebRTC
             }
             _dtls?.Close();
             _agent?.Close();
+            // its keys' native resources, of no packet in protection then
+            (_srtp as IDisposable)?.Dispose();
             lock (_sync)
                 SignalingState = SignalingState.Closed;
             SetState(PeerConnectionState.Closed);
