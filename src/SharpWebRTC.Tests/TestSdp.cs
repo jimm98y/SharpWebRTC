@@ -112,6 +112,25 @@ namespace SharpWebRTC.Tests
         }
 
         [TestMethod]
+        public async Task TakesAMediaDescriptionOfTheBundleAlone()
+        {
+            // as Firefox offers each media description but the first of its kind: of a port of 0, and "a=bundle-only"
+            string bundleOnly = Offer.Replace("m=audio 9 ", "m=audio 0 ").Replace("a=mid:1\r\n", "a=mid:1\r\na=bundle-only\r\n");
+            using var connection = new PeerConnection();
+            var answer = SessionDescription.Parse(await connection.CreateAnswerAsync(bundleOnly));
+
+            Assert.AreEqual(9, answer.Media[1].Port, "taken, of the BUNDLE transport");
+            Assert.AreEqual("BUNDLE 0 1", answer.GetAttribute("group"));
+            Assert.AreEqual(2, connection.Tracks.Count);
+
+            // of a port of 0 and no "a=bundle-only", rejected as before
+            using var other = new PeerConnection();
+            var rejected = SessionDescription.Parse(await other.CreateAnswerAsync(Offer.Replace("m=audio 9 ", "m=audio 0 ")));
+            Assert.AreEqual(0, rejected.Media[1].Port);
+            Assert.AreEqual(1, other.Tracks.Count);
+        }
+
+        [TestMethod]
         public async Task IsTheDtlsServerOfAnActiveOfferer()
         {
             using var connection = new PeerConnection();

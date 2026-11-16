@@ -734,7 +734,7 @@ namespace SharpWebRTC
             var used = new HashSet<MediaTrack>();
             foreach (var media in offer.Media)
             {
-                if (media.Port == 0 || (media.Kind != "audio" && media.Kind != "video") || media.Protocol == null || !media.Protocol.Contains("RTP")
+                if (IsRejected(media) || (media.Kind != "audio" && media.Kind != "video") || media.Protocol == null || !media.Protocol.Contains("RTP")
                     || (media.Mid != null && tracks.Any(t => t.IsStopped && t.Mid == media.Mid)))
                 {
                     answered.Add(null);
@@ -1084,7 +1084,7 @@ namespace SharpWebRTC
                     var media = remote.Media.FirstOrDefault(m => m.Mid == lines[i].Mid) ?? (i < remote.Media.Count ? remote.Media[i] : null);
                     // of the answerer's direction, the one left of this side's: of none left, rejected as of its port 0
                     var negotiated = media == null ? MediaDirection.Inactive : Intersect(track.Direction, Reverse(ParseDirection(media.GetDirection(remote))));
-                    var formats = media == null || media.Port == 0 || negotiated == MediaDirection.Inactive
+                    var formats = media == null || IsRejected(media) || negotiated == MediaDirection.Inactive
                         ? new List<RtpFormat>()
                         : media.GetFormats().Where(f => track.Formats.Any(o => o.PayloadType == f.PayloadType)).ToList();
                     taken.Add((track, media, formats, negotiated));
@@ -1173,6 +1173,10 @@ namespace SharpWebRTC
             // of one that sends, its source and its "a=msid"
             public MediaTrack Track;
         }
+
+        // of a port of 0, rejected - unless of "a=bundle-only" (RFC 8843 6): of the BUNDLE transport alone, as Firefox offers
+        // each media description but the first of its kind, of its bundle policy "balanced" (RFC 8829 4.1.1)
+        private static bool IsRejected(MediaDescription media) => media.Port == 0 && !media.HasAttribute("bundle-only");
 
         private static bool Sends(MediaDirection direction) => direction == MediaDirection.SendRecv || direction == MediaDirection.SendOnly;
 
