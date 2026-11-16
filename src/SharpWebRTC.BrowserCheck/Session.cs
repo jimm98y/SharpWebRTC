@@ -1,0 +1,282 @@
+﻿// SharpWebRTC
+// Copyright (C) 2026 Lukas Volf
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+using SharpWebRTC.SDP;
+using System;
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace SharpWebRTC.BrowserCheck
+{
+    /// <summary>
+    /// The polite side of perfect negotiation, of a page's WebSocket: of an offer of the page's while its own is under way, it
+    /// rolls back and answers. What comes of the page is done one at a time, in its order, and what it sends goes before the
+    /// next is done: the signaling channel keeps the order of each side's messages, as the pattern has it. Of the page's
+    /// first video, its packets sent back on each track it asks for; of each track, what came of it, told of twice a second.
+    /// </summary>
+    internal sealed class Session
+    {
+        private static readonly JsonSerializerOptions Json = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+        private readonly WebSocket _socket;
+        private readonly TaskCompletionSource<bool> _result;
+        private readonly bool _verbose;
+        private readonly SemaphoreSlim _steps = new SemaphoreSlim(1, 1);
+        private readonly SemaphoreSlim _sending = new SemaphoreSlim(1, 1);
+        private readonly ConcurrentDictionary<MediaTrack, int> _packets = new ConcurrentDictionary<MediaTrack, int>();
+        private readonly List<MediaTrack> _forwards = new List<MediaTrack>();
+        private PeerConnection _connection;
+        private volatile MediaTrack _source;
+        private int _rollbacks;
+        private int _offers;
+        private int _forwarded;
+
+        public Session(WebSocket socket, TaskCompletionSource<bool> result, bool verbose)
+        {
+            _socket = socket;
+            _result = result;
+            _verbose = verbose;
+        }
+
+        public async Task RunAsync()
+        {
+            Console.WriteLine("The page connected");
+            using var connection = _connection = new PeerConnection(new PeerConnectionOptions
+            {
+                Trace = _verbose ? (Action<string>)(line => Console.WriteLine("  " + line)) : null,
+            });
+            connection.TrackAdded += (s, track) =>
+            {
+                Console.WriteLine($"Track added: {track.Kind} {track.Mid}, {track.CurrentDirection}");
+                if (track.Kind == "video" && _source == null)
+                    _source = track;
+            };
+            connection.RtpPacketReceived += OnRtp;
+            // of the page's key frame asked of a track sent back, one asked of the page
+            connection.KeyFrameRequested += (s, track) =>
+            {
+                var source = _source;
+                if (source != null)
+                    connection.RequestKeyFrame(source);
+            };
+            connection.NegotiationNeeded += async (s, e) => await Step("negotiation needed", Offer);
+            connection.StateChanged += (s, state) => Console.WriteLine($"Connection {state}");
+
+            using var reports = new Timer(_ => _ = Report(), null, 500, 500);
+            try
+            {
+                while (_socket.State == WebSocketState.Open)
+                {
+                    string message = await ReceiveAsync();
+                    if (message == null)
+                        break;
+                    using var document = JsonDocument.Parse(message);
+                    var root = document.RootElement.Clone();
+                    // one at a time, in the order they came
+                    await Step(root.GetProperty("type").GetString(), () => Handle(root));
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"The page's socket: {ex.Message}");
+            }
+            Console.WriteLine("The page left");
+        }
+
+        private async Task Step(string what, Func<Task> step)
+        {
+            await _steps.WaitAsync();
+            try
+            {
+                await step();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"FAILED of {what}: {ex.GetType().Name}: {ex.Message}");
+            }
+            finally
+            {
+                _steps.Release();
+            }
+        }
+
+        private async Task Offer()
+        {
+            if (_connection.SignalingState != SignalingState.Stable)
+                return;
+            string offer = await _connection.CreateOfferAsync();
+            Interlocked.Increment(ref _offers);
+            Console.WriteLine("Offers");
+            await Send(new { type = "offer", sdp = offer });
+        }
+
+        private async Task Handle(JsonElement message)
+        {
+            switch (message.GetProperty("type").GetString())
+            {
+                case "offer":
+                    if (_connection.SignalingState == SignalingState.HaveLocalOffer)
+                    {
+                        // glare, of the polite side: its own offer rolled back, the page's answered
+                        _connection.Rollback();
+                        Interlocked.Increment(ref _rollbacks);
+                        Console.WriteLine("Glare: rolled back its offer");
+                    }
+                    string answer = await _connection.CreateAnswerAsync(message.GetProperty("sdp").GetString());
+                    Console.WriteLine("Answers the page's offer");
+                    await Send(new { type = "answer", sdp = answer });
+                    break;
+                case "answer":
+                    if (_connection.SignalingState == SignalingState.HaveLocalOffer)
+                    {
+                        _connection.SetAnswer(message.GetProperty("sdp").GetString());
+                        Console.WriteLine("The page answered");
+                    }
+                    break;
+                case "candidate":
+                    _connection.AddRemoteCandidate(message.GetProperty("candidate").GetString());
+                    break;
+                case "add-track":
+                    AddTrack();
+                    break;
+                case "log":
+                    Console.WriteLine("page: " + message.GetProperty("text").GetString());
+                    break;
+                case "result":
+                    bool ok = message.GetProperty("ok").GetBoolean();
+                    Console.WriteLine();
+                    foreach (var check in message.GetProperty("checks").EnumerateArray())
+                        Console.WriteLine($"{(check.GetProperty("ok").GetBoolean() ? "PASS" : "FAIL")}  {check.GetProperty("name").GetString()}: {check.GetProperty("detail").GetString()}");
+                    Console.WriteLine($"of {message.GetProperty("browser").GetString()}");
+                    _result.TrySetResult(ok);
+                    break;
+            }
+        }
+
+        // a track that sends the page's first video back, of its formats as negotiated; sendrecv, as a browser's addTrack
+        // takes the transceiver of it once the page adds a video of its own (WebRTC 5.1, addTrack), and sends on it
+        private void AddTrack()
+        {
+            var source = _source ?? throw new InvalidOperationException("Of no video of the page's yet, nothing to send back.");
+            var formats = source.Formats.Select(f => new RtpFormat { PayloadType = f.PayloadType, Name = f.Name, ClockRate = f.ClockRate, Channels = f.Channels, Parameters = f.Parameters }).ToArray();
+            var track = _connection.AddTrack("video", MediaDirection.SendRecv, formats);
+            lock (_forwards)
+                _forwards.Add(track);
+            Console.WriteLine($"Adds a track, of {string.Join(", ", formats.Select(f => f.ToString()))}");
+        }
+
+        private void OnRtp(object sender, RtpPacketEventArgs e)
+        {
+            _packets.AddOrUpdate(e.Track, 1, (track, count) => count + 1);
+            if (e.Track != _source)
+                return;
+            MediaTrack[] forwards;
+            lock (_forwards)
+                forwards = _forwards.Where(t => t.IsSending).ToArray();
+            if (forwards.Length == 0)
+                return;
+            // its payload: after the CSRCs and the header extension, before the padding
+            var packet = new ReadOnlySpan<byte>(e.Buffer, e.Offset, e.Count);
+            int at = 12 + 4 * (packet[0] & 0x0F);
+            if ((packet[0] & 0x10) != 0)
+                at += 4 + 4 * BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(at + 2));
+            int end = packet.Length - ((packet[0] & 0x20) != 0 ? packet[packet.Length - 1] : 0);
+            if (at > end)
+                return;
+            foreach (var track in forwards)
+            {
+                if (_connection.SendRtp(track, packet.Slice(at, end - at), e.Timestamp, e.Marker, e.PayloadType))
+                    Interlocked.Increment(ref _forwarded);
+            }
+        }
+
+        private async Task Report()
+        {
+            var connection = _connection;
+            if (connection == null || _socket.State != WebSocketState.Open)
+                return;
+            try
+            {
+                await Send(new
+                {
+                    type = "report",
+                    signaling = connection.SignalingState.ToString(),
+                    state = connection.State.ToString(),
+                    rollbacks = Volatile.Read(ref _rollbacks),
+                    offers = Volatile.Read(ref _offers),
+                    forwarded = Volatile.Read(ref _forwarded),
+                    tracks = connection.Tracks.Select(t => new
+                    {
+                        mid = t.Mid,
+                        kind = t.Kind,
+                        direction = t.CurrentDirection?.ToString(),
+                        stopped = t.IsStopped,
+                        packets = _packets.TryGetValue(t, out int count) ? count : 0,
+                        ssrcs = t.Ssrcs,
+                        formats = t.Formats.Select(f => f.ToString()).ToArray(),
+                    }).ToArray(),
+                });
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        private async Task Send(object message)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(message, Json));
+            await _sending.WaitAsync();
+            try
+            {
+                await _socket.SendAsync(bytes, WebSocketMessageType.Text, true, CancellationToken.None);
+            }
+            finally
+            {
+                _sending.Release();
+            }
+        }
+
+        private async Task<string> ReceiveAsync()
+        {
+            var buffer = new byte[16384];
+            using var message = new MemoryStream();
+            while (true)
+            {
+                var received = await _socket.ReceiveAsync(buffer, CancellationToken.None);
+                if (received.MessageType == WebSocketMessageType.Close)
+                    return null;
+                message.Write(buffer, 0, received.Count);
+                if (message.Length > 1 << 20)
+                    throw new InvalidDataException("A message of more than 1 MB.");
+                if (received.EndOfMessage)
+                    return Encoding.UTF8.GetString(message.GetBuffer(), 0, (int)message.Length);
+            }
+        }
+    }
+}

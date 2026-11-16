@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SharpWebRTC browser check</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 16px; }
+  video { width: 160px; height: 90px; background: #000; margin: 4px; }
+  .pass { color: #176f2c; } .fail { color: #b00020; }
+  pre { font-size: 12px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>SharpWebRTC browser check</h1>
+<ul id="checks"></ul>
+<div id="videos"></div>
+<pre id="log"></pre>
+<script>
+'use strict';
+// The impolite side of perfect negotiation, against a SharpWebRTC PeerConnection of the other side of the WebSocket:
+// of an offer of the other side's while its own is under way, it ignores it. The scenarios, one after another, each a check.
+
+const browser = navigator.userAgent.includes('Firefox/') ? 'Firefox' : navigator.userAgent.includes('Edg/') ? 'Edge' : 'Chrome';
+const ws = new WebSocket(`ws://${location.host}/ws`);
+const pending = [];
+function send(message) {
+  const text = JSON.stringify(message);
+  if (ws.readyState === WebSocket.OPEN) ws.send(text); else pending.push(text);
+}
+function log(text) {
+  document.getElementById('log').textContent += text + '\n';
+  send({ type: 'log', text });
+}
+
+const pc = new RTCPeerConnection();
+let makingOffer = false;
+let ignoreOffer = false;
+let ignored = 0;
+let report = null;
+const remote = [];
+
+pc.onnegotiationneeded = async () => {
+  try {
+    makingOffer = true;
+    await pc.setLocalDescription();
+    send({ type: pc.localDescription.type, sdp: pc.localDescription.sdp });
+  } catch (e) {
+    log('negotiationneeded failed: ' + e.message);
+  } finally {
+    makingOffer = false;
+  }
+};
+pc.onicecandidate = ({ candidate }) => send({ type: 'candidate', candidate: candidate ? candidate.candidate : '' });
+pc.ontrack = ({ track, transceiver }) => {
+  remote.push({ track, transceiver });
+  const video = document.createElement('video');
+  video.muted = true; video.autoplay = true; video.playsInline = true;
+  video.srcObject = new MediaStream([track]);
+  document.getElementById('videos').appendChild(video);
+  video.play().catch(() => {});
+  log(`track of SharpWebRTC: mid ${transceiver.mid}`);
+};
+
+async function onMessage(message) {
+  if (message.type === 'offer' || message.type === 'answer') {
+    const collision = message.type === 'offer' && (makingOffer || pc.signalingState !== 'stable');
+    ignoreOffer = collision;
+    if (ignoreOffer) {
+      ignored++;
+      log('glare: ignores the offer of SharpWebRTC, of its own');
+      return;
+    }
+    await pc.setRemoteDescription({ type: message.type, sdp: message.sdp });
+    if (message.type === 'offer') {
+      await pc.setLocalDescription();
+      send({ type: 'answer', sdp: pc.localDescription.sdp });
+    }
+  } else if (message.type === 'candidate') {
+    try {
+      await pc.addIceCandidate(message.candidate ? { candidate: message.candidate, sdpMid: '0' } : null);
+    } catch (e) {
+      if (!ignoreOffer) log('candidate failed: ' + e.message);
+    }
+  }
+}
+
+// of what comes, one at a time, in its order; the reports at once
+let chain = Promise.resolve();
+ws.onmessage = event => {
+  const message = JSON.parse(event.data);
+  if (message.type === 'report') { report = message; return; }
+  chain = chain.then(() => onMessage(message)).catch(e => log(`${message.type} failed: ${e.message}`));
+};
+ws.onopen = () => { pending.splice(0).forEach(text => ws.send(text)); run(); };
+
+// a video of a canvas, drawn 30 times a second
+function canvasTrack(label, hue) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 320; canvas.height = 180;
+  const g = canvas.getContext('2d');
+  let n = 0;
+  setInterval(() => {
+    g.fillStyle = `hsl(${hue}, 70%, 45%)`; g.fillRect(0, 0, 320, 180);
+    g.fillStyle = '#fff'; g.font = '40px sans-serif'; g.fillText(`${label} ${n++}`, 16, 100);
+  }, 33);
+  return canvas.captureStream(30).getVideoTracks()[0];
+}
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function until(condition, ms) {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    try { if (await condition()) return true; } catch (e) { }
+    await sleep(100);
+  }
+  return false;
+}
+const tracked = mid => report && report.tracks.find(t => t.mid === mid);
+const stable = () => pc.signalingState === 'stable' && report && report.signaling === 'Stable';
+async function framesDecoded(receiver) {
+  let frames = 0;
+  (await receiver.getStats()).forEach(s => { if (s.type === 'inbound-rtp' && s.kind === 'video') frames = s.framesDecoded || 0; });
+  return frames;
+}
+
+const checks = [];
+function check(name, ok, detail) {
+  checks.push({ name, ok: !!ok, detail });
+  const item = document.createElement('li');
+  item.className = ok ? 'pass' : 'fail';
+  item.textContent = `${ok ? 'PASS' : 'FAIL'} ${name}: ${detail}`;
+  document.getElementById('checks').appendChild(item);
+  log(`${ok ? 'PASS' : 'FAIL'} ${name}: ${detail}`);
+}
+
+async function run() {
+  try {
+    log(`${browser}: ${navigator.userAgent}`);
+
+    // 1. two videos, of one payload type as browsers number theirs: each of its track at SharpWebRTC
+    const first = pc.addTrack(canvasTrack('A', 210));
+    const second = pc.addTrack(canvasTrack('B', 30));
+    await until(() => pc.currentRemoteDescription && stable(), 15000);
+    const [mid0, mid1] = pc.getTransceivers().map(t => t.mid);
+    const payloadTypes = pc.localDescription.sdp.split('\r\n').filter(l => l.startsWith('m=video')).map(l => l.split(' ')[3]);
+    const received = await until(() => tracked(mid0)?.packets > 30 && tracked(mid1)?.packets > 30, 20000);
+    const a = tracked(mid0), b = tracked(mid1);
+    const apart = received && a.ssrcs.length === 1 && b.ssrcs.length === 1 && a.ssrcs[0] !== b.ssrcs[0];
+    check('two videos of one payload type, told apart', apart,
+      `mids ${mid0}/${mid1}, first payload types ${payloadTypes.join('/')}${payloadTypes[0] === payloadTypes[1] ? ' (shared)' : ''}, ` +
+      `packets ${a?.packets}/${b?.packets}, sources ${a?.ssrcs}/${b?.ssrcs}, state ${report?.state}`);
+
+    // 2. a track SharpWebRTC adds mid-call, of its offer: the browser's first video sent back, decoded
+    send({ type: 'add-track' });
+    const added = await until(async () => remote.length >= 1 && await framesDecoded(remote[0].transceiver.receiver) > 15, 20000);
+    check('a track SharpWebRTC adds mid-call, of its offer, decoded', added,
+      `mid ${remote[0]?.transceiver.mid}, frames decoded ${remote[0] ? await framesDecoded(remote[0].transceiver.receiver) : 0}, ` +
+      `offers ${report?.offers}, packets sent back ${report?.forwarded}`);
+
+    // 3. the browser's second video stopped: of its offer, of a port of 0, stopped at SharpWebRTC
+    pc.getTransceivers().find(t => t.sender === second).stop();
+    const stopped = await until(() => tracked(mid1)?.stopped && stable(), 15000);
+    check('a video the browser stops, stopped at SharpWebRTC', stopped,
+      `mid ${mid1}: stopped ${tracked(mid1)?.stopped}, direction ${tracked(mid1)?.direction}; the first still ${tracked(mid0)?.direction}`);
+
+    // 4. glare: both add a track, and offer, at once
+    const before = remote.length;
+    send({ type: 'add-track' });
+    const third = pc.addTrack(canvasTrack('C', 120));
+    let mid2 = null;
+    const both = await until(async () => {
+      mid2 = pc.getTransceivers().find(t => t.sender === third)?.mid;
+      return mid2 && tracked(mid2)?.packets > 30 && remote.length > before
+        && await framesDecoded(remote[remote.length - 1].transceiver.receiver) > 15 && stable();
+    }, 25000);
+    check('glare: both tracks negotiated, of the polite side rolled back', both,
+      `browser ignored ${ignored} offer(s), SharpWebRTC rolled back ${report?.rollbacks}; ` +
+      `the browser's mid ${mid2}: packets ${tracked(mid2)?.packets}; SharpWebRTC's mid ${remote[remote.length - 1]?.transceiver.mid}: ` +
+      `frames ${remote.length > before ? await framesDecoded(remote[remote.length - 1].transceiver.receiver) : 0}`);
+  } catch (e) {
+    check('the scenarios ran', false, e.message);
+  }
+  send({ type: 'result', ok: checks.length === 4 && checks.every(c => c.ok), checks, browser });
+}
+</script>
+</body>
+</html>

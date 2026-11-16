@@ -26,6 +26,12 @@ And of a server, that sends:
 
 Tried against Chrome, Edge and Firefox (of OpenH264), which receive its H.264 and PCMU, and recover what is lost of its NACKs.
 
+Checked against them too, of `src/SharpWebRTC.BrowserCheck`: a page that negotiates with a PeerConnection over a WebSocket, of perfect negotiation - the browser impolite - two videos of one payload type, a track added mid-call that sends the browser's video back, decoded, a video the browser stops, and glare. Each browser headless, of a profile of its own; the exit code 0 of all passed:
+```
+dotnet run --project src/SharpWebRTC.BrowserCheck -- edge|chrome|firefox
+dotnet run --project src/SharpWebRTC.BrowserCheck -- none    # the page's address, for a browser of one's own
+```
+
 A client, that receives:
 ```cs
 var connection = new PeerConnection();

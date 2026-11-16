@@ -1,7 +1,18 @@
 # Design: two-way media and renegotiation
 
-Status: steps 1–5 implemented (2026-11-16); the browser check (step 6) remains. Data channels
-are out of scope.
+Status: all six steps done (2026-11-16). Data channels are out of scope.
+
+The browser check (step 6) is `src/SharpWebRTC.BrowserCheck`. It passes all four scenarios on
+Edge 157, Chrome and Firefox 160, run headless:
+
+1. Two videos with the same payload type are told apart.
+2. A track C# adds mid-call is decoded by the browser.
+3. A video the browser stops is stopped on the C# side.
+4. Under glare, both new tracks get negotiated.
+
+It found one library bug that the loopback tests could not: Firefox offers every m-line after the
+first of each media type as `a=bundle-only` with port 0 (its default `balanced` bundle policy).
+SharpWebRTC rejected those as if port 0 meant rejected. It now accepts them as part of the bundle.
 
 Where the implementation differs from the design below:
 
