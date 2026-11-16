@@ -178,7 +178,17 @@ namespace SharpWebRTC
         public IReadOnlyList<uint> Ssrcs { get { lock (_ssrcs) return _ssrcs.ToList(); } }
         internal readonly List<uint> _ssrcs = new List<uint>();
 
-        public RtpFormat GetFormat(int payloadType) => Formats.FirstOrDefault(f => f.PayloadType == payloadType);
+        public RtpFormat GetFormat(int payloadType)
+        {
+            // of each packet, twice: of no closure
+            var formats = Formats;
+            for (int i = 0; i < formats.Count; i++)
+            {
+                if (formats[i].PayloadType == payloadType)
+                    return formats[i];
+            }
+            return null;
+        }
 
         public override string ToString() => $"{Kind} {Mid}: {string.Join(", ", Formats)}";
     }
