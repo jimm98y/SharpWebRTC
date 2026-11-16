@@ -194,12 +194,18 @@ namespace SharpWebRTC
     }
 
     /// <summary>
-    /// An RTP packet received, its SRTP undone: the whole packet, its header with it. Its buffer is the connection's own again
-    /// once the event returns: what is kept of it is to be copied.
+    /// An RTP packet received, its SRTP undone: the whole packet, its header with it. It and its buffer are the connection's
+    /// own again once the event returns, of the next packet: what is kept of them is to be copied.
     /// </summary>
     public sealed class RtpPacketEventArgs : EventArgs
     {
-        internal RtpPacketEventArgs(MediaTrack track, RtpFormat format, byte[] buffer, int count, DateTime arrival)
+        internal RtpPacketEventArgs()
+        {
+        }
+
+        internal RtpPacketEventArgs(MediaTrack track, RtpFormat format, byte[] buffer, int count, DateTime arrival) => Set(track, format, buffer, count, arrival);
+
+        internal RtpPacketEventArgs Set(MediaTrack track, RtpFormat format, byte[] buffer, int count, DateTime arrival)
         {
             Track = track;
             Format = format;
@@ -212,19 +218,20 @@ namespace SharpWebRTC
             SequenceNumber = BinaryPrimitives.ReadUInt16BigEndian(span.Slice(2));
             Timestamp = BinaryPrimitives.ReadUInt32BigEndian(span.Slice(4));
             Ssrc = BinaryPrimitives.ReadUInt32BigEndian(span.Slice(8));
+            return this;
         }
 
-        public MediaTrack Track { get; }
-        public RtpFormat Format { get; }
-        public byte[] Buffer { get; }
+        public MediaTrack Track { get; private set; }
+        public RtpFormat Format { get; private set; }
+        public byte[] Buffer { get; private set; }
         public int Offset => 0;
-        public int Count { get; }
-        public DateTime Arrival { get; }
-        public bool Marker { get; }
-        public int PayloadType { get; }
-        public ushort SequenceNumber { get; }
-        public uint Timestamp { get; }
-        public uint Ssrc { get; }
+        public int Count { get; private set; }
+        public DateTime Arrival { get; private set; }
+        public bool Marker { get; private set; }
+        public int PayloadType { get; private set; }
+        public ushort SequenceNumber { get; private set; }
+        public uint Timestamp { get; private set; }
+        public uint Ssrc { get; private set; }
     }
 
     /// <summary>
@@ -343,6 +350,8 @@ namespace SharpWebRTC
         private IceDatagramTransport _dtls;
         private IDtlsTransport _dtlsTransport;
         private ISrtpContext _srtp;
+        [ThreadStatic]
+        private static RtpPacketEventArgs _rtpPacket;
         private bool _isDtlsClient;
         private string _remoteFingerprintAlgorithm;
         private string _remoteFingerprint;
@@ -1563,7 +1572,8 @@ namespace SharpWebRTC
                 if (track == null || track.IsStopped)
                     return;
 
-                var packet = new RtpPacketEventArgs(track, track.GetFormat(payloadType), buffer, length, arrival);
+                // of the thread's own, of each packet: of no allocation
+                var packet = (_rtpPacket ??= new RtpPacketEventArgs()).Set(track, track.GetFormat(payloadType), buffer, length, arrival);
                 lock (_sync)
                 {
                     if (!_statistics.TryGetValue(packet.Ssrc, out var statistics))
