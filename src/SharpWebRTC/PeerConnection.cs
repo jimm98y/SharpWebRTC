@@ -165,6 +165,9 @@ namespace SharpWebRTC
 
         internal RtpSender Sender { get; }
 
+        // when a key frame was last asked of it, of the Stopwatch's ticks
+        internal long KeyFrameRequestedAt;
+
         // of one added, the formats given, which an offer's are matched against; null of one the offer made
         internal IReadOnlyList<RtpFormat> LocalFormats { get; }
 
@@ -1638,8 +1641,15 @@ namespace SharpWebRTC
         private void RequestedKeyFrame(uint ssrc)
         {
             var track = SendingTrackOf(ssrc);
-            if (track != null && track.IsSending)
-                KeyFrameRequested?.Invoke(this, track);
+            if (track == null || !track.IsSending)
+                return;
+            // of a peer that asks again and again - a FIR of a hundred entries - once of a tenth of a second
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            long last = Interlocked.Read(ref track.KeyFrameRequestedAt);
+            if (last != 0 && now - last < System.Diagnostics.Stopwatch.Frequency / 10)
+                return;
+            Interlocked.Exchange(ref track.KeyFrameRequestedAt, now);
+            KeyFrameRequested?.Invoke(this, track);
         }
 
         // the packet as it went, protected as it was: of the same index of SRTP, the same bytes

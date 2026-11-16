@@ -174,6 +174,7 @@ namespace SharpWebRTC.Tests
             Assert.IsTrue(answerer.RequestKeyFrame(answerer.Tracks[0]));
             await Until(() => requested.Count == 1, "the Picture Loss Indication");
             Assert.AreSame(video, requested.Single());
+            await Task.Delay(150);
 
             // a Full Intra Request (RFC 5104 4.3.1), of the source in its entry
             byte[] fir = new byte[20];
@@ -184,6 +185,13 @@ namespace SharpWebRTC.Tests
             BinaryPrimitives.WriteUInt32BigEndian(fir.AsSpan(12), video.LocalSsrc);
             Assert.IsTrue(answerer.SendRtcp(RTCPUtilities.CreateCompoundPacket(RTCPUtilities.CreateReceiverReport(new ReceiverReport { SSRC = 0x01020304 }), fir)));
             await Until(() => requested.Count == 2, "the Full Intra Request");
+
+            // asked again and again: told of once of a tenth of a second
+            await Task.Delay(150);
+            for (int i = 0; i < 20; i++)
+                answerer.RequestKeyFrame(answerer.Tracks[0]);
+            await Task.Delay(300);
+            Assert.IsTrue(requested.Count <= 4, $"{requested.Count - 2} told of, of 20 asked");
         }
 
         [TestMethod]
