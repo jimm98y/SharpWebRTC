@@ -1561,6 +1561,9 @@ namespace SharpWebRTC
                 {
                     if (!_statistics.TryGetValue(packet.Ssrc, out var statistics))
                     {
+                        // of a peer that sends of ever more sources, the rest dropped: each is of state kept for good
+                        if (_statistics.Count >= RtpDemux.MaxBindings)
+                            return;
                         statistics = new ReceptionStatistics();
                         _statistics[packet.Ssrc] = statistics;
                         lock (track._ssrcs)
