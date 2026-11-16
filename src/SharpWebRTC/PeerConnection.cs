@@ -352,6 +352,8 @@ namespace SharpWebRTC
         private ISrtpContext _srtp;
         [ThreadStatic]
         private static RtpPacketEventArgs _rtpPacket;
+        [ThreadStatic]
+        private static byte[] _relayed;
         private bool _isDtlsClient;
         private string _remoteFingerprintAlgorithm;
         private string _remoteFingerprint;
@@ -1535,7 +1537,8 @@ namespace SharpWebRTC
             byte[] buffer = e.Buffer;
             if (e.Offset != 0)
             {
-                buffer = new byte[e.Count];
+                // of a relay, of the thread's own: of no allocation of each packet
+                buffer = _relayed != null && _relayed.Length >= e.Count ? _relayed : (_relayed = new byte[e.Count]);
                 Buffer.BlockCopy(e.Buffer, e.Offset, buffer, 0, e.Count);
             }
             DateTime arrival = DateTime.UtcNow;
