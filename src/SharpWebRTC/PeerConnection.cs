@@ -318,6 +318,8 @@ namespace SharpWebRTC
         private readonly List<string> _pendingCandidates = new List<string>();
         private const int MaxPendingCandidates = 100;
         private const int MaxCandidateLength = 1024;
+        // of an offer: what a conference of many tracks has, far from what makes answering it cost seconds and megabytes
+        private const int MaxMediaDescriptions = 256;
         private readonly uint _ssrc;
         private readonly string _cname;
         private readonly string _sessionId = ((ulong)DateTime.UtcNow.Ticks & 0x7FFFFFFFFFFFFFFF).ToString(CultureInfo.InvariantCulture);
@@ -458,6 +460,8 @@ namespace SharpWebRTC
                     throw new InvalidOperationException("It has an offer of its own under way: of glare, the polite side rolls back (Rollback) and answers; the peer's answer is of SetAnswer.");
 
                 var remote = SessionDescription.Parse(offer);
+                if (remote.Media.Count > MaxMediaDescriptions)
+                    throw new NotSupportedException($"The offer is of more than {MaxMediaDescriptions} media descriptions.");
                 var transport = remote.Media.FirstOrDefault(m => m.Port != 0) ?? throw new ArgumentException("The offer has no media.", nameof(offer));
                 var (ufrag, password, fingerprint) = ReadTransport(remote, transport, "offer", nameof(offer));
                 bool remoteLite = remote.HasAttribute("ice-lite");

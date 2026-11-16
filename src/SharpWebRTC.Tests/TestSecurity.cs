@@ -80,6 +80,17 @@ namespace SharpWebRTC.Tests
         }
 
         [TestMethod]
+        public async Task RefusesAnOfferOfTooManyMediaDescriptions()
+        {
+            var sb = new StringBuilder(TestSdp.Offer);
+            for (int i = 3; i < 300; i++)
+                sb.Append("m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:").Append(i).Append("\r\na=sendonly\r\na=rtpmap:96 H264/90000\r\n");
+            using var connection = new PeerConnection();
+            await Assert.ThrowsExactlyAsync<NotSupportedException>(() => connection.CreateAnswerAsync(sb.ToString()));
+            Assert.AreEqual(0, connection.Tracks.Count);
+        }
+
+        [TestMethod]
         public async Task RefusesAFingerprintOfNoHashOfNothingChanged()
         {
             string malformed = TestSdp.Offer.Replace("a=fingerprint:sha-256 ", "a=fingerprint:sha-256");
