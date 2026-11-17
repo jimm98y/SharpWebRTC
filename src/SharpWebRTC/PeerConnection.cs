@@ -1782,58 +1782,80 @@ namespace SharpWebRTC
 
         // of each track that sent, a sender report and its CNAME; of none, a receiver report; the blocks of the sources received
         // in the first of them (RFC 3550 6.1, 6.4)
+        // the report timer's own, filled again each time rather than made anew: of one report at a time
+        private readonly List<ReportBlock> _reportBlocks = new List<ReportBlock>();
+        private readonly List<MediaTrack> _reportingTracks = new List<MediaTrack>();
+        private readonly SenderReport _senderReport = new SenderReport();
+        private readonly ReceiverReport _receiverReport = new ReceiverReport();
+
         private void SendReports()
         {
-            try
+            lock (_reportBlocks)
             {
-                var blocks = new List<ReportBlock>();
-                List<MediaTrack> sending;
-                lock (_sync)
+                try
                 {
-                    foreach (var source in _statistics)
+                    var blocks = _reportBlocks;
+                    var sending = _reportingTracks;
+                    blocks.Clear();
+                    sending.Clear();
+                    lock (_sync)
                     {
-                        ReportBlock block = source.Value.TakeReport();
-                        if (!block.HasData)
-                            continue;
-                        block.SSRC = source.Key;
-                        blocks.Add(block);
-                    }
-                    sending = _tracks.Where(t => t.Sender != null && t.IsSending).ToList();
-                }
-
-                bool reported = false;
-                foreach (var track in sending)
-                {
-                    var sender = track.Sender;
-                    SenderReport report;
-                    lock (sender)
-                    {
-                        if (!sender.HasSent)
-                            continue;
-                        report = new SenderReport
+                        foreach (var source in _statistics)
                         {
-                            SSRC = sender.Ssrc,
-                            NTPTimestamp = SenderReport.ToNTPTimestamp(DateTime.UtcNow),
-                            RTPTimestamp = sender.TimestampNow(),
-                            PacketCount = sender.PacketCount,
-                            OctetCount = sender.OctetCount,
-                        };
+                            ReportBlock block = source.Value.TakeReport();
+                            if (!block.HasData)
+                                continue;
+                            block.SSRC = source.Key;
+                            blocks.Add(block);
+                        }
+                        foreach (var track in _tracks)
+                        {
+                            if (track.Sender != null && track.IsSending)
+                                sending.Add(track);
+                        }
+                    }
+
+                    // a report and its CNAME end to end, as a compound packet is, of the stack: a sender report of all its blocks at most
+                    Span<byte> packet = stackalloc byte[RTCPUtilities.GetSenderReportLength(RTCPUtilities.MaxReportBlocks) + RTCPUtilities.GetSourceDescriptionLength(_cname)];
+                    bool reported = false;
+                    foreach (var track in sending)
+                    {
+                        var sender = track.Sender;
+                        var report = _senderReport;
+                        lock (sender)
+                        {
+                            if (!sender.HasSent)
+                                continue;
+                            report.SSRC = sender.Ssrc;
+                            report.NTPTimestamp = SenderReport.ToNTPTimestamp(DateTime.UtcNow);
+                            report.RTPTimestamp = sender.TimestampNow();
+                            report.PacketCount = sender.PacketCount;
+                            report.OctetCount = sender.OctetCount;
+                        }
+                        report.Reports.Clear();
+                        for (int i = 0; !reported && i < blocks.Count && i < RTCPUtilities.MaxReportBlocks; i++)
+                            report.Reports.Add(blocks[i]);
+                        reported = true;
+                        int length = RTCPUtilities.WriteSenderReport(packet, report);
+                        length += RTCPUtilities.WriteSourceDescription(packet.Slice(length), sender.Ssrc, _cname);
+                        SendRtcp(packet.Slice(0, length));
                     }
                     if (!reported)
-                        report.Reports.AddRange(blocks.Take(RTCPUtilities.MaxReportBlocks));
-                    reported = true;
-                    SendRtcp(RTCPUtilities.CreateCompoundPacket(RTCPUtilities.CreateSenderReport(report), RTCPUtilities.CreateSourceDescription(sender.Ssrc, _cname)));
+                    {
+                        var receiverReport = _receiverReport;
+                        receiverReport.SSRC = _ssrc;
+                        receiverReport.Reports.Clear();
+                        for (int i = 0; i < blocks.Count && i < RTCPUtilities.MaxReportBlocks; i++)
+                            receiverReport.Reports.Add(blocks[i]);
+                        int length = RTCPUtilities.WriteReceiverReport(packet, receiverReport);
+                        length += RTCPUtilities.WriteSourceDescription(packet.Slice(length), _ssrc, _cname);
+                        SendRtcp(packet.Slice(0, length));
+                    }
                 }
-                if (!reported)
+                catch (Exception ex)
                 {
-                    var receiverReport = new ReceiverReport { SSRC = _ssrc };
-                    receiverReport.Reports.AddRange(blocks.Take(RTCPUtilities.MaxReportBlocks));
-                    SendRtcp(RTCPUtilities.CreateCompoundPacket(RTCPUtilities.CreateReceiverReport(receiverReport), RTCPUtilities.CreateSourceDescription(_ssrc, _cname)));
+                    Trace($"Report failed: {ex.Message}");
                 }
-            }
-            catch (Exception ex)
-            {
-                Trace($"Report failed: {ex.Message}");
             }
         }
 
