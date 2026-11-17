@@ -1,6 +1,4 @@
-﻿using Org.BouncyCastle.Asn1.X509;
-using Org.BouncyCastle.Crypto;
-using Org.BouncyCastle.Tls;
+﻿using Org.BouncyCastle.Tls;
 using SharpICE;
 using SharpRTCP;
 using SharpSRTP.DTLS;
@@ -29,8 +27,7 @@ namespace SharpWebRTC.Tests
         public const int AudioPayloadType = 0;
 
         private readonly IceAgent _ice;
-        private readonly Certificate _certificate;
-        private readonly AsymmetricKeyParameter _privateKey;
+        private readonly SharpDTLS.TransportCertificate _certificate;
         private IceDatagramTransport _dtls;
         private IDtlsTransport _dtlsTransport;
         private Thread _dtlsThread;
@@ -45,10 +42,8 @@ namespace SharpWebRTC.Tests
             _ice = new IceAgent(ice ?? LoopbackIce(IceRole.Controlling));
             _ice.DataReceived += OnData;
             _ice.SelectedPairChanged += (s, pair) => StartDtls();
-            var generated = DtlsCertificateUtils.GenerateECDSACertificate("Offerer", DateTime.UtcNow.AddDays(-1), DateTime.UtcNow.AddDays(1));
-            _certificate = generated.certificate;
-            _privateKey = generated.key;
-            Fingerprint = DtlsCertificateUtils.Fingerprint(X509CertificateStructure.GetInstance(_certificate.GetCertificateAt(0).GetEncoded()));
+            _certificate = DtlsCertificateUtils.GenerateECDSACertificate("Offerer", DateTime.UtcNow.AddDays(-1), DateTime.UtcNow.AddDays(1));
+            Fingerprint = DtlsCertificateUtils.Fingerprint(_certificate.Certificate);
         }
 
         /// <summary>Its ICE options, of this machine's loopback alone.</summary>
@@ -146,11 +141,10 @@ namespace SharpWebRTC.Tests
             _dtls = new IceDatagramTransport(_ice);
             _dtlsThread = new Thread(() =>
             {
-                var server = new DtlsSrtpServer(_certificate, _privateKey) { ForceDisableMKI = true };
+                var server = new DtlsSrtpServer(_certificate) { ForceDisableMKI = true };
                 server.OnSessionStarted += (s, e) =>
                 {
-                    var peer = X509CertificateStructure.GetInstance(e.PeerCertificate.GetCertificateAt(0).GetEncoded());
-                    Assert.AreEqual(_answerFingerprint, DtlsCertificateUtils.Fingerprint(peer), "the answerer's certificate is the one of its answer");
+                    Assert.AreEqual(_answerFingerprint, DtlsCertificateUtils.Fingerprint(e.PeerCertificate), "the answerer's certificate is the one of its answer");
                     _srtp = new ThreadSafeSrtpSessionContext(e.Context);
                 };
                 _dtlsTransport = server.DoHandshake(out string error, _dtls);

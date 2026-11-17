@@ -19,7 +19,6 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-using Org.BouncyCastle.Crypto;
 using Org.BouncyCastle.Tls;
 using SharpDTLS;
 using SharpSRTP.DTLSSRTP;
@@ -44,7 +43,7 @@ namespace SharpWebRTC
     /// <summary>The DTLS-SRTP client of a WebRTC answerer that is "active": of WebRTC's protection profiles.</summary>
     internal sealed class WebRtcDtlsSrtpClient : DtlsSrtpClient
     {
-        public WebRtcDtlsSrtpClient(Certificate certificate, AsymmetricKeyParameter privateKey) : base(certificate, privateKey)
+        public WebRtcDtlsSrtpClient(SharpDTLS.TransportCertificate certificate) : base(certificate)
         {
         }
 
@@ -54,7 +53,7 @@ namespace SharpWebRTC
     /// <summary>The DTLS-SRTP server of a WebRTC answerer that is "passive": of WebRTC's protection profiles, of no MKI (RFC 8827 6.5).</summary>
     internal sealed class WebRtcDtlsSrtpServer : DtlsSrtpServer
     {
-        public WebRtcDtlsSrtpServer(Certificate certificate, AsymmetricKeyParameter privateKey) : base(certificate, privateKey)
+        public WebRtcDtlsSrtpServer(SharpDTLS.TransportCertificate certificate) : base(certificate)
         {
             ForceDisableMKI = true;
         }

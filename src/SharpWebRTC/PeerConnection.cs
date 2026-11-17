@@ -19,8 +19,6 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-using Org.BouncyCastle.Asn1.X509;
-using Org.BouncyCastle.Crypto;
 using Org.BouncyCastle.Tls;
 using SharpICE;
 using SharpRTCP;
@@ -178,18 +176,34 @@ namespace SharpWebRTC
         public IReadOnlyList<uint> Ssrcs { get { lock (_ssrcs) return _ssrcs.ToList(); } }
         internal readonly List<uint> _ssrcs = new List<uint>();
 
-        public RtpFormat GetFormat(int payloadType) => Formats.FirstOrDefault(f => f.PayloadType == payloadType);
+        public RtpFormat GetFormat(int payloadType)
+        {
+            // of each packet, twice: of no closure
+            var formats = Formats;
+            for (int i = 0; i < formats.Count; i++)
+            {
+                if (formats[i].PayloadType == payloadType)
+                    return formats[i];
+            }
+            return null;
+        }
 
         public override string ToString() => $"{Kind} {Mid}: {string.Join(", ", Formats)}";
     }
 
     /// <summary>
-    /// An RTP packet received, its SRTP undone: the whole packet, its header with it. Its buffer is the connection's own again
-    /// once the event returns: what is kept of it is to be copied.
+    /// An RTP packet received, its SRTP undone: the whole packet, its header with it. It and its buffer are the connection's
+    /// own again once the event returns, of the next packet: what is kept of them is to be copied.
     /// </summary>
     public sealed class RtpPacketEventArgs : EventArgs
     {
-        internal RtpPacketEventArgs(MediaTrack track, RtpFormat format, byte[] buffer, int count, DateTime arrival)
+        internal RtpPacketEventArgs()
+        {
+        }
+
+        internal RtpPacketEventArgs(MediaTrack track, RtpFormat format, byte[] buffer, int count, DateTime arrival) => Set(track, format, buffer, count, arrival);
+
+        internal RtpPacketEventArgs Set(MediaTrack track, RtpFormat format, byte[] buffer, int count, DateTime arrival)
         {
             Track = track;
             Format = format;
@@ -202,44 +216,48 @@ namespace SharpWebRTC
             SequenceNumber = BinaryPrimitives.ReadUInt16BigEndian(span.Slice(2));
             Timestamp = BinaryPrimitives.ReadUInt32BigEndian(span.Slice(4));
             Ssrc = BinaryPrimitives.ReadUInt32BigEndian(span.Slice(8));
+            return this;
         }
 
-        public MediaTrack Track { get; }
-        public RtpFormat Format { get; }
-        public byte[] Buffer { get; }
+        public MediaTrack Track { get; private set; }
+        public RtpFormat Format { get; private set; }
+        public byte[] Buffer { get; private set; }
         public int Offset => 0;
-        public int Count { get; }
-        public DateTime Arrival { get; }
-        public bool Marker { get; }
-        public int PayloadType { get; }
-        public ushort SequenceNumber { get; }
-        public uint Timestamp { get; }
-        public uint Ssrc { get; }
+        public int Count { get; private set; }
+        public DateTime Arrival { get; private set; }
+        public bool Marker { get; private set; }
+        public int PayloadType { get; private set; }
+        public ushort SequenceNumber { get; private set; }
+        public uint Timestamp { get; private set; }
+        public uint Ssrc { get; private set; }
     }
 
     /// <summary>
     /// A compound RTCP packet received, its SRTCP undone: its sender reports, and its report blocks - of a sender, what the
-    /// peer says of how its packets arrive.
+    /// peer says of how its packets arrive. It, its buffer, its lists and their reports are the connection's own again once
+    /// the event returns, of the next packet: what is kept of them is to be copied.
     /// </summary>
     public sealed class RtcpPacketEventArgs : EventArgs
     {
-        internal RtcpPacketEventArgs(byte[] buffer, int count, IReadOnlyList<SenderReport> senderReports, IReadOnlyList<(uint Reporter, ReportBlock Block)> reportBlocks, DateTime arrival)
+        internal readonly List<SenderReport> _senderReports = new List<SenderReport>();
+        internal readonly List<(uint Reporter, ReportBlock Block)> _reportBlocks = new List<(uint Reporter, ReportBlock Block)>();
+
+        internal RtcpPacketEventArgs Set(byte[] buffer, int count, DateTime arrival)
         {
             Buffer = buffer;
             Count = count;
-            SenderReports = senderReports;
-            ReportBlocks = reportBlocks;
             Arrival = arrival;
+            return this;
         }
 
-        public byte[] Buffer { get; }
+        public byte[] Buffer { get; private set; }
         public int Offset => 0;
-        public int Count { get; }
-        public IReadOnlyList<SenderReport> SenderReports { get; }
+        public int Count { get; private set; }
+        public IReadOnlyList<SenderReport> SenderReports => _senderReports;
 
         /// <summary>The report blocks of its receiver and sender reports, each of the source it reports - of a sender, its own.</summary>
-        public IReadOnlyList<(uint Reporter, ReportBlock Block)> ReportBlocks { get; }
-        public DateTime Arrival { get; }
+        public IReadOnlyList<(uint Reporter, ReportBlock Block)> ReportBlocks => _reportBlocks;
+        public DateTime Arrival { get; private set; }
     }
 
     public sealed class PeerConnectionOptions
@@ -311,8 +329,7 @@ namespace SharpWebRTC
     {
         private readonly PeerConnectionOptions _options;
         private readonly object _sync = new object();
-        private readonly Certificate _certificate;
-        private readonly AsymmetricKeyParameter _privateKey;
+        private readonly SharpDTLS.TransportCertificate _certificate;
         // of each RTP packet, its track: of the descriptions last negotiated, swapped whole of each new one
         private volatile RtpDemux _demux = RtpDemux.Empty;
         private readonly Dictionary<uint, ReceptionStatistics> _statistics = new Dictionary<uint, ReceptionStatistics>();
@@ -333,6 +350,12 @@ namespace SharpWebRTC
         private IceDatagramTransport _dtls;
         private IDtlsTransport _dtlsTransport;
         private ISrtpContext _srtp;
+        [ThreadStatic]
+        private static RtpPacketEventArgs _rtpPacket;
+        [ThreadStatic]
+        private static byte[] _relayed;
+        [ThreadStatic]
+        private static RtcpPacketEventArgs _rtcpPacket;
         private bool _isDtlsClient;
         private string _remoteFingerprintAlgorithm;
         private string _remoteFingerprint;
@@ -344,10 +367,8 @@ namespace SharpWebRTC
         public PeerConnection(PeerConnectionOptions options = null)
         {
             _options = options ?? new PeerConnectionOptions();
-            var generated = DtlsCertificateUtils.GenerateECDSACertificate("WebRTC", DateTime.UtcNow.AddDays(-1), DateTime.UtcNow.AddDays(30));
-            _certificate = generated.certificate;
-            _privateKey = generated.key;
-            LocalFingerprint = DtlsCertificateUtils.Fingerprint(X509CertificateStructure.GetInstance(_certificate.GetCertificateAt(0).GetEncoded()));
+            _certificate = DtlsCertificateUtils.GenerateECDSACertificate("WebRTC", DateTime.UtcNow.AddDays(-1), DateTime.UtcNow.AddDays(30));
+            LocalFingerprint = DtlsCertificateUtils.Fingerprint(_certificate.Certificate);
 
             byte[] random = new byte[16];
             using (var rng = RandomNumberGenerator.Create())
@@ -1412,9 +1433,9 @@ namespace SharpWebRTC
         {
             IDtlsSrtpPeer peer;
             if (_isDtlsClient)
-                peer = new WebRtcDtlsSrtpClient(_certificate, _privateKey);
+                peer = new WebRtcDtlsSrtpClient(_certificate);
             else
-                peer = new WebRtcDtlsSrtpServer(_certificate, _privateKey);
+                peer = new WebRtcDtlsSrtpServer(_certificate);
             peer.OnSessionStarted += (s, e) => OnSessionStarted(e);
             // the peer's close_notify: what DtlsTransport.Receive tells as it tells a timeout, of -1
             peer.OnAlert += (s, e) =>
@@ -1470,8 +1491,7 @@ namespace SharpWebRTC
         private void OnSessionStarted(DtlsSessionStartedEventArgs e)
         {
             string algorithm = _remoteFingerprintAlgorithm.Replace("-", "").ToUpperInvariant();
-            var peerCertificate = X509CertificateStructure.GetInstance(e.PeerCertificate.GetCertificateAt(0).GetEncoded());
-            string fingerprint = DtlsCertificateUtils.Fingerprint(peerCertificate, algorithm);
+            string fingerprint = DtlsCertificateUtils.Fingerprint(e.PeerCertificate, algorithm);
             if (!string.Equals(fingerprint, _remoteFingerprint, StringComparison.OrdinalIgnoreCase))
             {
                 Trace($"The peer's certificate is not of the offer's fingerprint: {fingerprint}, not {_remoteFingerprint}");
@@ -1516,7 +1536,8 @@ namespace SharpWebRTC
             byte[] buffer = e.Buffer;
             if (e.Offset != 0)
             {
-                buffer = new byte[e.Count];
+                // of a relay, of the thread's own: of no allocation of each packet
+                buffer = _relayed != null && _relayed.Length >= e.Count ? _relayed : (_relayed = new byte[e.Count]);
                 Buffer.BlockCopy(e.Buffer, e.Offset, buffer, 0, e.Count);
             }
             DateTime arrival = DateTime.UtcNow;
@@ -1525,7 +1546,10 @@ namespace SharpWebRTC
             {
                 if (srtp.UnprotectRtcp(buffer, e.Count, out int length) != 0)
                     return;
-                var reports = RTCPUtilities.ReadSenderReports(buffer.AsSpan(0, length));
+                // of the thread's own, its lists and reports of the last packet's reused: of no allocation
+                var packet = _rtcpPacket ??= new RtcpPacketEventArgs();
+                var reports = packet._senderReports;
+                RTCPUtilities.ReadSenderReports(buffer.AsSpan(0, length), reports);
                 lock (_sync)
                 {
                     foreach (var report in reports)
@@ -1534,9 +1558,9 @@ namespace SharpWebRTC
                             statistics.RecordSenderReportArrival(report.CompactNTP);
                     }
                 }
-                var blocks = RTCPUtilities.ReadReportBlocks(buffer.AsSpan(0, length));
+                RTCPUtilities.ReadReportBlocks(buffer.AsSpan(0, length), packet._reportBlocks);
                 OnFeedback(buffer, length);
-                RtcpPacketReceived?.Invoke(this, new RtcpPacketEventArgs(buffer, length, reports, blocks, arrival));
+                RtcpPacketReceived?.Invoke(this, packet.Set(buffer, length, arrival));
             }
             else
             {
@@ -1553,7 +1577,8 @@ namespace SharpWebRTC
                 if (track == null || track.IsStopped)
                     return;
 
-                var packet = new RtpPacketEventArgs(track, track.GetFormat(payloadType), buffer, length, arrival);
+                // of the thread's own, of each packet: of no allocation
+                var packet = (_rtpPacket ??= new RtpPacketEventArgs()).Set(track, track.GetFormat(payloadType), buffer, length, arrival);
                 lock (_sync)
                 {
                     if (!_statistics.TryGetValue(packet.Ssrc, out var statistics))
@@ -1575,7 +1600,7 @@ namespace SharpWebRTC
         // of the tracks that send: a NACK answered of the packets kept, a PLI or FIR told of (RFC 4585 6.2.1, 6.3.1; RFC 5104 4.3.1)
         private void OnFeedback(byte[] buffer, int length)
         {
-            foreach (var (at, size) in RTCPUtilities.SplitCompoundPacket(buffer.AsSpan(0, length)))
+            for (int at = 0, size; (size = RTCPUtilities.GetPacketLength(buffer.AsSpan(0, length), at)) > 0; at += size)
             {
                 if (size < 12)
                     continue;
@@ -1873,6 +1898,8 @@ namespace SharpWebRTC
             }
             _dtls?.Close();
             _agent?.Close();
+            // its keys' native resources, of no packet in protection then
+            (_srtp as IDisposable)?.Dispose();
             lock (_sync)
                 SignalingState = SignalingState.Closed;
             SetState(PeerConnectionState.Closed);

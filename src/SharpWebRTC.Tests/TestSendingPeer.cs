@@ -139,7 +139,7 @@ namespace SharpWebRTC.Tests
             using var answerer = Create(SharpICE.IceRole.Controlled, trace, "answerer");
             var video = offerer.AddTrack("video", H264());
             var senderReports = new ConcurrentQueue<SenderReport>();
-            answerer.RtcpPacketReceived += (s, e) => { foreach (var report in e.SenderReports) senderReports.Enqueue(report); };
+            answerer.RtcpPacketReceived += (s, e) => { foreach (var report in e.SenderReports) senderReports.Enqueue(new SenderReport { SSRC = report.SSRC, NTPTimestamp = report.NTPTimestamp, RTPTimestamp = report.RTPTimestamp, PacketCount = report.PacketCount, OctetCount = report.OctetCount }); };
             var blocks = new ConcurrentQueue<ReportBlock>();
             offerer.RtcpPacketReceived += (s, e) => { foreach (var (reporter, block) in e.ReportBlocks) blocks.Enqueue(block); };
 
