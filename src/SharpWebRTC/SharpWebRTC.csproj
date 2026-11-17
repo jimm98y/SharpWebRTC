@@ -18,13 +18,13 @@
   <!-- the public API: listed in PublicAPI.*.txt, and checked against the last release (doc/public-api.md) -->
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" Version="5.6.0" PrivateAssets="all" />
-    <PackageReference Include="SharpICE" Version="0.0.1" />
   </ItemGroup>
 
   <ItemGroup>
-    <!-- SharpSRTP (and through it SharpDTLS) and SharpRTCP from the sibling checkouts -->
+    <!-- SharpSRTP (and through it SharpDTLS), SharpRTCP and SharpICE from the sibling checkouts -->
     <ProjectReference Include="..\..\..\SharpSRTP\src\SharpSRTP\SharpSRTP.csproj" />
     <ProjectReference Include="..\..\..\SharpRealTimeStreaming\src\SharpRTCP\SharpRTCP.csproj" />
+    <ProjectReference Include="..\..\..\SharpICE\src\SharpICE\SharpICE.csproj" />
   </ItemGroup>
 
   <PropertyGroup>
