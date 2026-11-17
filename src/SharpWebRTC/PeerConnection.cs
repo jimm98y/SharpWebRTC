@@ -19,8 +19,6 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-using Org.BouncyCastle.Asn1.X509;
-using Org.BouncyCastle.Crypto;
 using Org.BouncyCastle.Tls;
 using SharpICE;
 using SharpRTCP;
@@ -331,8 +329,7 @@ namespace SharpWebRTC
     {
         private readonly PeerConnectionOptions _options;
         private readonly object _sync = new object();
-        private readonly Certificate _certificate;
-        private readonly AsymmetricKeyParameter _privateKey;
+        private readonly SharpDTLS.TransportCertificate _certificate;
         // of each RTP packet, its track: of the descriptions last negotiated, swapped whole of each new one
         private volatile RtpDemux _demux = RtpDemux.Empty;
         private readonly Dictionary<uint, ReceptionStatistics> _statistics = new Dictionary<uint, ReceptionStatistics>();
@@ -370,10 +367,8 @@ namespace SharpWebRTC
         public PeerConnection(PeerConnectionOptions options = null)
         {
             _options = options ?? new PeerConnectionOptions();
-            var generated = DtlsCertificateUtils.GenerateECDSACertificate("WebRTC", DateTime.UtcNow.AddDays(-1), DateTime.UtcNow.AddDays(30));
-            _certificate = generated.certificate;
-            _privateKey = generated.key;
-            LocalFingerprint = DtlsCertificateUtils.Fingerprint(X509CertificateStructure.GetInstance(_certificate.GetCertificateAt(0).GetEncoded()));
+            _certificate = DtlsCertificateUtils.GenerateECDSACertificate("WebRTC", DateTime.UtcNow.AddDays(-1), DateTime.UtcNow.AddDays(30));
+            LocalFingerprint = DtlsCertificateUtils.Fingerprint(_certificate.Certificate);
 
             byte[] random = new byte[16];
             using (var rng = RandomNumberGenerator.Create())
@@ -1438,9 +1433,9 @@ namespace SharpWebRTC
         {
             IDtlsSrtpPeer peer;
             if (_isDtlsClient)
-                peer = new WebRtcDtlsSrtpClient(_certificate, _privateKey);
+                peer = new WebRtcDtlsSrtpClient(_certificate);
             else
-                peer = new WebRtcDtlsSrtpServer(_certificate, _privateKey);
+                peer = new WebRtcDtlsSrtpServer(_certificate);
             peer.OnSessionStarted += (s, e) => OnSessionStarted(e);
             // the peer's close_notify: what DtlsTransport.Receive tells as it tells a timeout, of -1
             peer.OnAlert += (s, e) =>
@@ -1496,8 +1491,7 @@ namespace SharpWebRTC
         private void OnSessionStarted(DtlsSessionStartedEventArgs e)
         {
             string algorithm = _remoteFingerprintAlgorithm.Replace("-", "").ToUpperInvariant();
-            var peerCertificate = X509CertificateStructure.GetInstance(e.PeerCertificate.GetCertificateAt(0).GetEncoded());
-            string fingerprint = DtlsCertificateUtils.Fingerprint(peerCertificate, algorithm);
+            string fingerprint = DtlsCertificateUtils.Fingerprint(e.PeerCertificate, algorithm);
             if (!string.Equals(fingerprint, _remoteFingerprint, StringComparison.OrdinalIgnoreCase))
             {
                 Trace($"The peer's certificate is not of the offer's fingerprint: {fingerprint}, not {_remoteFingerprint}");
