@@ -350,12 +350,11 @@ namespace SharpWebRTC
         private IceDatagramTransport _dtls;
         private IDtlsTransport _dtlsTransport;
         private ISrtpContext _srtp;
-        [ThreadStatic]
-        private static RtpPacketEventArgs _rtpPacket;
-        [ThreadStatic]
-        private static byte[] _relayed;
-        [ThreadStatic]
-        private static RtcpPacketEventArgs _rtcpPacket;
+        // the connection's own, taken while a packet is handled and given back after: not of each thread, as the agent's
+        // receiving loops go from one thread of the pool to another; a second loop at once makes its own
+        private RtpPacketEventArgs _rtpPacket;
+        private byte[] _relayed;
+        private RtcpPacketEventArgs _rtcpPacket;
         private bool _isDtlsClient;
         private string _remoteFingerprintAlgorithm;
         private string _remoteFingerprint;
@@ -1534,20 +1533,38 @@ namespace SharpWebRTC
 
             // undone in place: the buffer is the agent's, of the datagram alone, until the event returns
             byte[] buffer = e.Buffer;
+            byte[] relayed = null;
             if (e.Offset != 0)
             {
-                // of a relay, of the thread's own: of no allocation of each packet
-                buffer = _relayed != null && _relayed.Length >= e.Count ? _relayed : (_relayed = new byte[e.Count]);
+                // of a relay, of the connection's own: of no allocation of each packet
+                relayed = Interlocked.Exchange(ref _relayed, null);
+                if (relayed == null || relayed.Length < e.Count)
+                    relayed = new byte[e.Count];
+                buffer = relayed;
                 Buffer.BlockCopy(e.Buffer, e.Offset, buffer, 0, e.Count);
             }
+            try
+            {
+                OnSrtp(srtp, buffer, e.Count);
+            }
+            finally
+            {
+                if (relayed != null)
+                    _relayed = relayed;
+            }
+        }
+
+        // an SRTP or SRTCP packet of the datagram, at the start of the buffer
+        private void OnSrtp(ISrtpContext srtp, byte[] buffer, int count)
+        {
             DateTime arrival = DateTime.UtcNow;
 
-            if (RTCPUtilities.IsRTCP(buffer.AsSpan(0, e.Count)))
+            if (RTCPUtilities.IsRTCP(buffer.AsSpan(0, count)))
             {
-                if (srtp.UnprotectRtcp(buffer, e.Count, out int length) != 0)
+                if (srtp.UnprotectRtcp(buffer, count, out int length) != 0)
                     return;
-                // of the thread's own, its lists and reports of the last packet's reused: of no allocation
-                var packet = _rtcpPacket ??= new RtcpPacketEventArgs();
+                // of the connection's own, its lists and reports of the last packet's reused: of no allocation
+                var packet = Interlocked.Exchange(ref _rtcpPacket, null) ?? new RtcpPacketEventArgs();
                 var reports = packet._senderReports;
                 RTCPUtilities.ReadSenderReports(buffer.AsSpan(0, length), reports);
                 lock (_sync)
@@ -1561,14 +1578,15 @@ namespace SharpWebRTC
                 RTCPUtilities.ReadReportBlocks(buffer.AsSpan(0, length), packet._reportBlocks);
                 OnFeedback(buffer, length);
                 RtcpPacketReceived?.Invoke(this, packet.Set(buffer, length, arrival));
+                _rtcpPacket = packet;
             }
             else
             {
-                int result = srtp.UnprotectRtp(buffer, e.Count, out int length);
+                int result = srtp.UnprotectRtp(buffer, count, out int length);
                 if (result != 0 || length < 12)
                 {
                     if (++_unprotectFailures <= 5)
-                        Trace($"SRTP of an RTP packet not undone: {result}, of {e.Count} bytes");
+                        Trace($"SRTP of an RTP packet not undone: {result}, of {count} bytes");
                     return;
                 }
                 int payloadType = buffer[1] & 0x7F;
@@ -1577,15 +1595,18 @@ namespace SharpWebRTC
                 if (track == null || track.IsStopped)
                     return;
 
-                // of the thread's own, of each packet: of no allocation
-                var packet = (_rtpPacket ??= new RtpPacketEventArgs()).Set(track, track.GetFormat(payloadType), buffer, length, arrival);
+                // of the connection's own, of each packet: of no allocation
+                var packet = (Interlocked.Exchange(ref _rtpPacket, null) ?? new RtpPacketEventArgs()).Set(track, track.GetFormat(payloadType), buffer, length, arrival);
                 lock (_sync)
                 {
                     if (!_statistics.TryGetValue(packet.Ssrc, out var statistics))
                     {
                         // of a peer that sends of ever more sources, the rest dropped: each is of state kept for good
                         if (_statistics.Count >= RtpDemux.MaxBindings)
+                        {
+                            _rtpPacket = packet;
                             return;
+                        }
                         statistics = new ReceptionStatistics();
                         _statistics[packet.Ssrc] = statistics;
                         lock (track._ssrcs)
@@ -1594,6 +1615,7 @@ namespace SharpWebRTC
                     statistics.RecordPacket(packet.SequenceNumber, packet.Timestamp, packet.Format.ClockRate);
                 }
                 RtpPacketReceived?.Invoke(this, packet);
+                _rtpPacket = packet;
             }
         }
 
