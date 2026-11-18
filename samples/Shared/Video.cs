@@ -301,6 +301,7 @@ namespace Samples
         public static RtpFormat H265 => new RtpFormat { PayloadType = 104, Name = "H265", ClockRate = 90000 };
         public static RtpFormat Pcmu => new RtpFormat { PayloadType = 0, Name = "PCMU", ClockRate = 8000, Channels = 1 };
         public static RtpFormat Pcma => new RtpFormat { PayloadType = 8, Name = "PCMA", ClockRate = 8000, Channels = 1 };
+        public static RtpFormat TelephoneEvent => new RtpFormat { PayloadType = 101, Name = "telephone-event", ClockRate = 8000, Parameters = "0-16" };
     }
 }
 

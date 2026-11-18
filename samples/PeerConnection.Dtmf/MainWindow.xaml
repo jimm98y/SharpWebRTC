@@ -1,0 +1,16 @@
+<Window x:Class="Samples.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="clr-namespace:SharpMediaFoundationInterop.WPF;assembly=SharpMediaFoundationInterop.WPF"
+        Title="DTMF" Width="600" Height="320">
+    <StackPanel>
+        <StackPanel Orientation="Horizontal">
+            <Button Content="Call" Click="Call" />
+            <TextBox x:Name="Tones" Width="160" Text="1199##9,6633221,9966332,9966332,1199##9,6633221" />
+            <Button Content="Send tones" Click="SendTones" />
+        </StackPanel>
+        <TextBlock Text="Sent" Margin="4" />
+        <TextBlock x:Name="Sent" Margin="4" FontFamily="Consolas" />
+        <TextBlock Text="Received" Margin="4" />
+        <TextBlock x:Name="Received" Margin="4" FontFamily="Consolas" />
+    </StackPanel>
+</Window>

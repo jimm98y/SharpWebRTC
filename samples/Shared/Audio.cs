@@ -69,9 +69,33 @@ namespace Samples
         }
     }
 
+    /// <summary>Sound made of a function of each frame - a tone, say - in frames of 20 ms as they are due, on a thread of its own until disposed.</summary>
+    public sealed class AudioGenerator : IDisposable
+    {
+        private readonly CancellationTokenSource _stop = new CancellationTokenSource();
+
+        public AudioGenerator(Func<long, byte[]> frame) => new Thread(() =>
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            for (long i = 0; !_stop.IsCancellationRequested; i++)
+            {
+                while (clock.ElapsedMilliseconds < i * 20)
+                    Thread.Sleep(1);
+                Frame?.Invoke(frame(i));
+            }
+        }) { IsBackground = true }.Start();
+
+        public event Action<byte[]> Frame;
+
+        public void Dispose() => _stop.Cancel();
+    }
+
     /// <summary>A microphone's sound, in frames of 20 ms of <see cref="Pcm"/>, until disposed.</summary>
     public sealed class Microphone : IDisposable
     {
+        // held until disposed: of none, the device would be finalized while it records
+        private static readonly HashSet<Microphone> Recording = new HashSet<Microphone>();
+
         private readonly IAudioInput _input;
         private readonly byte[] _frame = new byte[Pcm.FrameBytes];
         private int _filled;
@@ -95,6 +119,8 @@ namespace Samples
                 }
             };
             _input.Initialize();
+            lock (Recording)
+                Recording.Add(this);
         }
 
         /// <summary>Of each frame, on a thread of the device's: valid while it is raised.</summary>
@@ -102,7 +128,12 @@ namespace Samples
 
         public double Level { get; private set; }
 
-        public void Dispose() => _input.Dispose();
+        public void Dispose()
+        {
+            lock (Recording)
+                Recording.Remove(this);
+            _input.Dispose();
+        }
     }
 
     /// <summary>Sound played, of <see cref="Pcm"/>.</summary>
