@@ -1,0 +1,17 @@
+<Project>
+  <!-- every sample: a WPF app of one window, MainWindow.xaml, started by the App.xaml they share, of the Shared library -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <RootNamespace>Samples</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' != 'Shared'">
+    <ApplicationDefinition Include="$(MSBuildThisFileDirectory)App.xaml" Link="App.xaml" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)Shared\Shared.csproj" />
+  </ItemGroup>
+</Project>

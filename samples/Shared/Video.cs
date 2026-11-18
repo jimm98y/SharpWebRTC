@@ -1,0 +1,316 @@
+using SharpMediaFoundationInterop;
+using SharpMediaFoundationInterop.Codecs;
+using SharpWebRTC;
+using SharpWebRTC.SDP;
+using SharpMediaFoundationInterop.Input;
+using System.Diagnostics;
+
+namespace Samples
+{
+    /// <summary>A camera's or a screen's frames, BGRA top-down, on a thread of their own until disposed.</summary>
+    public sealed class VideoCapture : FrameProducer, IDisposable
+    {
+        private readonly CancellationTokenSource _stop = new CancellationTokenSource();
+
+        private VideoCapture(Func<IMediaVideoSource> open, int fps) => new Thread(() => Run(open, fps)) { IsBackground = true }.Start();
+
+        /// <summary>A camera, in the largest of its sizes no larger than the one given: of 0, its largest.</summary>
+        public static VideoCapture Camera(MediaDevice camera = null, int fps = 30, uint maxWidth = 0, uint maxHeight = 0) =>
+            new VideoCapture(() => MediaDevices.CreateCameraCapture(camera, maxWidth, maxHeight), fps);
+
+        public static VideoCapture Screen(MediaDevice screen = null, int fps = 15) => new VideoCapture(() => MediaDevices.CreateScreenCapture(screen, topDown: true), fps);
+
+        /// <summary>The camera's pan, tilt, zoom, exposure and so on, once it is open: null of a screen.</summary>
+        public ICameraControl Controls { get; private set; }
+
+        /// <summary>Raised once the device is open.</summary>
+        public event Action Opened;
+
+        /// <summary>Of the frames before they are shown: changed in place, of BGRA top-down, of their width and height.</summary>
+        public Action<byte[], int, int> Process { get; set; }
+
+        private void Run(Func<IMediaVideoSource> open, int fps)
+        {
+            using var device = open();
+            device.Initialize();
+            Controls = device as ICameraControl;
+            Peers.Ui(() => Opened?.Invoke());
+            int width = (int)device.Width, height = (int)device.Height;
+            var input = new byte[device.OutputSize];
+            bool rgb = device.OutputFormat == MediaFormats.RGB32;
+            using var converter = rgb ? null : MediaCodecs.CreateColorConverter(device.OutputFormat, MediaFormats.RGB32, new ColorConverterOptions { Width = (uint)width, Height = (uint)height, TopDown = true });
+            converter?.Initialize();
+            var bgra = new byte[width * height * 4];
+            var clock = Stopwatch.StartNew();
+            for (long frame = 0; !_stop.IsCancellationRequested;)
+            {
+                if (!device.ReadSample(input, out long timestamp))
+                {
+                    Thread.Sleep(5);
+                    continue;
+                }
+                if (clock.ElapsedMilliseconds * fps < frame * 1000)
+                    continue;
+                frame = clock.ElapsedMilliseconds * fps / 1000 + 1;
+                if (rgb)
+                    bgra = input;
+                else if (!converter.ProcessInput(input, timestamp) || !converter.ProcessOutput(ref bgra, out _))
+                    continue;
+                Process?.Invoke(bgra, width, height);
+                Show(bgra, width * 4, width, height);
+            }
+        }
+
+        public void Dispose() => _stop.Cancel();
+    }
+
+    /// <summary>
+    /// Frames, BGRA top-down, encoded of H.264 or H.265: the encoder made anew of a new size, a new bitrate, or a key frame
+    /// asked for.
+    /// </summary>
+    public sealed class VideoEncoder : IDisposable
+    {
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+        private IMediaVideoEncoder _encoder;
+        private IMediaVideoTransform _converter;
+        private byte[] _nv12, _au, _padded;
+        private int _width, _height;
+        private VideoCodec _codec;
+        private volatile bool _restart;
+        private uint _bitrate = 1_500_000;
+
+        public VideoCodec Codec { get; set; } = VideoCodec.H264;
+
+        public uint Bitrate { get => _bitrate; set { _bitrate = value; _restart = true; } }
+
+        public uint Fps { get; set; } = 30;
+
+        /// <summary>Of each access unit encoded, Annex B, before <see cref="Encoded"/>: changed in place, of its length.</summary>
+        public Action<byte[], int> Transform { get; set; }
+
+        /// <summary>Of each access unit encoded, Annex B, of its length and its timestamp of 90 kHz.</summary>
+        public event Action<byte[], int, uint> Encoded;
+
+        /// <summary>The next frame a key frame.</summary>
+        public void RequestKeyFrame() => _restart = true;
+
+        public void Encode(byte[] bgra, int width, int height)
+        {
+            if (_encoder == null || _restart || width != _width || height != _height || Codec != _codec)
+                Create(width, height);
+            long ticks = _clock.Elapsed.Ticks;
+            if (_padded != null)
+            {
+                // of the size the encoder works in, of 16 pixels each way: the picture its top left
+                for (int y = 0; y < height; y++)
+                    Buffer.BlockCopy(bgra, y * width * 4, _padded, y * (int)_encoder.Width * 4, width * 4);
+                bgra = _padded;
+            }
+            if (!_converter.ProcessInput(bgra, ticks) || !_converter.ProcessOutput(ref _nv12, out _) || !_encoder.ProcessInput(_nv12, ticks))
+                return;
+            uint timestamp = (uint)(ticks * 9 / 1000);
+            while (_encoder.ProcessOutput(ref _au, out uint length))
+            {
+                Transform?.Invoke(_au, (int)length);
+                Encoded?.Invoke(_au, (int)length, timestamp);
+            }
+        }
+
+        private void Create(int width, int height)
+        {
+            Dispose();
+            _restart = false;
+            (_width, _height, _codec) = (width, height, Codec);
+            _encoder = MediaCodecs.CreateVideoEncoder(_codec, new VideoEncoderOptions { Width = (uint)width, Height = (uint)height, FpsNom = Fps, FpsDenom = 1, Bitrate = _bitrate, RateControl = RateControlMode.ConstantBitrate, KeyFrameInterval = Fps * 2, LowLatency = true });
+            _encoder.Initialize();
+            _converter = MediaCodecs.CreateColorConverter(MediaFormats.RGB32, MediaFormats.NV12, new ColorConverterOptions { Width = _encoder.Width, Height = _encoder.Height, TopDown = true });
+            _converter.Initialize();
+            _padded = _encoder.Width != width || _encoder.Height != height ? new byte[_encoder.Width * _encoder.Height * 4] : null;
+            _nv12 = new byte[_converter.OutputSize];
+            _au = new byte[_encoder.OutputSize];
+        }
+
+        public void Dispose()
+        {
+            _encoder?.Dispose();
+            _converter?.Dispose();
+            _encoder = null;
+        }
+    }
+
+    /// <summary>Frames, BGRA top-down, encoded of the track's codec - H.264 or H.265 - and sent on it.</summary>
+    public sealed class VideoSender
+    {
+        private readonly MediaTrack _track;
+
+        public VideoSender(PeerConnection pc, MediaTrack track)
+        {
+            _track = track;
+            pc.KeyFrameRequested += (s, t) => { if (t == track) Encoder.RequestKeyFrame(); };
+            Encoder.Encoded += (au, length, timestamp) =>
+            {
+                var format = track.Formats.First(f => f.Name == "H264" || f.Name == "H265");
+                H26x.Send(pc, track, au.AsSpan(0, length), timestamp, format.PayloadType, format.Name == "H265");
+            };
+        }
+
+        public VideoEncoder Encoder { get; } = new VideoEncoder();
+
+        public void Send(byte[] bgra, int width, int height)
+        {
+            var format = _track.Formats.FirstOrDefault(f => f.Name == "H264" || f.Name == "H265");
+            if (format == null || !_track.IsSending)
+                return;
+            Encoder.Codec = format.Name == "H265" ? VideoCodec.H265 : VideoCodec.H264;
+            Encoder.Encode(bgra, width, height);
+        }
+    }
+
+    /// <summary>A track's video received, of H.264 or H.265, decoded: its frames shown of <see cref="FrameProducer.Source"/>.</summary>
+    public sealed class VideoReceiver : FrameProducer, IDisposable
+    {
+        private readonly PeerConnection _pc;
+        private readonly MediaTrack _track;
+        private H26xDepacketizer _depacketizer;
+        private IMediaVideoTransform _decoder, _converter;
+        private byte[] _nv12, _bgra;
+        private bool _h265;
+        private uint _width, _height;
+
+        /// <summary>Of the track given, or of each video received where it is null; of no peer connection, of <see cref="Decode"/> alone.</summary>
+        public VideoReceiver(PeerConnection pc = null, MediaTrack track = null)
+        {
+            _pc = pc;
+            _track = track;
+            if (pc != null)
+                pc.RtpPacketReceived += OnRtp;
+        }
+
+        /// <summary>Of each access unit received, Annex B, before it is decoded: changed in place, of its length.</summary>
+        public Action<byte[], int> Transform { get; set; }
+
+        /// <summary>Of each access unit received, Annex B, of its length and RTP timestamp.</summary>
+        public event Action<byte[], int, uint> Received;
+
+        /// <summary>The frames decoded.</summary>
+        public long FramesDecoded { get; private set; }
+
+        private void OnRtp(object sender, RtpPacketEventArgs e)
+        {
+            if (e.Track.Kind != "video" || (_track != null && e.Track != _track) || (e.Format?.Name != "H264" && e.Format?.Name != "H265"))
+                return;
+            bool h265 = e.Format.Name == "H265";
+            if (_depacketizer == null || h265 != _h265)
+                (_depacketizer, _h265) = (new H26xDepacketizer(h265), h265);
+            if (!_depacketizer.Add(e, out int length))
+                return;
+            if (!Decode(_depacketizer.Buffer, length, h265, e.Timestamp))
+                _pc.RequestKeyFrame(e.Track);
+        }
+
+        /// <summary>Decodes an access unit, Annex B: false until one with an SPS has come.</summary>
+        public bool Decode(byte[] au, int length, bool h265, uint timestamp)
+        {
+            Transform?.Invoke(au, length);
+            Received?.Invoke(au, length, timestamp);
+            try
+            {
+                if (H26x.TryGetSize(au.AsSpan(0, length), h265, out uint width, out uint height) && (width != _width || height != _height || _decoder == null))
+                    Create(h265, width, height);
+            }
+            catch (Exception)
+            {
+                return true; // not of an SPS that can be read: of a frame encrypted, say
+            }
+            if (_decoder == null)
+                return false;
+            if (!_decoder.ProcessInput(au.AsSpan(0, length), timestamp))
+                return true;
+            while (_decoder.ProcessOutput(ref _nv12, out _, out long time))
+            {
+                if (!_converter.ProcessInput(_nv12, time) || !_converter.ProcessOutput(ref _bgra, out _))
+                    continue;
+                FramesDecoded++;
+                Show(_bgra, (int)_decoder.Width * 4, (int)_width, (int)_height);
+            }
+            return true;
+        }
+
+        private void Create(bool h265, uint width, uint height)
+        {
+            Dispose();
+            (_width, _height) = (width, height);
+            var codec = h265 ? VideoCodec.H265 : VideoCodec.H264;
+            _decoder = MediaCodecs.CreateVideoDecoder(codec, new VideoDecoderOptions { Width = width, Height = height, LowLatency = true });
+            _decoder.Initialize();
+            _converter = MediaCodecs.CreateColorConverter(MediaFormats.NV12, MediaFormats.RGB32, new ColorConverterOptions { Width = _decoder.Width, Height = _decoder.Height, TopDown = true });
+            _converter.Initialize();
+            _nv12 = new byte[_decoder.OutputSize];
+            _bgra = new byte[_converter.OutputSize];
+        }
+
+        public void Dispose()
+        {
+            _decoder?.Dispose();
+            _converter?.Dispose();
+            _decoder = null;
+        }
+    }
+
+    /// <summary>Filters of a frame's pixels, BGRA, in place: 1 grayscale, 2 sepia, 3 inverted; else none.</summary>
+    public static class Filters
+    {
+        public static void Apply(byte[] bgra, int filter)
+        {
+            if (filter < 1 || filter > 3)
+                return;
+            for (int i = 0; i + 3 < bgra.Length; i += 4)
+            {
+                int b = bgra[i], g = bgra[i + 1], r = bgra[i + 2], y = (r * 77 + g * 150 + b * 29) >> 8;
+                (bgra[i], bgra[i + 1], bgra[i + 2]) = filter switch
+                {
+                    1 => ((byte)y, (byte)y, (byte)y),
+                    2 => ((byte)Math.Min(255, y * 131 >> 8), (byte)Math.Min(255, y * 175 >> 8), (byte)Math.Min(255, y * 201 >> 8)),
+                    _ => ((byte)(255 - b), (byte)(255 - g), (byte)(255 - r)),
+                };
+            }
+        }
+    }
+
+    public static class Formats
+    {
+        public static RtpFormat H264 => new RtpFormat { PayloadType = 102, Name = "H264", ClockRate = 90000, Parameters = "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f" };
+        public static RtpFormat H265 => new RtpFormat { PayloadType = 104, Name = "H265", ClockRate = 90000 };
+        public static RtpFormat Pcmu => new RtpFormat { PayloadType = 0, Name = "PCMU", ClockRate = 8000, Channels = 1 };
+        public static RtpFormat Pcma => new RtpFormat { PayloadType = 8, Name = "PCMA", ClockRate = 8000, Channels = 1 };
+    }
+}
+
+namespace Samples
+{
+    public static class CameraSliders
+    {
+        /// <summary>
+        /// A slider of a camera's property, once the camera is open: of its range, setting it as it is moved; disabled of a
+        /// camera without it. Of a check box, the camera left to set it itself while checked.
+        /// </summary>
+        public static void Bind(this VideoCapture camera, System.Windows.Controls.Slider slider, CameraProperty property, System.Windows.Controls.CheckBox auto = null)
+        {
+            slider.IsEnabled = false;
+            camera.Opened += () =>
+            {
+                var controls = camera.Controls;
+                if (controls == null || !controls.TryGetRange(property, out int min, out int max, out int step, out _) || min >= max)
+                    return;
+                controls.TryGet(property, out int value, out bool isAuto);
+                (slider.Minimum, slider.Maximum, slider.SmallChange, slider.Value, slider.IsEnabled) = (min, max, Math.Max(1, step), value, true);
+                slider.ValueChanged += (s, e) => controls.TrySet(property, (int)slider.Value);
+                if (auto != null)
+                {
+                    auto.IsChecked = isAuto;
+                    auto.Click += (s, e) => controls.TrySet(property, (int)slider.Value, auto.IsChecked == true);
+                }
+            };
+        }
+    }
+}

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\SharpWebRTC\SharpWebRTC.csproj" />
+    <ProjectReference Include="..\..\..\SharpMediaFoundationInterop\src\SharpMediaFoundationInterop.WPF\SharpMediaFoundationInterop.WPF.csproj" />
+    <ProjectReference Include="..\..\..\SharpMP4\src\SharpMP4\SharpMP4.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Big Buck Bunny (c) Blender Foundation, CC BY 3.0: the video of the samples that play a file -->
+    <Content Include="bunny.mp4" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

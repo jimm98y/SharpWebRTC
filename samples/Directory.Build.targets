@@ -1,0 +1,7 @@
+<Project>
+  <!-- after WPF's own, which leaves System.IO out -->
+  <ItemGroup>
+    <Using Include="System.IO" />
+    <Using Include="SharpWebRTC" />
+  </ItemGroup>
+</Project>
