@@ -95,14 +95,16 @@ ws.onmessage = event => {
 ws.onopen = () => { pending.splice(0).forEach(text => ws.send(text)); run(); };
 
 // a video of a canvas, drawn 30 times a second
-function canvasTrack(label, hue) {
+function canvasTrack(label, hue, width = 320, height = 180) {
   const canvas = document.createElement('canvas');
-  canvas.width = 320; canvas.height = 180;
+  canvas.width = width; canvas.height = height;
   const g = canvas.getContext('2d');
   let n = 0;
   setInterval(() => {
-    g.fillStyle = `hsl(${hue}, 70%, 45%)`; g.fillRect(0, 0, 320, 180);
-    g.fillStyle = '#fff'; g.font = '40px sans-serif'; g.fillText(`${label} ${n++}`, 16, 100);
+    g.fillStyle = `hsl(${hue}, 70%, 45%)`; g.fillRect(0, 0, width, height);
+    // of movement and detail, for an encoder that does not send a still picture of a few bytes
+    g.fillStyle = '#fff'; g.font = `${height / 4}px sans-serif`; g.fillText(`${label} ${n++}`, 16 + (n * 7) % (width / 2), height / 2);
+    for (let i = 0; i < 40; i++) { g.fillStyle = `hsl(${(n * 13 + i * 37) % 360}, 80%, 50%)`; g.fillRect((i * 97 + n * 5) % width, (i * 53 + n * 3) % height, width / 16, height / 16); }
   }, 33);
   return canvas.captureStream(30).getVideoTracks()[0];
 }
@@ -253,10 +255,25 @@ async function run() {
     check('FEC of what SharpWebRTC receives, RED and ULPFEC', fecTaken && report?.redReceived > 0 && (protectedByFec || report?.fecReceived === 0),
       `taken ${fecTaken}; packets of RED ${report?.redReceived}, of FEC ${report?.fecReceived}` +
       (report?.fecReceived === 0 ? ' (the browser sent none)' : `, recovered of FEC ${(report?.fecRecovered || 0) - recoveredBefore}`));
+
+    // 10. simulcast: a video of three layers, each of its RID, received of SharpWebRTC each of its own source
+    const simulcast = pc.addTransceiver(canvasTrack('S', 300, 1280, 720), {
+      direction: 'sendonly',
+      sendEncodings: [{ rid: 'q', scaleResolutionDownBy: 4 }, { rid: 'h', scaleResolutionDownBy: 2 }, { rid: 'f' }],
+    });
+    await until(() => simulcast.mid && tracked(simulcast.mid) && stable(), 15000);
+    const layered = await until(() => {
+      const t = tracked(simulcast.mid);
+      const sending = t ? Object.values(t.layers).filter(n => n > 30).length : 0;
+      return sending >= 2 && new Set(Object.values(t.layerSources).filter(s => s)).size >= sending;
+    }, 30000);
+    const t10 = tracked(simulcast.mid);
+    check('simulcast: the layers of their RIDs, each of its source', layered && t10?.rids?.join() === 'q,h,f',
+      `mid ${simulcast.mid}, RIDs ${t10?.rids}, packets ${JSON.stringify(t10?.layers)}, sources ${JSON.stringify(t10?.layerSources)}`);
   } catch (e) {
     check('the scenarios ran', false, e.message);
   }
-  send({ type: 'result', ok: checks.length === 9 && checks.every(c => c.ok), checks, browser });
+  send({ type: 'result', ok: checks.length === 10 && checks.every(c => c.ok), checks, browser });
 }
 </script>
 </body>

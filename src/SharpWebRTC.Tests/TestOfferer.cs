@@ -221,6 +221,33 @@ namespace SharpWebRTC.Tests
             SendProtected(packet, false);
         }
 
+        /// <summary>An RTP packet of the source given, its sequence counting up of it, of the header extensions given, of the one-byte form.</summary>
+        public ushort SendRtp(uint ssrc, int payloadType, byte[] payload, uint timestamp, bool marker, params (int Id, string Value)[] extensions)
+        {
+            var elements = new System.Collections.Generic.List<byte>();
+            foreach (var (id, value) in extensions)
+            {
+                byte[] bytes = Encoding.ASCII.GetBytes(value);
+                elements.Add((byte)((id << 4) | (bytes.Length - 1)));
+                elements.AddRange(bytes);
+            }
+            while (elements.Count % 4 != 0)
+                elements.Add(0);
+            byte[] packet = new byte[12 + 4 + elements.Count + payload.Length];
+            packet[0] = 0x90;
+            packet[1] = (byte)((marker ? 0x80 : 0) | payloadType);
+            ushort sequence = _sequences.AddOrUpdate(ssrc, 0, (key, last) => (ushort)(last + 1));
+            BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(2), sequence);
+            BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(4), timestamp);
+            BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(8), ssrc);
+            BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(12), 0xBEDE);
+            BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(14), (ushort)(elements.Count / 4));
+            elements.CopyTo(packet, 16);
+            Buffer.BlockCopy(payload, 0, packet, 16 + elements.Count, payload.Length);
+            SendProtected(packet, false);
+            return sequence;
+        }
+
         /// <summary>A sender report of a source: its NTP time at an RTP timestamp, of the packets sent of it.</summary>
         public void SendSenderReport(uint ssrc, DateTime ntpTime, uint rtpTimestamp, uint packetCount)
         {

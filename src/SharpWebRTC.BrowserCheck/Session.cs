@@ -69,6 +69,9 @@ namespace SharpWebRTC.BrowserCheck
         // of each source, the last sequence number handed up, and those handed up out of their order
         private readonly ConcurrentDictionary<uint, ushort> _last = new ConcurrentDictionary<uint, ushort>();
         private int _outOfOrder;
+        // of simulcast, the packets of each layer of each track, and the sources of each
+        private readonly ConcurrentDictionary<(MediaTrack, string), int> _layerPackets = new ConcurrentDictionary<(MediaTrack, string), int>();
+        private readonly ConcurrentDictionary<(MediaTrack, string), uint> _layerSources = new ConcurrentDictionary<(MediaTrack, string), uint>();
         private readonly Random _random = new Random(1);
 
         public Session(WebSocket socket, TaskCompletionSource<bool> result, bool verbose)
@@ -269,6 +272,11 @@ namespace SharpWebRTC.BrowserCheck
         private void OnRtp(object sender, RtpPacketEventArgs e)
         {
             _packets.AddOrUpdate(e.Track, 1, (track, count) => count + 1);
+            if (e.Rid != null)
+            {
+                _layerPackets.AddOrUpdate((e.Track, e.Rid), 1, (key, count) => count + 1);
+                _layerSources[(e.Track, e.Rid)] = e.Ssrc;
+            }
             if (_last.TryGetValue(e.Ssrc, out ushort last) && (short)(ushort)(e.SequenceNumber - last) <= 0)
                 Interlocked.Increment(ref _outOfOrder);
             _last[e.Ssrc] = e.SequenceNumber;
@@ -323,6 +331,9 @@ namespace SharpWebRTC.BrowserCheck
                         packets = _packets.TryGetValue(t, out int count) ? count : 0,
                         ssrcs = t.Ssrcs,
                         formats = t.Formats.Select(f => f.ToString()).ToArray(),
+                        rids = t.Rids,
+                        layers = t.Rids.ToDictionary(r => r, r => _layerPackets.TryGetValue((t, r), out int n) ? n : 0),
+                        layerSources = t.Rids.ToDictionary(r => r, r => _layerSources.TryGetValue((t, r), out uint s) ? s : 0),
                     }).ToArray(),
                 });
             }

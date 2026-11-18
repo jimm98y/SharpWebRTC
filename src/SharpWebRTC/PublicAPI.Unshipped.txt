@@ -35,3 +35,5 @@ SharpWebRTC.PeerConnectionOptions.StartBitrate.get -> long
 SharpWebRTC.PeerConnectionOptions.StartBitrate.set -> void
 SharpWebRTC.PeerConnectionOptions.ReorderDelay.get -> System.TimeSpan
 SharpWebRTC.PeerConnectionOptions.ReorderDelay.set -> void
+SharpWebRTC.MediaTrack.Rids.get -> System.Collections.Generic.IReadOnlyList<string>
+SharpWebRTC.RtpPacketEventArgs.Rid.get -> string

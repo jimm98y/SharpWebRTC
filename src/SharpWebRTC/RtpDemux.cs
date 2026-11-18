@@ -43,7 +43,7 @@ namespace SharpWebRTC
         // of the sources bound of their packets: of a peer that names ever more of them, the rest are routed but not bound
         internal const int MaxBindings = 1024;
 
-        public static readonly RtpDemux Empty = new RtpDemux(new List<(byte[], MediaTrack)>(), new Dictionary<uint, MediaTrack>(), new Dictionary<int, MediaTrack>(), 0, 0);
+        public static readonly RtpDemux Empty = new RtpDemux(new List<(byte[], MediaTrack)>(), new Dictionary<uint, MediaTrack>(), new Dictionary<int, MediaTrack>(), 0, 0, 0, 0);
 
         private readonly List<(byte[] Mid, MediaTrack Track)> _byMid;
         private readonly Dictionary<uint, MediaTrack> _bySignaledSsrc;
@@ -52,13 +52,15 @@ namespace SharpWebRTC
         // of each source of retransmissions the peer signals, the source it retransmits of ("a=ssrc-group:FID", RFC 4588 8.1)
         private readonly Dictionary<uint, uint> _rtx = new Dictionary<uint, uint>();
 
-        private RtpDemux(List<(byte[], MediaTrack)> byMid, Dictionary<uint, MediaTrack> bySignaledSsrc, Dictionary<int, MediaTrack> byPayloadType, int midExtensionId, int transportSequenceExtensionId)
+        private RtpDemux(List<(byte[], MediaTrack)> byMid, Dictionary<uint, MediaTrack> bySignaledSsrc, Dictionary<int, MediaTrack> byPayloadType, int midExtensionId, int transportSequenceExtensionId, int ridExtensionId, int repairedRidExtensionId)
         {
             _byMid = byMid;
             _bySignaledSsrc = bySignaledSsrc;
             _byPayloadType = byPayloadType;
             MidExtensionId = midExtensionId;
             TransportSequenceExtensionId = transportSequenceExtensionId;
+            RidExtensionId = ridExtensionId;
+            RepairedRidExtensionId = repairedRidExtensionId;
         }
 
         /// <summary>The ID of the MID header extension, as negotiated; 0 of none.</summary>
@@ -66,6 +68,10 @@ namespace SharpWebRTC
 
         /// <summary>The ID of the transport-wide sequence number's header extension, as negotiated; 0 of none.</summary>
         public int TransportSequenceExtensionId { get; }
+
+        /// <summary>The IDs of the RID's header extension and the repaired RID's (RFC 8852), as negotiated; 0 of none.</summary>
+        public int RidExtensionId { get; }
+        public int RepairedRidExtensionId { get; }
 
         /// <summary>
         /// Of the tracks received, each of the peer's media description of it: what it signals of their sources and MID
@@ -83,6 +89,7 @@ namespace SharpWebRTC
             var shared = new HashSet<int>();
             int midExtensionId = 0;
             int transportSequenceExtensionId = 0;
+            int ridExtensionId = 0, repairedRidExtensionId = 0;
 
             foreach (var (track, remote) in pairs)
             {
@@ -92,6 +99,10 @@ namespace SharpWebRTC
                     midExtensionId = ExtensionId(remote, MidExtensionUri);
                 if (transportSequenceExtensionId == 0)
                     transportSequenceExtensionId = ExtensionId(remote, RtpExtensions.TransportSequence);
+                if (ridExtensionId == 0)
+                    ridExtensionId = ExtensionId(remote, RtpExtensions.Rid);
+                if (repairedRidExtensionId == 0)
+                    repairedRidExtensionId = ExtensionId(remote, RtpExtensions.RepairedRid);
 
                 // "a=ssrc:<ssrc> <attribute>": a source the peer sends of it; one of two media descriptions, of neither
                 foreach (string value in remote.GetAttributes("ssrc"))
@@ -126,7 +137,7 @@ namespace SharpWebRTC
             foreach (int payloadType in shared)
                 payloadTypes.Remove(payloadType);
 
-            var demux = new RtpDemux(byMid, bySignaledSsrc, payloadTypes, midExtensionId, transportSequenceExtensionId);
+            var demux = new RtpDemux(byMid, bySignaledSsrc, payloadTypes, midExtensionId, transportSequenceExtensionId, ridExtensionId, repairedRidExtensionId);
             foreach (var pair in rtxOf)
                 demux._rtx[pair.Key] = pair.Value;
             if (previous != null)
@@ -182,7 +193,12 @@ namespace SharpWebRTC
                     return null;
                 Bind(ssrc, track);
             }
-            return track.GetFormat(payloadType) != null || track.AptOf(payloadType) >= 0 || track.IsFec(payloadType) ? track : null;
+            if (track.GetFormat(payloadType) == null && track.AptOf(payloadType) < 0 && !track.IsFec(payloadType))
+                return null;
+            // of simulcast, the layer of its RID, its source bound to it (RFC 8853 5.2)
+            if (RidExtensionId != 0 && track.Layers.Length > 0 && RtpHeader.TryFindExtension(packet, RidExtensionId, out var rid))
+                track.BindLayer(rid, ssrc);
+            return track;
         }
 
         /// <summary>Of a source of retransmissions the peer signaled, the source it retransmits of.</summary>

@@ -35,9 +35,12 @@ namespace SharpWebRTC
     {
         public const string Mid = "urn:ietf:params:rtp-hdrext:sdes:mid";
         public const string TransportSequence = "http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01";
+        // of simulcast, the RID of the packets of a layer, and of their retransmissions (RFC 8852 3.3, 3.4)
+        public const string Rid = "urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id";
+        public const string RepairedRid = "urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id";
 
         // of what is offered, of each its ID, unless one was negotiated
-        public static readonly (string Uri, int Id)[] Supported = { (Mid, 1), (TransportSequence, 3) };
+        public static readonly (string Uri, int Id)[] Supported = { (Mid, 1), (TransportSequence, 3), (Rid, 10), (RepairedRid, 11) };
 
         public static readonly RtpExtensions None = new RtpExtensions(0, Array.Empty<byte>(), 0);
 

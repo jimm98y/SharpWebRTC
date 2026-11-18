@@ -115,6 +115,75 @@ namespace SharpWebRTC
         internal void SetRtx(IEnumerable<RtpFormat> formats)
             => Rtx = formats.Select(f => (f.PayloadType, PeerConnection.Apt(f), f)).Where(r => r.Item2 >= 0).ToArray();
 
+        /// <summary>
+        /// Of simulcast received (RFC 8853), the RIDs of its layers, as the peer's offer names them - each of a source of its
+        /// own, told of by <see cref="RtpPacketEventArgs.Rid"/>; else none.
+        /// </summary>
+        public IReadOnlyList<string> Rids => Layers.Select(l => l.Name).ToList();
+
+        // of simulcast received, of each layer, its RID - of its bytes, as the header extension has it - and its source, once
+        // bound; and of each source of retransmissions, the one it repairs
+        internal (byte[] Rid, string Name)[] Layers { get; private set; } = Array.Empty<(byte[], string)>();
+        private readonly Dictionary<uint, string> _layerOfSsrc = new Dictionary<uint, string>();
+        private readonly Dictionary<string, uint> _ssrcOfLayer = new Dictionary<string, uint>();
+        private readonly Dictionary<uint, uint> _repaired = new Dictionary<uint, uint>();
+
+        internal void SetLayers(IEnumerable<string> rids)
+        {
+            Layers = rids.Select(r => (System.Text.Encoding.ASCII.GetBytes(r), r)).ToArray();
+        }
+
+        // the layer of the RID's bytes, of none, null
+        private string LayerOf(ReadOnlySpan<byte> rid)
+        {
+            var layers = Layers;
+            for (int i = 0; i < layers.Length; i++)
+            {
+                if (rid.SequenceEqual(layers[i].Rid))
+                    return layers[i].Name;
+            }
+            return null;
+        }
+
+        // of a packet of a RID, its source the layer's; bound once
+        internal void BindLayer(ReadOnlySpan<byte> rid, uint ssrc)
+        {
+            lock (_layerOfSsrc)
+            {
+                if (_layerOfSsrc.ContainsKey(ssrc) || _layerOfSsrc.Count >= 64)
+                    return;
+                string layer = LayerOf(rid);
+                if (layer == null)
+                    return;
+                _layerOfSsrc[ssrc] = layer;
+                _ssrcOfLayer[layer] = ssrc;
+            }
+        }
+
+        // the layer of a source, of null of none
+        internal string RidOf(uint ssrc)
+        {
+            if (Layers.Length == 0)
+                return null;
+            lock (_layerOfSsrc)
+                return _layerOfSsrc.TryGetValue(ssrc, out string layer) ? layer : null;
+        }
+
+        // of a source of retransmissions, the source it repairs: of its repaired RID, once, bound
+        internal bool TryGetRepaired(uint rtxSsrc, ReadOnlySpan<byte> repairedRid, out uint media)
+        {
+            lock (_layerOfSsrc)
+            {
+                if (_repaired.TryGetValue(rtxSsrc, out media))
+                    return true;
+                string layer = repairedRid.IsEmpty ? null : LayerOf(repairedRid);
+                if (layer == null || !_ssrcOfLayer.TryGetValue(layer, out media) || _repaired.Count >= 64)
+                    return false;
+                _repaired[rtxSsrc] = media;
+                return true;
+            }
+        }
+
         // its formats of FEC as negotiated, of what it receives: RED (RFC 2198) and ULPFEC (RFC 5109), their payload types
         internal RtpFormat[] Fec { get; private set; } = Array.Empty<RtpFormat>();
         internal int RedPayloadType { get; private set; } = -1;
@@ -287,6 +356,9 @@ namespace SharpWebRTC
         public ushort SequenceNumber { get; private set; }
         public uint Timestamp { get; private set; }
         public uint Ssrc { get; private set; }
+
+        /// <summary>Of simulcast received, the RID of the layer it is of (RFC 8853); else null.</summary>
+        public string Rid { get; internal set; }
 
         /// <summary>Where its payload begins in the buffer: after its header, its CSRCs and its header extensions.</summary>
         public int PayloadOffset { get; private set; }
@@ -893,6 +965,7 @@ namespace SharpWebRTC
                     track.Formats = a.Formats;
                     track.SetRtx(a.Rtx);
                     track.SetFec(a.Fec);
+                    track.SetLayers(a.Rids ?? new List<string>());
                     track.CurrentDirection = a.Direction;
                     Negotiated(track, media);
                 }
@@ -998,6 +1071,7 @@ namespace SharpWebRTC
             public List<RtpFormat> Formats;
             public List<RtpFormat> Rtx;
             public List<RtpFormat> Fec;
+            public List<string> Rids;
             public MediaDirection Direction;
             // of the data channels: of no track
             public bool IsData;
@@ -1051,7 +1125,7 @@ namespace SharpWebRTC
                         var accepted = formats.Where(f => IsCodec(f) && _options.AcceptFormat(media.Kind, f)).ToList();
                         var fec = FecOf(media.Kind, formats, accepted);
                         if (accepted.Count > 0)
-                            match = new Answered { Media = media, Formats = accepted, Fec = fec, Rtx = RtxOf(formats, accepted.Concat(fec)), Direction = MediaDirection.RecvOnly };
+                            match = new Answered { Media = media, Formats = accepted, Fec = fec, Rtx = RtxOf(formats, accepted.Concat(fec)), Rids = SimulcastOf(media), Direction = MediaDirection.RecvOnly };
                     }
                 }
                 if (match?.Track != null)
@@ -1059,6 +1133,28 @@ namespace SharpWebRTC
                 answered.Add(match);
             }
             return answered;
+        }
+
+        // of a media description of the peer's of simulcast it sends (RFC 8853 5.2): its RIDs of "a=simulcast:send", each of
+        // an "a=rid:<rid> send", the first of each alternative, those paused too; else none
+        private static List<string> SimulcastOf(MediaDescription media)
+        {
+            string simulcast = media.GetAttribute("simulcast");
+            var rids = new List<string>();
+            if (simulcast == null)
+                return rids;
+            string[] parts = simulcast.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            int send = Array.IndexOf(parts, "send");
+            if (send < 0 || send + 1 >= parts.Length)
+                return rids;
+            var declared = new HashSet<string>(media.GetAttributes("rid").Select(r => r?.Split(' ')).Where(r => r != null && r.Length >= 2 && r[1] == "send").Select(r => r[0]));
+            foreach (string alternatives in parts[send + 1].Split(';'))
+            {
+                string rid = alternatives.Split(',')[0].TrimStart('~');
+                if (rid.Length > 0 && rid.Length <= 16 && declared.Contains(rid) && !rids.Contains(rid) && rids.Count < 8)
+                    rids.Add(rid);
+            }
+            return rids;
         }
 
         // of a track and a media description of the offer: the offer's formats of the track's - of one the offer made, those
@@ -1073,7 +1169,7 @@ namespace SharpWebRTC
             var answered = Intersect(track.Direction, direction);
             // of FEC, of what it receives
             var fec = Receives(answered) ? FecOf(media.Kind, offered, formats) : new List<RtpFormat>();
-            return new Answered { Media = media, Track = track, Formats = formats, Fec = fec, Rtx = RtxOf(offered, formats.Concat(fec)), Direction = answered };
+            return new Answered { Media = media, Track = track, Formats = formats, Fec = fec, Rtx = RtxOf(offered, formats.Concat(fec)), Rids = Receives(answered) ? SimulcastOf(media) : new List<string>(), Direction = answered };
         }
 
         // of the name, the clock rate and the channels; of H.264, of the packetization mode too (RFC 6184 8.1), which is
@@ -1541,6 +1637,8 @@ namespace SharpWebRTC
             // its formats of FEC and of RTX, after the others
             public IReadOnlyList<RtpFormat> Fec;
             public IReadOnlyList<RtpFormat> Rtx;
+            // of simulcast received, the RIDs of its layers
+            public IReadOnlyList<string> Rids;
             public Func<RtpFormat, IEnumerable<string>> Feedback;
             public string Setup;
             public MediaDirection Direction;
@@ -1652,6 +1750,7 @@ namespace SharpWebRTC
                     Formats = a.Formats,
                     Fec = a.Fec,
                     Rtx = a.Rtx,
+                    Rids = a.Rids,
                     Feedback = format => AnswerFeedback(format, a.Direction),
                     Setup = _isDtlsClient ? "active" : "passive",
                     Direction = a.Direction,
@@ -1756,6 +1855,13 @@ namespace SharpWebRTC
                 media.Lines.Add(SdpLine.Attribute("rtcp-rsize"));
             foreach (var (id, uri) in section.Extensions)
                 media.Lines.Add(SdpLine.Attribute("extmap", id.ToString(CultureInfo.InvariantCulture) + " " + uri));
+            if (section.Rids != null && section.Rids.Count > 0)
+            {
+                // of simulcast received: of each layer, its RID, and the layers (RFC 8853 5.3)
+                foreach (string rid in section.Rids)
+                    media.Lines.Add(SdpLine.Attribute("rid", rid + " recv"));
+                media.Lines.Add(SdpLine.Attribute("simulcast", "recv " + string.Join(";", section.Rids)));
+            }
 
             foreach (var format in section.Formats)
             {
@@ -2239,6 +2345,7 @@ namespace SharpWebRTC
         private void Deliver(MediaTrack track, byte[] buffer, int length, DateTime arrival)
         {
             var packet = (Interlocked.Exchange(ref _rtpPacket, null) ?? new RtpPacketEventArgs()).Set(track, track.GetFormat(buffer[1] & 0x7F), buffer, length, arrival);
+            packet.Rid = track.RidOf(packet.Ssrc);
             try
             {
                 RtpPacketReceived?.Invoke(this, packet);
@@ -2270,7 +2377,12 @@ namespace SharpWebRTC
         private static int Unwrap(RtpDemux demux, MediaTrack track, byte[] buffer, int length, int apt)
         {
             uint rtxSsrc = BinaryPrimitives.ReadUInt32BigEndian(buffer.AsSpan(8));
-            if (!demux.TryGetMediaOfRtx(rtxSsrc, out uint media))
+            // of simulcast, the layer its repaired RID names (RFC 8852 3.4), as no "a=ssrc-group" is
+            ReadOnlySpan<byte> repairedRid = default;
+            if (demux.RepairedRidExtensionId != 0 && RtpHeader.TryFindExtension(buffer.AsSpan(0, length), demux.RepairedRidExtensionId, out var repaired))
+                repairedRid = repaired;
+            uint media;
+            if (track.Layers.Length > 0 ? !track.TryGetRepaired(rtxSsrc, repairedRid, out media) : !demux.TryGetMediaOfRtx(rtxSsrc, out media))
             {
                 // of a track of one source alone, that one
                 lock (track._ssrcs)
