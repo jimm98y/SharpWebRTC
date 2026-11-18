@@ -220,13 +220,31 @@ async function run() {
     send({ type: 'lossy', on: false });
     const recovered = await until(() => report?.dropped > 0 && report.recovered >= report.dropped * 0.9, 5000);
     const after7 = await sent();
+    const rtxTaken = /a=rtpmap:\d+ rtx\//.test(pc.remoteDescription.sdp);
     check('losses of what SharpWebRTC receives, asked for again', recovered && after7.nacks > before7.nacks,
       `dropped ${report?.dropped}, came again ${report?.recovered}; the browser's NACKs ${after7.nacks - before7.nacks}, ` +
-      `packets sent again ${after7.again - before7.again}`);
+      `packets sent again ${after7.again - before7.again}, RTX taken ${rtxTaken}`);
+
+    // 8. losses of what SharpWebRTC sends, of the browser's NACKs, sent again of RTX
+    const receivedStats = async () => {
+      let into = null;
+      (await remote[0].transceiver.receiver.getStats()).forEach(s => { if (s.type === 'inbound-rtp') into = s; });
+      return { nacks: into?.nackCount || 0, again: into?.retransmittedPacketsReceived };
+    };
+    const before8 = await receivedStats();
+    const rtxBefore = report?.rtxSent || 0;
+    send({ type: 'lossy-out', on: true });
+    await sleep(4000);
+    send({ type: 'lossy-out', on: false });
+    const resent = await until(() => report?.droppedOut > 0 && report.rtxSent - rtxBefore >= report.droppedOut * 0.9, 5000);
+    const after8 = await receivedStats();
+    check('losses of what SharpWebRTC sends, sent again of RTX', resent && after8.nacks > before8.nacks,
+      `dropped ${report?.droppedOut}, sent again of RTX ${report?.rtxSent - rtxBefore}; the browser's NACKs ${after8.nacks - before8.nacks}` +
+      (after8.again !== undefined ? `, retransmissions received ${after8.again - (before8.again || 0)}` : ''));
   } catch (e) {
     check('the scenarios ran', false, e.message);
   }
-  send({ type: 'result', ok: checks.length === 7 && checks.every(c => c.ok), checks, browser });
+  send({ type: 'result', ok: checks.length === 8 && checks.every(c => c.ok), checks, browser });
 }
 </script>
 </body>

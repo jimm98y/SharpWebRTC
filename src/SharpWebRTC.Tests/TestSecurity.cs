@@ -21,10 +21,10 @@ namespace SharpWebRTC.Tests
             byte[] packet = new byte[200];
             sender.Remember(100, packet, packet.Length);
 
-            Assert.IsTrue(sender.TryRetransmit(100, out _, out int length));
+            Assert.IsTrue(sender.TryRetransmit(100, out _, out int length, out _));
             Assert.AreEqual(200, length);
-            Assert.IsFalse(sender.TryRetransmit(100, out _, out _), "asked of again at once: the first answered alone");
-            Assert.IsFalse(sender.TryRetransmit(101, out _, out _), "of no packet kept");
+            Assert.IsFalse(sender.TryRetransmit(100, out _, out _, out _), "asked of again at once: the first answered alone");
+            Assert.IsFalse(sender.TryRetransmit(101, out _, out _, out _), "of no packet kept");
         }
 
         [TestMethod]
@@ -38,7 +38,7 @@ namespace SharpWebRTC.Tests
             int sent = 0;
             for (ushort sequence = 0; sequence < 512; sequence++)
             {
-                if (sender.TryRetransmit(sequence, out _, out _))
+                if (sender.TryRetransmit(sequence, out _, out _, out _))
                     sent++;
             }
             Assert.IsTrue(sent >= 50 && sent <= 52, $"of the budget of a second, not of every packet asked of: {sent}");

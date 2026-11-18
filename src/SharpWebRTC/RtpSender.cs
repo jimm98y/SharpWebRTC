@@ -38,14 +38,19 @@ namespace SharpWebRTC
         private readonly int[] _lengths;
         private readonly ushort[] _sequences;
         private readonly long[] _retransmitted;
+        // of each packet kept, whether it is kept as SRTP protected it - sent again as it went - or as it was before, of RTX
+        private readonly bool[] _protected;
         private readonly int _budgetPerSecond;
         private double _budget;
         private long _budgetAt;
 
-        public RtpSender(uint ssrc, ushort firstSequence, int history, int retransmissionsPerSecond = 200)
+        public RtpSender(uint ssrc, ushort firstSequence, int history, int retransmissionsPerSecond = 200, uint rtxSsrc = 0, ushort firstRtxSequence = 0)
         {
             Ssrc = ssrc;
             NextSequence = firstSequence;
+            RtxSsrc = rtxSsrc;
+            NextRtxSequence = firstRtxSequence;
+            _protected = new bool[Math.Max(0, history)];
             _history = new byte[Math.Max(0, history)][];
             _lengths = new int[_history.Length];
             _sequences = new ushort[_history.Length];
@@ -58,6 +63,11 @@ namespace SharpWebRTC
         public uint Ssrc { get; }
 
         public ushort NextSequence { get; set; }
+
+        /// <summary>The source of its retransmissions of RTX (RFC 4588), of their own sequence numbers.</summary>
+        public uint RtxSsrc { get; }
+
+        public ushort NextRtxSequence { get; set; }
 
         public uint PacketCount { get; private set; }
 
@@ -86,8 +96,11 @@ namespace SharpWebRTC
             return unchecked(_lastTimestamp + (uint)(elapsed * (double)_clockRate / Stopwatch.Frequency));
         }
 
-        /// <summary>A packet as it went, protected: kept in the slot of its sequence number, of a buffer each slot keeps.</summary>
-        public void Remember(ushort sequence, byte[] packet, int length)
+        /// <summary>
+        /// A packet as it went: kept in the slot of its sequence number, of a buffer each slot keeps; as SRTP protected it, or
+        /// as it was before, to be sent again of RTX.
+        /// </summary>
+        public void Remember(ushort sequence, byte[] packet, int length, bool isProtected = true)
         {
             if (_history.Length == 0)
                 return;
@@ -99,6 +112,7 @@ namespace SharpWebRTC
             _lengths[slot] = length;
             _sequences[slot] = sequence;
             _retransmitted[slot] = 0;
+            _protected[slot] = isProtected;
         }
 
         /// <summary>
@@ -106,10 +120,11 @@ namespace SharpWebRTC
         /// sent again of late (a quarter of a second), or past the budget of retransmissions of each second - of a peer that
         /// asks more than a lossy path does, what a NACK of a few bytes would make many times as many sent.
         /// </summary>
-        public bool TryRetransmit(ushort sequence, out byte[] packet, out int length)
+        public bool TryRetransmit(ushort sequence, out byte[] packet, out int length, out bool isProtected)
         {
             packet = null;
             length = 0;
+            isProtected = true;
             if (_history.Length == 0)
                 return false;
             int slot = sequence % _history.Length;
@@ -126,6 +141,7 @@ namespace SharpWebRTC
             _retransmitted[slot] = now;
             packet = _history[slot];
             length = _lengths[slot];
+            isProtected = _protected[slot];
             return true;
         }
 

@@ -49,6 +49,8 @@ namespace SharpWebRTC
         private readonly Dictionary<uint, MediaTrack> _bySignaledSsrc;
         private readonly Dictionary<int, MediaTrack> _byPayloadType;
         private readonly ConcurrentDictionary<uint, MediaTrack> _bound = new ConcurrentDictionary<uint, MediaTrack>();
+        // of each source of retransmissions the peer signals, the source it retransmits of ("a=ssrc-group:FID", RFC 4588 8.1)
+        private readonly Dictionary<uint, uint> _rtx = new Dictionary<uint, uint>();
 
         private RtpDemux(List<(byte[], MediaTrack)> byMid, Dictionary<uint, MediaTrack> bySignaledSsrc, Dictionary<int, MediaTrack> byPayloadType, int midExtensionId, int transportSequenceExtensionId)
         {
@@ -77,6 +79,7 @@ namespace SharpWebRTC
             var bySignaledSsrc = new Dictionary<uint, MediaTrack>();
             var ambiguous = new HashSet<uint>();
             var payloadTypes = new Dictionary<int, MediaTrack>();
+            var rtxOf = new Dictionary<uint, uint>();
             var shared = new HashSet<int>();
             int midExtensionId = 0;
             int transportSequenceExtensionId = 0;
@@ -102,6 +105,15 @@ namespace SharpWebRTC
                     bySignaledSsrc[ssrc] = track;
                 }
 
+                foreach (string group in remote.GetAttributes("ssrc-group"))
+                {
+                    string[] parts = group?.Split(' ');
+                    if (parts != null && parts.Length == 3 && parts[0] == "FID"
+                        && uint.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out uint media)
+                        && uint.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out uint rtx))
+                        rtxOf[rtx] = media;
+                }
+
                 foreach (var format in track.Formats)
                 {
                     if (payloadTypes.TryGetValue(format.PayloadType, out var other) && other != track)
@@ -115,6 +127,8 @@ namespace SharpWebRTC
                 payloadTypes.Remove(payloadType);
 
             var demux = new RtpDemux(byMid, bySignaledSsrc, payloadTypes, midExtensionId, transportSequenceExtensionId);
+            foreach (var pair in rtxOf)
+                demux._rtx[pair.Key] = pair.Value;
             if (previous != null)
             {
                 var tracks = new HashSet<MediaTrack>(pairs.Select(p => p.Track));
@@ -168,8 +182,11 @@ namespace SharpWebRTC
                     return null;
                 Bind(ssrc, track);
             }
-            return track.GetFormat(payloadType) != null ? track : null;
+            return track.GetFormat(payloadType) != null || track.AptOf(payloadType) >= 0 ? track : null;
         }
+
+        /// <summary>Of a source of retransmissions the peer signaled, the source it retransmits of.</summary>
+        public bool TryGetMediaOfRtx(uint rtx, out uint media) => _rtx.TryGetValue(rtx, out media);
 
         private MediaTrack TrackOfMid(ReadOnlySpan<byte> mid)
         {

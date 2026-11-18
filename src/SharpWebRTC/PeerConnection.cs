@@ -108,6 +108,37 @@ namespace SharpWebRTC
         /// </summary>
         public IReadOnlyList<RtpFormat> Formats { get; internal set; }
 
+        // its formats of RTX (RFC 4588): of each, the payload type it retransmits of ("a=fmtp:<pt> apt=<pt>"); as negotiated,
+        // or of one added, those it offers
+        internal (int PayloadType, int Apt, RtpFormat Format)[] Rtx { get; private set; } = Array.Empty<(int, int, RtpFormat)>();
+
+        internal void SetRtx(IEnumerable<RtpFormat> formats)
+            => Rtx = formats.Select(f => (f.PayloadType, PeerConnection.Apt(f), f)).Where(r => r.Item2 >= 0).ToArray();
+
+        // of an RTX payload type, the one it retransmits of; -1 of none
+        internal int AptOf(int payloadType)
+        {
+            var rtx = Rtx;
+            for (int i = 0; i < rtx.Length; i++)
+            {
+                if (rtx[i].PayloadType == payloadType)
+                    return rtx[i].Apt;
+            }
+            return -1;
+        }
+
+        // of a payload type, the RTX one of it; -1 of none
+        internal int RtxOf(int payloadType)
+        {
+            var rtx = Rtx;
+            for (int i = 0; i < rtx.Length; i++)
+            {
+                if (rtx[i].Apt == payloadType)
+                    return rtx[i].PayloadType;
+            }
+            return -1;
+        }
+
         /// <summary>
         /// The direction this connection asks for it, in the descriptions it writes. Of a new one, it is negotiated of the next
         /// offer or answer - <see cref="PeerConnection.NegotiationNeeded"/> - and <see cref="CurrentDirection"/> is as it was
@@ -819,6 +850,7 @@ namespace SharpWebRTC
                     track = a.Track;
                     track.Mid = media.Mid;
                     track.Formats = a.Formats;
+                    track.SetRtx(a.Rtx);
                     track.CurrentDirection = a.Direction;
                     Negotiated(track, media);
                 }
@@ -922,6 +954,7 @@ namespace SharpWebRTC
             public MediaDescription Media;
             public MediaTrack Track;
             public List<RtpFormat> Formats;
+            public List<RtpFormat> Rtx;
             public MediaDirection Direction;
             // of the data channels: of no track
             public bool IsData;
@@ -972,9 +1005,9 @@ namespace SharpWebRTC
                     }
                     if (match == null && Receives(offered))
                     {
-                        var accepted = formats.Where(f => _options.AcceptFormat(media.Kind, f)).ToList();
+                        var accepted = formats.Where(f => Apt(f) < 0 && _options.AcceptFormat(media.Kind, f)).ToList();
                         if (accepted.Count > 0)
-                            match = new Answered { Media = media, Formats = accepted, Direction = MediaDirection.RecvOnly };
+                            match = new Answered { Media = media, Formats = accepted, Rtx = RtxOf(formats, accepted), Direction = MediaDirection.RecvOnly };
                     }
                 }
                 if (match?.Track != null)
@@ -989,11 +1022,11 @@ namespace SharpWebRTC
         private Answered Take(MediaTrack track, MediaDescription media, List<RtpFormat> offered, MediaDirection direction)
         {
             var formats = track.LocalFormats == null
-                ? offered.Where(f => _options.AcceptFormat(media.Kind, f)).ToList()
-                : offered.Where(f => track.LocalFormats.Any(local => IsSameCodec(local, f))).ToList();
+                ? offered.Where(f => Apt(f) < 0 && _options.AcceptFormat(media.Kind, f)).ToList()
+                : offered.Where(f => Apt(f) < 0 && track.LocalFormats.Any(local => IsSameCodec(local, f))).ToList();
             if (formats.Count == 0)
                 return null;
-            return new Answered { Media = media, Track = track, Formats = formats, Direction = Intersect(track.Direction, direction) };
+            return new Answered { Media = media, Track = track, Formats = formats, Rtx = RtxOf(offered, formats), Direction = Intersect(track.Direction, direction) };
         }
 
         // of the name, the clock rate and the channels; of H.264, of the packetization mode too (RFC 6184 8.1), which is
@@ -1006,6 +1039,15 @@ namespace SharpWebRTC
                 return true;
             return PacketizationMode(local) == PacketizationMode(offered);
         }
+
+        // of an RTX format, the payload type it retransmits of (RFC 4588 8.6); -1 of another format
+        internal static int Apt(RtpFormat format)
+            => string.Equals(format.Name, "rtx", StringComparison.OrdinalIgnoreCase) && format.GetParameters().TryGetValue("apt", out string apt)
+                && int.TryParse(apt, NumberStyles.None, CultureInfo.InvariantCulture, out int value) ? value : -1;
+
+        // of an offer's formats, those of RTX of the formats taken
+        private static List<RtpFormat> RtxOf(IEnumerable<RtpFormat> offered, List<RtpFormat> taken)
+            => offered.Where(f => Apt(f) >= 0 && taken.Any(t => t.PayloadType == Apt(f))).ToList();
 
         private static string PacketizationMode(RtpFormat format) => format.GetParameters().TryGetValue("packetization-mode", out string mode) ? mode : "0";
 
@@ -1089,6 +1131,21 @@ namespace SharpWebRTC
 
                 var given = formats.ToList();
                 track = new MediaTrack(kind, null, given, direction, NewSender(), given);
+                // of video, an RTX format of each, offered (RFC 4588), of payload types no track has
+                if (kind == "video")
+                {
+                    var used = new HashSet<int>(others.Select(o => o.PayloadType).Concat(_tracks.SelectMany(t => t.Rtx.Select(r => r.PayloadType))).Concat(own));
+                    var rtx = new List<RtpFormat>();
+                    foreach (var format in given)
+                    {
+                        int free = Enumerable.Range(96, 32).FirstOrDefault(pt => !used.Contains(pt));
+                        if (free == 0)
+                            break;
+                        used.Add(free);
+                        rtx.Add(new RtpFormat { PayloadType = free, Name = "rtx", ClockRate = format.ClockRate, Parameters = "apt=" + format.PayloadType.ToString(CultureInfo.InvariantCulture) });
+                    }
+                    track.SetRtx(rtx);
+                }
                 Own(track);
                 _tracks.Add(track);
             }
@@ -1107,8 +1164,18 @@ namespace SharpWebRTC
                     rng.GetBytes(random);
                 ssrc = BinaryPrimitives.ReadUInt32LittleEndian(random);
             }
-            while (ssrc == 0 || ssrc == _ssrc || _tracks.Any(t => t.LocalSsrc == ssrc));
-            return new RtpSender(ssrc, BinaryPrimitives.ReadUInt16LittleEndian(random.AsSpan(4)), _options.RetransmissionHistory, _options.MaxRetransmissionsPerSecond);
+            while (ssrc == 0 || ssrc == _ssrc || _tracks.Any(t => t.LocalSsrc == ssrc || t.Sender?.RtxSsrc == ssrc));
+            uint rtxSsrc;
+            byte[] rtxRandom = new byte[6];
+            do
+            {
+                using (var rng = RandomNumberGenerator.Create())
+                    rng.GetBytes(rtxRandom);
+                rtxSsrc = BinaryPrimitives.ReadUInt32LittleEndian(rtxRandom);
+            }
+            while (rtxSsrc == 0 || rtxSsrc == ssrc || rtxSsrc == _ssrc || _tracks.Any(t => t.LocalSsrc == rtxSsrc || t.Sender?.RtxSsrc == rtxSsrc));
+            return new RtpSender(ssrc, BinaryPrimitives.ReadUInt16LittleEndian(random.AsSpan(4)), _options.RetransmissionHistory, _options.MaxRetransmissionsPerSecond,
+                rtxSsrc, BinaryPrimitives.ReadUInt16LittleEndian(rtxRandom.AsSpan(4)));
         }
 
         /// <summary>
@@ -1293,7 +1360,7 @@ namespace SharpWebRTC
                     throw new NotSupportedException("The answerer is ICE lite, and so is this offerer: neither would check a pair.");
 
                 // of each track offered, the media description of its mid, or of its place; what is left of it
-                var taken = new List<(MediaTrack Track, MediaDescription Media, List<RtpFormat> Formats, MediaDirection Direction)>();
+                var taken = new List<(MediaTrack Track, MediaDescription Media, List<RtpFormat> Formats, List<RtpFormat> Rtx, MediaDirection Direction)>();
                 var lines = _offeredLines;
                 // of the data channels offered, the answer's media description of their mid, of none rejected
                 MediaDescription data = null;
@@ -1312,8 +1379,10 @@ namespace SharpWebRTC
                     var negotiated = media == null ? MediaDirection.Inactive : Intersect(track.Direction, Reverse(ParseDirection(media.GetDirection(remote))));
                     var formats = media == null || IsRejected(media) || negotiated == MediaDirection.Inactive
                         ? new List<RtpFormat>()
-                        : media.GetFormats().Where(f => track.Formats.Any(o => o.PayloadType == f.PayloadType)).ToList();
-                    taken.Add((track, media, formats, negotiated));
+                        : media.GetFormats().Where(f => track.Formats.Any(o => o.PayloadType == f.PayloadType) && Apt(f) < 0).ToList();
+                    // of the RTX offered, what the answer kept of the formats it took
+                    var rtx = media == null ? new List<RtpFormat>() : RtxOf(media.GetFormats().Where(f => track.Rtx.Any(o => o.PayloadType == f.PayloadType)), formats);
+                    taken.Add((track, media, formats, rtx, negotiated));
                 }
                 if (first && taken.All(t => t.Formats.Count == 0) && data == null)
                     throw new NotSupportedException("The answer rejects every track.");
@@ -1322,7 +1391,7 @@ namespace SharpWebRTC
                 {
                     var receiving = new HashSet<MediaTrack>(_tracks.Where(t => t.IsReceiving));
                     var received = new List<(MediaTrack, MediaDescription)>();
-                    foreach (var (track, media, formats, negotiated) in taken)
+                    foreach (var (track, media, formats, rtx, negotiated) in taken)
                     {
                         if (formats.Count == 0)
                         {
@@ -1333,6 +1402,7 @@ namespace SharpWebRTC
                             continue;
                         }
                         track.Formats = formats;
+                        track.SetRtx(rtx);
                         track.CurrentDirection = negotiated;
                         Negotiated(track, media);
                         if (Receives(negotiated))
@@ -1398,6 +1468,8 @@ namespace SharpWebRTC
             public bool IsRejected;
             public IReadOnlyList<string> RejectedFormatIds;
             public IReadOnlyList<RtpFormat> Formats;
+            // its formats of RTX, after the others
+            public IReadOnlyList<RtpFormat> Rtx;
             public Func<RtpFormat, IEnumerable<string>> Feedback;
             public string Setup;
             public MediaDirection Direction;
@@ -1481,6 +1553,7 @@ namespace SharpWebRTC
                     Protocol = line.Protocol,
                     Mid = track.Mid,
                     Formats = track.Formats,
+                    Rtx = track.Rtx.Select(r => r.Format).ToList(),
                     Feedback = format => track.LocalFormats != null && track.LocalFormats.Contains(format)
                         ? (format.Feedback.Count > 0 || track.Kind != "video" ? (IEnumerable<string>)format.Feedback : new[] { "nack", "nack pli", "ccm fir" }).Union(new[] { "transport-cc" })
                         : AnswerFeedback(format, direction),
@@ -1505,6 +1578,7 @@ namespace SharpWebRTC
                     Protocol = media.Protocol,
                     Mid = media.Mid,
                     Formats = a.Formats,
+                    Rtx = a.Rtx,
                     Feedback = format => AnswerFeedback(format, a.Direction),
                     Setup = _isDtlsClient ? "active" : "passive",
                     Direction = a.Direction,
@@ -1574,7 +1648,7 @@ namespace SharpWebRTC
         {
             bool sends = Sends(section.Direction);
             var media = new MediaDescription { Kind = section.Kind, Port = 9, Protocol = section.Protocol };
-            media.FormatIds.AddRange(section.IsData ? new[] { section.SctpMap ? SctpPort : DataChannelFormat } : section.Formats.Select(f => f.PayloadType.ToString(CultureInfo.InvariantCulture)));
+            media.FormatIds.AddRange(section.IsData ? new[] { section.SctpMap ? SctpPort : DataChannelFormat } : section.Formats.Concat(section.Rtx ?? Array.Empty<RtpFormat>()).Select(f => f.PayloadType.ToString(CultureInfo.InvariantCulture)));
             media.Lines.Add(new SdpLine('c', "IN IP4 0.0.0.0"));
             if (!section.IsData)
                 media.Lines.Add(SdpLine.Attribute("rtcp", "9 IN IP4 0.0.0.0"));
@@ -1620,13 +1694,28 @@ namespace SharpWebRTC
                 if (!string.IsNullOrEmpty(format.Parameters))
                     media.Lines.Add(SdpLine.Attribute("fmtp", id + " " + format.Parameters));
             }
+            foreach (var format in section.Rtx ?? Array.Empty<RtpFormat>())
+            {
+                string id = format.PayloadType.ToString(CultureInfo.InvariantCulture);
+                media.Lines.Add(SdpLine.Attribute("rtpmap", $"{id} rtx/{format.ClockRate.ToString(CultureInfo.InvariantCulture)}"));
+                media.Lines.Add(SdpLine.Attribute("fmtp", id + " " + format.Parameters));
+            }
 
             if (sends)
             {
                 // its source, and the stream and track it is of (RFC 5576, RFC 8830)
                 string ssrc = section.Track.LocalSsrc.ToString(CultureInfo.InvariantCulture);
+                // of RTX, its source of retransmissions with it (RFC 4588 8.1)
+                string rtx = section.Rtx != null && section.Rtx.Count > 0 ? section.Track.Sender.RtxSsrc.ToString(CultureInfo.InvariantCulture) : null;
+                if (rtx != null)
+                    media.Lines.Add(SdpLine.Attribute("ssrc-group", "FID " + ssrc + " " + rtx));
                 media.Lines.Add(SdpLine.Attribute("ssrc", ssrc + " cname:" + _cname));
                 media.Lines.Add(SdpLine.Attribute("ssrc", ssrc + " msid:" + _streamId + " " + section.Track.Id));
+                if (rtx != null)
+                {
+                    media.Lines.Add(SdpLine.Attribute("ssrc", rtx + " cname:" + _cname));
+                    media.Lines.Add(SdpLine.Attribute("ssrc", rtx + " msid:" + _streamId + " " + section.Track.Id));
+                }
             }
 
             if (candidates != null)
@@ -1838,6 +1927,17 @@ namespace SharpWebRTC
                 // of a track stopped, nothing more, though the peer is yet to be told
                 if (track == null || track.IsStopped)
                     return;
+                // of RTX (RFC 4588 4): the packet it retransmits, undone in place - its source, its sequence number of the
+                // first 2 bytes of the payload, its payload type the one the RTX one is of; of no payload, as of padding alone
+                // of the peer's probes, nothing
+                int apt = track.AptOf(payloadType);
+                if (apt >= 0)
+                {
+                    length = Unwrap(demux, track, buffer, length, apt);
+                    if (length == 0)
+                        return;
+                    payloadType = apt;
+                }
 
                 // of the connection's own, of each packet: of no allocation
                 var packet = (Interlocked.Exchange(ref _rtpPacket, null) ?? new RtpPacketEventArgs()).Set(track, track.GetFormat(payloadType), buffer, length, arrival);
@@ -1927,6 +2027,37 @@ namespace SharpWebRTC
             }
         }
 
+        // of an RTX packet, the packet it retransmits, in place: of its length; 0 of none, or of a source not known
+        private static int Unwrap(RtpDemux demux, MediaTrack track, byte[] buffer, int length, int apt)
+        {
+            uint rtxSsrc = BinaryPrimitives.ReadUInt32BigEndian(buffer.AsSpan(8));
+            if (!demux.TryGetMediaOfRtx(rtxSsrc, out uint media))
+            {
+                // of a track of one source alone, that one
+                lock (track._ssrcs)
+                {
+                    if (track._ssrcs.Count != 1)
+                        return 0;
+                    media = track._ssrcs[0];
+                }
+            }
+            var packet = buffer.AsSpan(0, length);
+            int at = 12 + 4 * (packet[0] & 0x0F);
+            if ((packet[0] & 0x10) != 0 && length >= at + 4)
+                at += 4 + 4 * BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(at + 2));
+            int end = (packet[0] & 0x20) != 0 ? length - packet[length - 1] : length;
+            if (end - at <= 2)
+                return 0;
+            ushort original = BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(at));
+            Buffer.BlockCopy(buffer, at + 2, buffer, at, end - at - 2);
+            // its padding gone with it
+            buffer[0] &= 0xDF;
+            buffer[1] = (byte)((buffer[1] & 0x80) | apt);
+            BinaryPrimitives.WriteUInt16BigEndian(packet.Slice(2), original);
+            BinaryPrimitives.WriteUInt32BigEndian(packet.Slice(8), media);
+            return end - 2;
+        }
+
         private MediaTrack SendingTrackOf(uint ssrc)
         {
             lock (_sync)
@@ -1961,26 +2092,72 @@ namespace SharpWebRTC
         private void Retransmit(MediaTrack track, ushort sequence)
         {
             var sender = track.Sender;
+            var srtp = _srtp;
+            if (srtp == null)
+                return;
             byte[] packet;
             int length;
+            int transportSequence = -1;
             // copied under the source's lock into a buffer of the pool, sent out of it: the packets it numbers are not to wait
             // for these
             lock (sender)
             {
-                if (!sender.TryRetransmit(sequence, out byte[] kept, out length))
+                if (!sender.TryRetransmit(sequence, out byte[] kept, out length, out bool isProtected))
                     return;
-                packet = ArrayPool<byte>.Shared.Rent(length);
-                Buffer.BlockCopy(kept, 0, packet, 0, length);
+                if (isProtected)
+                {
+                    // as it went
+                    packet = ArrayPool<byte>.Shared.Rent(length);
+                    Buffer.BlockCopy(kept, 0, packet, 0, length);
+                }
+                else
+                {
+                    // of RTX (RFC 4588 4): of its own source and sequence numbers, of a payload of the original sequence
+                    // number and the original payload; of a transport-wide sequence number of its own
+                    int rtxPayloadType = track.RtxOf(kept[1] & 0x7F);
+                    if (rtxPayloadType < 0)
+                        return;
+                    int at = 12 + 4 * (kept[0] & 0x0F);
+                    if ((kept[0] & 0x10) != 0)
+                        at += 4 + 4 * BinaryPrimitives.ReadUInt16BigEndian(kept.AsSpan(at + 2));
+                    var extensions = track.Extensions;
+                    int headerLength = RtpHeaderLength + extensions.Length;
+                    int rtxLength = headerLength + 2 + (length - at);
+                    packet = ArrayPool<byte>.Shared.Rent(srtp.CalculateRequiredSrtpPayloadLength(rtxLength));
+                    var header = packet.AsSpan(0, headerLength);
+                    header[0] = (byte)(extensions.Length != 0 ? 0x90 : 0x80);
+                    header[1] = (byte)((kept[1] & 0x80) | rtxPayloadType);
+                    BinaryPrimitives.WriteUInt16BigEndian(header.Slice(2), sender.NextRtxSequence);
+                    kept.AsSpan(4, 4).CopyTo(header.Slice(4));
+                    BinaryPrimitives.WriteUInt32BigEndian(header.Slice(8), sender.RtxSsrc);
+                    transportSequence = extensions.TransportSequenceId != 0 ? NextTransportSequence() : -1;
+                    if (extensions.Length != 0)
+                        extensions.Write(header.Slice(RtpHeaderLength), (ushort)Math.Max(0, transportSequence));
+                    BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(headerLength), sequence);
+                    Buffer.BlockCopy(kept, at, packet, headerLength + 2, length - at);
+                    if (srtp.ProtectRtp(packet, rtxLength, out length) != 0)
+                    {
+                        ArrayPool<byte>.Shared.Return(packet);
+                        return;
+                    }
+                    sender.NextRtxSequence = unchecked((ushort)(sender.NextRtxSequence + 1));
+                    Interlocked.Increment(ref _rtxSent);
+                }
             }
             try
             {
                 _agent.Send(packet, 0, length);
+                if (transportSequence >= 0)
+                    _estimator.Sent((ushort)transportSequence, length, TransportFeedback.NowMicroseconds());
             }
             finally
             {
                 ArrayPool<byte>.Shared.Return(packet);
             }
         }
+
+        // of the tests and the browser check: the retransmissions sent of RTX
+        internal int _rtxSent;
 
         #endregion // Receiving
 
@@ -2027,11 +2204,16 @@ namespace SharpWebRTC
                     if (extensions.Length != 0)
                         extensions.Write(header.Slice(RtpHeaderLength), (ushort)Math.Max(0, transportSequence));
                     payload.CopyTo(buffer.AsSpan(headerLength));
+                    // of RTX negotiated of its format, kept as it is, to be sent again of RTX; else as SRTP protects it
+                    bool rtx = track.RtxOf(payloadType) >= 0;
+                    if (rtx)
+                        sender.Remember(sequence, buffer, length, isProtected: false);
                     if (srtp.ProtectRtp(buffer, length, out int protectedLength) != 0)
                         return false;
                     sender.NextSequence = unchecked((ushort)(sequence + 1));
                     sender.Sent(timestamp, payload.Length, format.ClockRate);
-                    sender.Remember(sequence, buffer, protectedLength);
+                    if (!rtx)
+                        sender.Remember(sequence, buffer, protectedLength);
                     if (DropOutgoing?.Invoke(sequence) == true)
                         return true;
                     // of video of the transport-wide sequence number, paced: the buffer the pacer's from now

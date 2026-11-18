@@ -82,7 +82,14 @@ namespace SharpWebRTC.Tests
             await TestPeers.Until(() => offerer.State == PeerConnectionState.Connected && answerer.State == PeerConnectionState.Connected, "both to connect");
 
             var received = new ConcurrentDictionary<ushort, int>();
-            answerer.RtpPacketReceived += (s, e) => received.AddOrUpdate(e.SequenceNumber, 1, (k, v) => v + 1);
+            var payloads = new ConcurrentDictionary<ushort, byte[]>();
+            answerer.RtpPacketReceived += (s, e) =>
+            {
+                received.AddOrUpdate(e.SequenceNumber, 1, (k, v) => v + 1);
+                payloads[e.SequenceNumber] = e.Buffer.AsSpan(e.PayloadOffset, e.PayloadCount).ToArray();
+                Assert.AreEqual(96, e.PayloadType);
+                Assert.AreEqual(video.LocalSsrc, e.Ssrc);
+            };
             // the 5th and the 6th lost, once
             var dropped = new ConcurrentDictionary<ushort, bool>();
             int sent = 0;
@@ -95,10 +102,14 @@ namespace SharpWebRTC.Tests
                 return (index == 5 || index == 6) && dropped.TryAdd(sequence, true);
             };
             for (int i = 0; i < 20; i++)
-                Assert.IsTrue(offerer.SendRtp(video, new byte[100], (uint)(i * 3000), true, 96));
+                Assert.IsTrue(offerer.SendRtp(video, Enumerable.Repeat((byte)i, 100).ToArray(), (uint)(i * 3000), true, 96));
             await TestPeers.Until(() => received.Count == 20, "every packet, of the NACK of the lost");
             Assert.AreEqual(2, dropped.Count);
             Assert.IsTrue(received.Values.All(v => v == 1), "each once");
+            // sent again of RTX, undone into the packets as they were
+            Assert.AreEqual(2, offerer._rtxSent);
+            for (int i = 0; i < 20; i++)
+                CollectionAssert.AreEqual(Enumerable.Repeat((byte)i, 100).ToArray(), payloads[unchecked((ushort)(first + i))]);
         }
     }
 }
