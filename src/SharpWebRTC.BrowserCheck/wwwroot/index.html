@@ -178,10 +178,24 @@ async function run() {
       `browser ignored ${ignored} offer(s), SharpWebRTC rolled back ${report?.rollbacks}; ` +
       `the browser's mid ${mid2}: packets ${tracked(mid2)?.packets}; SharpWebRTC's mid ${remote[remote.length - 1]?.transceiver.mid}: ` +
       `frames ${remote.length > before ? await framesDecoded(remote[remote.length - 1].transceiver.receiver) : 0}`);
+
+    // 5. data channels: one the browser opens, of its offer, echoed; one SharpWebRTC opens, of the association as it is
+    let theirs = null, hello = null;
+    pc.ondatachannel = ({ channel }) => { theirs = channel; channel.onmessage = e => hello = e.data; };
+    const echo = pc.createDataChannel('echo');
+    echo.binaryType = 'arraybuffer';
+    const echoed = [];
+    echo.onmessage = e => echoed.push(typeof e.data === 'string' ? e.data : e.data.byteLength);
+    await until(() => echo.readyState === 'open', 15000);
+    if (echo.readyState === 'open') { echo.send('ping'); echo.send(new Uint8Array(20000)); }
+    send({ type: 'data-channel' });
+    const data = await until(() => echoed.length === 2 && hello, 15000);
+    check('data channels of both sides', data && echoed[0] === 'ping' && echoed[1] === 20000 && hello === 'hello of SharpWebRTC',
+      `echo ${echo.readyState}, id ${echo.id}, echoed ${echoed.join('/')}; SharpWebRTC's '${theirs?.label}', id ${theirs?.id}: ${hello}`);
   } catch (e) {
     check('the scenarios ran', false, e.message);
   }
-  send({ type: 'result', ok: checks.length === 4 && checks.every(c => c.ok), checks, browser });
+  send({ type: 'result', ok: checks.length === 5 && checks.every(c => c.ok), checks, browser });
 }
 </script>
 </body>

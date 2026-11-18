@@ -78,6 +78,19 @@ namespace SharpWebRTC.BrowserCheck
                     _source = track;
             };
             connection.RtpPacketReceived += OnRtp;
+            // of each channel the page opens, its messages echoed
+            connection.DataChannelReceived += (s, e) =>
+            {
+                var channel = e.Channel;
+                Console.WriteLine($"Data channel of the page: '{channel.Label}', id {channel.Id}");
+                channel.MessageReceived += (_, m) =>
+                {
+                    if (m.IsBinary)
+                        channel.Send(m.Data.Span);
+                    else
+                        channel.Send(m.Text);
+                };
+            };
             // of the page's key frame asked of a track sent back, one asked of the page
             connection.KeyFrameRequested += (s, track) =>
             {
@@ -164,6 +177,11 @@ namespace SharpWebRTC.BrowserCheck
                     break;
                 case "add-track":
                     AddTrack();
+                    break;
+                case "data-channel":
+                    var created = _connection.CreateDataChannel("of SharpWebRTC");
+                    created.Opened += (s, e) => created.Send("hello of SharpWebRTC");
+                    Console.WriteLine($"Opens a data channel, id {created.Id}");
                     break;
                 case "log":
                     Console.WriteLine("page: " + message.GetProperty("text").GetString());

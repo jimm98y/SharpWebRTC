@@ -32,8 +32,8 @@ namespace SharpWebRTC.BrowserCheck
     /// <summary>
     /// A check of SharpWebRTC against a browser: a page of this machine's, that negotiates with a PeerConnection of the
     /// other side over a WebSocket - the browser impolite, this side polite - and plays its scenarios: two videos of one
-    /// payload type, a track this side adds mid-call and sends the browser's video back on, a video the browser stops, and
-    /// glare. The page tells of each check; of them all passed, the exit code is 0.
+    /// payload type, a track this side adds mid-call and sends the browser's video back on, a video the browser stops,
+    /// glare, and data channels of both sides. The page tells of each check; of them all passed, the exit code is 0.
     /// </summary>
     /// <remarks>
     /// <c>dotnet run -- edge|chrome|firefox</c> starts the browser headless, of a profile of its own that is deleted after;
