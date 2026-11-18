@@ -34,6 +34,9 @@ namespace SharpWebRTC
     {
         // RFC 8261 5: what fits a path of an MTU of 1280 bytes of IPv6, of its headers and UDP's taken off
         public const int Mtu = 1200;
+        // what is taken of the peer's: of a datagram larger than it sends, as a browser's SCTP of 1191 bytes in DTLS is, up to
+        // what fits an Ethernet frame of IPv4
+        private const int MaxReceived = 1472;
         private const int MaxQueued = 64;
 
         private readonly IceAgent _agent;
@@ -66,7 +69,7 @@ namespace SharpWebRTC
             }
         }
 
-        public int GetReceiveLimit() => Mtu;
+        public int GetReceiveLimit() => MaxReceived;
 
         public int GetSendLimit() => Mtu;
 
