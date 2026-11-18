@@ -12,7 +12,7 @@ They take the sibling checkouts of [SharpMediaFoundationInterop](https://github.
 ## Shared
 What the apps share, so that each is of a few lines: `Shared` - and `App.xaml` and `Directory.Build.props`, of which a sample's project is one line.
 
-- `VideoCapture` - a camera or a screen, its frames BGRA; where the camera cannot be had (none, or another app's), the bunny of `bunny.mp4` instead
+- `VideoCapture` - a camera or a screen, its frames BGRA; shared with another app that holds it (Windows' Frame Server); where there is none, the bunny of `bunny.mp4` instead
 - `VideoEncoder`, `VideoSender` - frames encoded of H.264 or H.265, sent on a track (RFC 6184, RFC 7798)
 - `VideoReceiver` - a track's video received and decoded, shown of a `MediaControl` bound to its `Source`
 - `Microphone`, `Speaker`, `AudioSender`, `AudioReceiver` - sound of 8 kHz, of G.711

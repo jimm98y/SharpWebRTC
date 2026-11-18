@@ -38,7 +38,7 @@ namespace Samples
             }
             catch (Exception)
             {
-                // of no camera, or one another app holds: the bunny instead
+                // of no camera: the bunny instead
                 var player = new VideoReceiver();
                 player.Frame += (bgra, width, height) =>
                 {
