@@ -241,10 +241,22 @@ async function run() {
     check('losses of what SharpWebRTC sends, sent again of RTX', resent && after8.nacks > before8.nacks,
       `dropped ${report?.droppedOut}, sent again of RTX ${report?.rtxSent - rtxBefore}; the browser's NACKs ${after8.nacks - before8.nacks}` +
       (after8.again !== undefined ? `, retransmissions received ${after8.again - (before8.again || 0)}` : ''));
+
+    // 9. FEC of what SharpWebRTC receives: of RED and ULPFEC taken, of a lossy path of a longer round trip, the browser's
+    // FEC, and the packets it recovers
+    const fecTaken = /a=rtpmap:\d+ ulpfec\//.test(pc.remoteDescription.sdp);
+    const recoveredBefore = report?.fecRecovered || 0;
+    send({ type: 'fec', on: true });
+    const protectedByFec = await until(() => report?.fecRecovered > recoveredBefore, 15000);
+    send({ type: 'fec', on: false });
+    // Chrome and Edge send no ULPFEC of this path, though it is negotiated: of them, RED taken apart alone
+    check('FEC of what SharpWebRTC receives, RED and ULPFEC', fecTaken && report?.redReceived > 0 && (protectedByFec || report?.fecReceived === 0),
+      `taken ${fecTaken}; packets of RED ${report?.redReceived}, of FEC ${report?.fecReceived}` +
+      (report?.fecReceived === 0 ? ' (the browser sent none)' : `, recovered of FEC ${(report?.fecRecovered || 0) - recoveredBefore}`));
   } catch (e) {
     check('the scenarios ran', false, e.message);
   }
-  send({ type: 'result', ok: checks.length === 8 && checks.every(c => c.ok), checks, browser });
+  send({ type: 'result', ok: checks.length === 9 && checks.every(c => c.ok), checks, browser });
 }
 </script>
 </body>

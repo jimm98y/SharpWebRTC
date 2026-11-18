@@ -60,6 +60,8 @@ namespace SharpWebRTC.BrowserCheck
         // of the page's first video, while lossy: the packets dropped once each, and those of them that came again
         private readonly ConcurrentDictionary<(uint, ushort), bool> _dropped = new ConcurrentDictionary<(uint, ushort), bool>();
         private volatile bool _lossy;
+        // of the losses asked for: one packet in so many
+        private volatile int _lossOfEach = 20;
         // of what is sent back, while lossy: one packet in 20 lost the first time it goes
         private volatile bool _lossyOut;
         private readonly ConcurrentDictionary<ushort, bool> _droppedOut = new ConcurrentDictionary<ushort, bool>();
@@ -134,7 +136,7 @@ namespace SharpWebRTC.BrowserCheck
                     return false;
                 lock (_random)
                 {
-                    if (_random.Next(20) != 0)
+                    if (_random.Next(_lossOfEach) != 0)
                         return false;
                 }
                 return _dropped.TryAdd((ssrc, sequence), true);
@@ -221,6 +223,14 @@ namespace SharpWebRTC.BrowserCheck
                     _lossy = message.GetProperty("on").GetBoolean();
                     Console.WriteLine($"Lossy: {_lossy}");
                     break;
+                case "fec":
+                    // of the page's first video lossy, and of a round trip the page finds longer: its FEC
+                    _lossy = message.GetProperty("on").GetBoolean();
+                    _connection.ReportDelay = _lossy ? TimeSpan.FromMilliseconds(150) : TimeSpan.Zero;
+                    _connection.Nacking = !_lossy;
+                    _lossOfEach = _lossy ? 7 : 20;
+                    Console.WriteLine($"FEC asked for: {_lossy}");
+                    break;
                 case "lossy-out":
                     _lossyOut = message.GetProperty("on").GetBoolean();
                     Console.WriteLine($"Lossy of what is sent: {_lossyOut}");
@@ -301,6 +311,9 @@ namespace SharpWebRTC.BrowserCheck
                     outOfOrder = Volatile.Read(ref _outOfOrder),
                     droppedOut = _droppedOut.Count,
                     rtxSent = Volatile.Read(ref connection._rtxSent),
+                    redReceived = Volatile.Read(ref connection._redReceived),
+                    fecReceived = Volatile.Read(ref connection._fecReceived),
+                    fecRecovered = Volatile.Read(ref connection._fecRecovered),
                     tracks = connection.Tracks.Select(t => new
                     {
                         mid = t.Mid,

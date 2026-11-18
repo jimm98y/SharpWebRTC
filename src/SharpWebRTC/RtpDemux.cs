@@ -182,7 +182,7 @@ namespace SharpWebRTC
                     return null;
                 Bind(ssrc, track);
             }
-            return track.GetFormat(payloadType) != null || track.AptOf(payloadType) >= 0 ? track : null;
+            return track.GetFormat(payloadType) != null || track.AptOf(payloadType) >= 0 || track.IsFec(payloadType) ? track : null;
         }
 
         /// <summary>Of a source of retransmissions the peer signaled, the source it retransmits of.</summary>

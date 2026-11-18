@@ -115,6 +115,20 @@ namespace SharpWebRTC
         internal void SetRtx(IEnumerable<RtpFormat> formats)
             => Rtx = formats.Select(f => (f.PayloadType, PeerConnection.Apt(f), f)).Where(r => r.Item2 >= 0).ToArray();
 
+        // its formats of FEC as negotiated, of what it receives: RED (RFC 2198) and ULPFEC (RFC 5109), their payload types
+        internal RtpFormat[] Fec { get; private set; } = Array.Empty<RtpFormat>();
+        internal int RedPayloadType { get; private set; } = -1;
+        internal int UlpfecPayloadType { get; private set; } = -1;
+
+        internal void SetFec(IEnumerable<RtpFormat> formats)
+        {
+            Fec = formats.ToArray();
+            RedPayloadType = Fec.FirstOrDefault(f => string.Equals(f.Name, "red", StringComparison.OrdinalIgnoreCase))?.PayloadType ?? -1;
+            UlpfecPayloadType = Fec.FirstOrDefault(f => string.Equals(f.Name, "ulpfec", StringComparison.OrdinalIgnoreCase))?.PayloadType ?? -1;
+        }
+
+        internal bool IsFec(int payloadType) => payloadType == RedPayloadType || payloadType == UlpfecPayloadType;
+
         // of an RTX payload type, the one it retransmits of; -1 of none
         internal int AptOf(int payloadType)
         {
@@ -416,6 +430,20 @@ namespace SharpWebRTC
         private volatile ReorderBuffer[] _reorderList = Array.Empty<ReorderBuffer>();
         private Timer _reorderTimer;
         private Action<MediaTrack, byte[], int, DateTime> _deliver;
+        // of each source received of ULPFEC negotiated, its media packets kept for what FEC recovers; of audio of RED, the
+        // last sequence number of each source, of what its redundancy recovers; of _sync held
+        private readonly Dictionary<uint, UlpfecReceiver> _fecs = new Dictionary<uint, UlpfecReceiver>();
+        private readonly Dictionary<uint, ushort> _redLast = new Dictionary<uint, ushort>();
+        // of the tests and the browser check: the packets of RED received, those recovered of FEC and of RED's redundancy
+        internal int _redReceived;
+        internal int _fecReceived;
+        internal int _fecRecovered;
+        internal int _redRecovered;
+
+        // of the browser check: of a report's delay, of a round trip the peer finds longer, its FEC, as of a path of 150 ms;
+        // of no NACKs, the losses the reports tell of, that its FEC is of
+        internal TimeSpan ReportDelay { get; set; }
+        internal bool Nacking { get; set; } = true;
         private readonly List<MediaTrack> _tracks = new List<MediaTrack>();
         // the peer's candidates trickled before its offer was answered
         private readonly List<string> _pendingCandidates = new List<string>();
@@ -864,6 +892,7 @@ namespace SharpWebRTC
                     track.Mid = media.Mid;
                     track.Formats = a.Formats;
                     track.SetRtx(a.Rtx);
+                    track.SetFec(a.Fec);
                     track.CurrentDirection = a.Direction;
                     Negotiated(track, media);
                 }
@@ -968,6 +997,7 @@ namespace SharpWebRTC
             public MediaTrack Track;
             public List<RtpFormat> Formats;
             public List<RtpFormat> Rtx;
+            public List<RtpFormat> Fec;
             public MediaDirection Direction;
             // of the data channels: of no track
             public bool IsData;
@@ -1018,9 +1048,10 @@ namespace SharpWebRTC
                     }
                     if (match == null && Receives(offered))
                     {
-                        var accepted = formats.Where(f => Apt(f) < 0 && _options.AcceptFormat(media.Kind, f)).ToList();
+                        var accepted = formats.Where(f => IsCodec(f) && _options.AcceptFormat(media.Kind, f)).ToList();
+                        var fec = FecOf(media.Kind, formats, accepted);
                         if (accepted.Count > 0)
-                            match = new Answered { Media = media, Formats = accepted, Rtx = RtxOf(formats, accepted), Direction = MediaDirection.RecvOnly };
+                            match = new Answered { Media = media, Formats = accepted, Fec = fec, Rtx = RtxOf(formats, accepted.Concat(fec)), Direction = MediaDirection.RecvOnly };
                     }
                 }
                 if (match?.Track != null)
@@ -1035,11 +1066,14 @@ namespace SharpWebRTC
         private Answered Take(MediaTrack track, MediaDescription media, List<RtpFormat> offered, MediaDirection direction)
         {
             var formats = track.LocalFormats == null
-                ? offered.Where(f => Apt(f) < 0 && _options.AcceptFormat(media.Kind, f)).ToList()
-                : offered.Where(f => Apt(f) < 0 && track.LocalFormats.Any(local => IsSameCodec(local, f))).ToList();
+                ? offered.Where(f => IsCodec(f) && _options.AcceptFormat(media.Kind, f)).ToList()
+                : offered.Where(f => IsCodec(f) && track.LocalFormats.Any(local => IsSameCodec(local, f))).ToList();
             if (formats.Count == 0)
                 return null;
-            return new Answered { Media = media, Track = track, Formats = formats, Rtx = RtxOf(offered, formats), Direction = Intersect(track.Direction, direction) };
+            var answered = Intersect(track.Direction, direction);
+            // of FEC, of what it receives
+            var fec = Receives(answered) ? FecOf(media.Kind, offered, formats) : new List<RtpFormat>();
+            return new Answered { Media = media, Track = track, Formats = formats, Fec = fec, Rtx = RtxOf(offered, formats.Concat(fec)), Direction = answered };
         }
 
         // of the name, the clock rate and the channels; of H.264, of the packetization mode too (RFC 6184 8.1), which is
@@ -1059,8 +1093,29 @@ namespace SharpWebRTC
                 && int.TryParse(apt, NumberStyles.None, CultureInfo.InvariantCulture, out int value) ? value : -1;
 
         // of an offer's formats, those of RTX of the formats taken
-        private static List<RtpFormat> RtxOf(IEnumerable<RtpFormat> offered, List<RtpFormat> taken)
+        private static List<RtpFormat> RtxOf(IEnumerable<RtpFormat> offered, IEnumerable<RtpFormat> taken)
             => offered.Where(f => Apt(f) >= 0 && taken.Any(t => t.PayloadType == Apt(f))).ToList();
+
+        private static bool IsNamed(RtpFormat format, string name) => string.Equals(format.Name, name, StringComparison.OrdinalIgnoreCase);
+
+        // of an offer's formats, those of FEC this side receives of: of video, RED and ULPFEC both; of audio, RED of
+        // redundancy of the formats taken alone ("a=fmtp:<pt> 111/111", RFC 2198 5)
+        private static List<RtpFormat> FecOf(string kind, IEnumerable<RtpFormat> offered, List<RtpFormat> taken)
+        {
+            var red = offered.FirstOrDefault(f => IsNamed(f, "red"));
+            if (red == null || taken.Count == 0)
+                return new List<RtpFormat>();
+            if (kind == "video")
+            {
+                var ulpfec = offered.FirstOrDefault(f => IsNamed(f, "ulpfec"));
+                return ulpfec == null ? new List<RtpFormat>() : new List<RtpFormat> { red, ulpfec };
+            }
+            var blocks = (red.Parameters ?? "").Split('/');
+            return blocks.Length > 0 && blocks.All(b => int.TryParse(b, NumberStyles.None, CultureInfo.InvariantCulture, out int pt) && taken.Any(t => t.PayloadType == pt))
+                ? new List<RtpFormat> { red } : new List<RtpFormat>();
+        }
+
+        private static bool IsCodec(RtpFormat format) => Apt(format) < 0 && !IsNamed(format, "red") && !IsNamed(format, "ulpfec");
 
         private static string PacketizationMode(RtpFormat format) => format.GetParameters().TryGetValue("packetization-mode", out string mode) ? mode : "0";
 
@@ -1373,7 +1428,7 @@ namespace SharpWebRTC
                     throw new NotSupportedException("The answerer is ICE lite, and so is this offerer: neither would check a pair.");
 
                 // of each track offered, the media description of its mid, or of its place; what is left of it
-                var taken = new List<(MediaTrack Track, MediaDescription Media, List<RtpFormat> Formats, List<RtpFormat> Rtx, MediaDirection Direction)>();
+                var taken = new List<(MediaTrack Track, MediaDescription Media, List<RtpFormat> Formats, List<RtpFormat> Rtx, List<RtpFormat> Fec, MediaDirection Direction)>();
                 var lines = _offeredLines;
                 // of the data channels offered, the answer's media description of their mid, of none rejected
                 MediaDescription data = null;
@@ -1392,10 +1447,11 @@ namespace SharpWebRTC
                     var negotiated = media == null ? MediaDirection.Inactive : Intersect(track.Direction, Reverse(ParseDirection(media.GetDirection(remote))));
                     var formats = media == null || IsRejected(media) || negotiated == MediaDirection.Inactive
                         ? new List<RtpFormat>()
-                        : media.GetFormats().Where(f => track.Formats.Any(o => o.PayloadType == f.PayloadType) && Apt(f) < 0).ToList();
-                    // of the RTX offered, what the answer kept of the formats it took
-                    var rtx = media == null ? new List<RtpFormat>() : RtxOf(media.GetFormats().Where(f => track.Rtx.Any(o => o.PayloadType == f.PayloadType)), formats);
-                    taken.Add((track, media, formats, rtx, negotiated));
+                        : media.GetFormats().Where(f => track.Formats.Any(o => o.PayloadType == f.PayloadType) && IsCodec(f)).ToList();
+                    // of the FEC and RTX offered, what the answer kept of the formats it took
+                    var fec = media == null ? new List<RtpFormat>() : media.GetFormats().Where(f => track.Fec.Any(o => o.PayloadType == f.PayloadType)).ToList();
+                    var rtx = media == null ? new List<RtpFormat>() : RtxOf(media.GetFormats().Where(f => track.Rtx.Any(o => o.PayloadType == f.PayloadType)), formats.Concat(fec));
+                    taken.Add((track, media, formats, rtx, fec, negotiated));
                 }
                 if (first && taken.All(t => t.Formats.Count == 0) && data == null)
                     throw new NotSupportedException("The answer rejects every track.");
@@ -1404,7 +1460,7 @@ namespace SharpWebRTC
                 {
                     var receiving = new HashSet<MediaTrack>(_tracks.Where(t => t.IsReceiving));
                     var received = new List<(MediaTrack, MediaDescription)>();
-                    foreach (var (track, media, formats, rtx, negotiated) in taken)
+                    foreach (var (track, media, formats, rtx, fec, negotiated) in taken)
                     {
                         if (formats.Count == 0)
                         {
@@ -1416,6 +1472,7 @@ namespace SharpWebRTC
                         }
                         track.Formats = formats;
                         track.SetRtx(rtx);
+                        track.SetFec(fec);
                         track.CurrentDirection = negotiated;
                         Negotiated(track, media);
                         if (Receives(negotiated))
@@ -1481,7 +1538,8 @@ namespace SharpWebRTC
             public bool IsRejected;
             public IReadOnlyList<string> RejectedFormatIds;
             public IReadOnlyList<RtpFormat> Formats;
-            // its formats of RTX, after the others
+            // its formats of FEC and of RTX, after the others
+            public IReadOnlyList<RtpFormat> Fec;
             public IReadOnlyList<RtpFormat> Rtx;
             public Func<RtpFormat, IEnumerable<string>> Feedback;
             public string Setup;
@@ -1566,6 +1624,7 @@ namespace SharpWebRTC
                     Protocol = line.Protocol,
                     Mid = track.Mid,
                     Formats = track.Formats,
+                    Fec = track.Fec,
                     Rtx = track.Rtx.Select(r => r.Format).ToList(),
                     Feedback = format => track.LocalFormats != null && track.LocalFormats.Contains(format)
                         ? (format.Feedback.Count > 0 || track.Kind != "video" ? (IEnumerable<string>)format.Feedback : new[] { "nack", "nack pli", "ccm fir" }).Union(new[] { "transport-cc" })
@@ -1591,6 +1650,7 @@ namespace SharpWebRTC
                     Protocol = media.Protocol,
                     Mid = media.Mid,
                     Formats = a.Formats,
+                    Fec = a.Fec,
                     Rtx = a.Rtx,
                     Feedback = format => AnswerFeedback(format, a.Direction),
                     Setup = _isDtlsClient ? "active" : "passive",
@@ -1661,7 +1721,7 @@ namespace SharpWebRTC
         {
             bool sends = Sends(section.Direction);
             var media = new MediaDescription { Kind = section.Kind, Port = 9, Protocol = section.Protocol };
-            media.FormatIds.AddRange(section.IsData ? new[] { section.SctpMap ? SctpPort : DataChannelFormat } : section.Formats.Concat(section.Rtx ?? Array.Empty<RtpFormat>()).Select(f => f.PayloadType.ToString(CultureInfo.InvariantCulture)));
+            media.FormatIds.AddRange(section.IsData ? new[] { section.SctpMap ? SctpPort : DataChannelFormat } : section.Formats.Concat(section.Fec ?? Array.Empty<RtpFormat>()).Concat(section.Rtx ?? Array.Empty<RtpFormat>()).Select(f => f.PayloadType.ToString(CultureInfo.InvariantCulture)));
             media.Lines.Add(new SdpLine('c', "IN IP4 0.0.0.0"));
             if (!section.IsData)
                 media.Lines.Add(SdpLine.Attribute("rtcp", "9 IN IP4 0.0.0.0"));
@@ -1704,6 +1764,14 @@ namespace SharpWebRTC
                 media.Lines.Add(SdpLine.Attribute("rtpmap", $"{id} {format.Name}/{format.ClockRate.ToString(CultureInfo.InvariantCulture)}{channels}"));
                 foreach (string type in section.Feedback(format))
                     media.Lines.Add(SdpLine.Attribute("rtcp-fb", id + " " + type));
+                if (!string.IsNullOrEmpty(format.Parameters))
+                    media.Lines.Add(SdpLine.Attribute("fmtp", id + " " + format.Parameters));
+            }
+            foreach (var format in section.Fec ?? Array.Empty<RtpFormat>())
+            {
+                string id = format.PayloadType.ToString(CultureInfo.InvariantCulture);
+                string channels = format.Channels > 1 ? "/" + format.Channels.ToString(CultureInfo.InvariantCulture) : "";
+                media.Lines.Add(SdpLine.Attribute("rtpmap", $"{id} {format.Name}/{format.ClockRate.ToString(CultureInfo.InvariantCulture)}{channels}"));
                 if (!string.IsNullOrEmpty(format.Parameters))
                     media.Lines.Add(SdpLine.Attribute("fmtp", id + " " + format.Parameters));
             }
@@ -1954,48 +2022,158 @@ namespace SharpWebRTC
                     payloadType = apt;
                 }
 
-                // of the connection's own, of each packet: of no allocation
-                var packet = (Interlocked.Exchange(ref _rtpPacket, null) ?? new RtpPacketEventArgs()).Set(track, track.GetFormat(payloadType), buffer, length, arrival);
-                ReorderBuffer reordered = null;
-                lock (_sync)
+                // of RED (RFC 2198): the packet of its primary block, undone in place; of a primary block of ULPFEC, the packet
+                // it recovers, if one; of a redundant block of audio, the packet before it, if it is missing
+                if (payloadType == track.RedPayloadType)
                 {
-                    if (!_statistics.TryGetValue(packet.Ssrc, out var statistics))
+                    Interlocked.Increment(ref _redReceived);
+                    int at = HeaderLength(buffer, length);
+                    int end = (buffer[0] & 0x20) != 0 ? length - buffer[length - 1] : length;
+                    if (at >= end || !Red.Parse(buffer.AsSpan(at, end - at), out int primaryType, out int primaryOffset, out int primaryLength,
+                        out int redundantType, out int redundantTimestampOffset, out int redundantOffset, out int redundantLength))
+                        return;
+                    if (primaryType == track.UlpfecPayloadType)
                     {
-                        // of a peer that sends of ever more sources, the rest dropped: each is of state kept for good
-                        if (_statistics.Count >= RtpDemux.MaxBindings)
-                        {
-                            _rtpPacket = packet;
-                            return;
-                        }
-                        statistics = new ReceptionStatistics();
-                        _statistics[packet.Ssrc] = statistics;
-                        lock (track._ssrcs)
-                            track._ssrcs.Add(packet.Ssrc);
-                        // of video of NACK negotiated, its losses asked for again (RFC 4585 6.2.1)
-                        if (track.Kind == "video" && packet.Format.Feedback.Contains("nack"))
-                            _nacks[packet.Ssrc] = new NackGenerator(packet.Ssrc);
-                        if (_options.ReorderDelay > TimeSpan.Zero)
-                        {
-                            var reorder = new ReorderBuffer(ReorderBuffer.Ticks(_options.ReorderDelay), _deliver ??= Deliver);
-                            _reorders[packet.Ssrc] = reorder;
-                            _reorderList = _reorderList.Concat(new[] { reorder }).ToArray();
-                        }
+                        Interlocked.Increment(ref _fecReceived);
+                        OnFec(track, buffer, length, buffer.AsSpan(at + primaryOffset, primaryLength), arrival);
+                        return;
                     }
-                    statistics.RecordPacket(packet.SequenceNumber, packet.Timestamp, packet.Format.ClockRate);
-                    if (_nacks.TryGetValue(packet.Ssrc, out var nacks))
-                        nacks.Received(packet.SequenceNumber);
-                    _reorders.TryGetValue(packet.Ssrc, out reordered);
+                    if (redundantLength >= 0 && track.Kind == "audio")
+                        OnRedundancy(track, buffer, at, buffer.AsSpan(at + redundantOffset, redundantLength), redundantType, redundantTimestampOffset, arrival);
+                    Buffer.BlockCopy(buffer, at + primaryOffset, buffer, at, primaryLength);
+                    buffer[0] &= 0xDF;
+                    buffer[1] = (byte)((buffer[1] & 0x80) | primaryType);
+                    length = at + primaryLength;
+                    payloadType = primaryType;
                 }
-                if (reordered != null)
-                {
-                    // in order, of its own copy of what is held
-                    _rtpPacket = packet;
-                    reordered.Insert(track, packet.SequenceNumber, buffer, length, arrival, System.Diagnostics.Stopwatch.GetTimestamp());
+                if (track.GetFormat(payloadType) == null)
                     return;
-                }
-                RtpPacketReceived?.Invoke(this, packet);
-                _rtpPacket = packet;
+                OnMedia(track, buffer, length, arrival, deliver: true);
             }
+        }
+
+        // of an RTP packet, the bytes of its header: of its CSRCs and its extensions
+        private static int HeaderLength(byte[] buffer, int length)
+        {
+            int at = 12 + 4 * (buffer[0] & 0x0F);
+            if ((buffer[0] & 0x10) != 0 && length >= at + 4)
+                at += 4 + 4 * BinaryPrimitives.ReadUInt16BigEndian(buffer.AsSpan(at + 2));
+            return Math.Min(at, length);
+        }
+
+        // of a packet of FEC: its sequence number taken - of the source's statistics, NACKs and order - and the packet it
+        // recovers, if one, handed up as one received
+        private void OnFec(MediaTrack track, byte[] buffer, int length, ReadOnlySpan<byte> fec, DateTime arrival)
+        {
+            uint ssrc = BinaryPrimitives.ReadUInt32BigEndian(buffer.AsSpan(8));
+            UlpfecReceiver receiver;
+            lock (_sync)
+                _fecs.TryGetValue(ssrc, out receiver);
+            byte[] recovered = null;
+            int recoveredLength = 0;
+            if (receiver != null)
+            {
+                recovered = ArrayPool<byte>.Shared.Rent(1500);
+                recoveredLength = receiver.Recover(fec, ssrc, recovered);
+            }
+            try
+            {
+                OnMedia(track, buffer, length, arrival, deliver: false);
+                if (recoveredLength > 0 && track.GetFormat(recovered[1] & 0x7F) != null)
+                {
+                    Interlocked.Increment(ref _fecRecovered);
+                    OnMedia(track, recovered, recoveredLength, arrival, deliver: true, kept: true);
+                }
+            }
+            finally
+            {
+                if (recovered != null)
+                    ArrayPool<byte>.Shared.Return(recovered);
+            }
+        }
+
+        // of a RED packet of audio of a redundant block: of the packet before it missing - one lost of the last arrived - that
+        // packet, of the block, of the header of this one, its sequence number one less and its timestamp the block's
+        private void OnRedundancy(MediaTrack track, byte[] buffer, int headerLength, ReadOnlySpan<byte> block, int payloadType, int timestampOffset, DateTime arrival)
+        {
+            uint ssrc = BinaryPrimitives.ReadUInt32BigEndian(buffer.AsSpan(8));
+            ushort sequence = BinaryPrimitives.ReadUInt16BigEndian(buffer.AsSpan(2));
+            bool missing;
+            lock (_sync)
+                missing = _redLast.TryGetValue(ssrc, out ushort last) && (ushort)(sequence - last) == 2;
+            if (!missing || track.GetFormat(payloadType) == null || block.Length == 0)
+                return;
+            byte[] recovered = ArrayPool<byte>.Shared.Rent(headerLength + block.Length);
+            try
+            {
+                Buffer.BlockCopy(buffer, 0, recovered, 0, headerLength);
+                recovered[0] &= 0xDF;
+                recovered[1] = (byte)payloadType;
+                BinaryPrimitives.WriteUInt16BigEndian(recovered.AsSpan(2), unchecked((ushort)(sequence - 1)));
+                BinaryPrimitives.WriteUInt32BigEndian(recovered.AsSpan(4), unchecked(BinaryPrimitives.ReadUInt32BigEndian(buffer.AsSpan(4)) - (uint)timestampOffset));
+                block.CopyTo(recovered.AsSpan(headerLength));
+                Interlocked.Increment(ref _redRecovered);
+                OnMedia(track, recovered, headerLength + block.Length, arrival, deliver: true);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(recovered);
+            }
+        }
+
+        // of a media packet of a track, at the start of the buffer: its statistics, NACKs, FEC store, order and event; of one
+        // not to be handed up - of FEC, of a sequence number of the source - its sequence number taken alone; of one kept, of
+        // FEC's own recovery, not kept again
+        private void OnMedia(MediaTrack track, byte[] buffer, int length, DateTime arrival, bool deliver, bool kept = false)
+        {
+            uint ssrc = BinaryPrimitives.ReadUInt32BigEndian(buffer.AsSpan(8));
+            ushort sequence = BinaryPrimitives.ReadUInt16BigEndian(buffer.AsSpan(2));
+            uint timestamp = BinaryPrimitives.ReadUInt32BigEndian(buffer.AsSpan(4));
+            var format = deliver ? track.GetFormat(buffer[1] & 0x7F) : null;
+            int clockRate = format?.ClockRate ?? (track.Formats.Count > 0 ? track.Formats[0].ClockRate : 90000);
+            ReorderBuffer reordered = null;
+            UlpfecReceiver fec = null;
+            lock (_sync)
+            {
+                if (!_statistics.TryGetValue(ssrc, out var statistics))
+                {
+                    // of a peer that sends of ever more sources, the rest dropped: each is of state kept for good
+                    if (_statistics.Count >= RtpDemux.MaxBindings)
+                        return;
+                    statistics = new ReceptionStatistics();
+                    _statistics[ssrc] = statistics;
+                    lock (track._ssrcs)
+                        track._ssrcs.Add(ssrc);
+                    // of video of NACK negotiated, its losses asked for again (RFC 4585 6.2.1)
+                    if (track.Kind == "video" && track.Formats.Any(f => f.Feedback.Contains("nack")))
+                        _nacks[ssrc] = new NackGenerator(ssrc);
+                    if (track.UlpfecPayloadType >= 0)
+                        _fecs[ssrc] = new UlpfecReceiver();
+                    if (_options.ReorderDelay > TimeSpan.Zero)
+                    {
+                        var reorder = new ReorderBuffer(ReorderBuffer.Ticks(_options.ReorderDelay), _deliver ??= Deliver);
+                        _reorders[ssrc] = reorder;
+                        _reorderList = _reorderList.Concat(new[] { reorder }).ToArray();
+                    }
+                }
+                statistics.RecordPacket(sequence, timestamp, clockRate);
+                if (_nacks.TryGetValue(ssrc, out var nacks))
+                    nacks.Received(sequence);
+                if (deliver && !kept)
+                    _fecs.TryGetValue(ssrc, out fec);
+                if (track.RedPayloadType >= 0 && track.Kind == "audio")
+                    _redLast[ssrc] = sequence;
+                _reorders.TryGetValue(ssrc, out reordered);
+            }
+            fec?.Add(sequence, buffer.AsSpan(0, length));
+            if (reordered != null)
+            {
+                // in order, of its own copy of what is held
+                reordered.Insert(track, sequence, deliver ? buffer : null, length, arrival, System.Diagnostics.Stopwatch.GetTimestamp());
+                return;
+            }
+            if (deliver)
+                Deliver(track, buffer, length, arrival);
         }
 
         // of the tracks that send: a NACK answered of the packets kept, a PLI or FIR told of (RFC 4585 6.2.1, 6.3.1; RFC 5104 4.3.1)
@@ -2365,6 +2543,8 @@ namespace SharpWebRTC
                                 sending.Add(track);
                         }
                     }
+                    if (ReportDelay > TimeSpan.Zero)
+                        Thread.Sleep(ReportDelay);
 
                     // a report and its CNAME end to end, as a compound packet is, of the stack: a sender report of all its blocks at most
                     Span<byte> packet = stackalloc byte[RTCPUtilities.GetSenderReportLength(RTCPUtilities.MaxReportBlocks) + RTCPUtilities.GetSourceDescriptionLength(_cname)];
@@ -2429,7 +2609,7 @@ namespace SharpWebRTC
                 long now = TransportFeedback.NowMicroseconds();
                 lock (_sync)
                 {
-                    foreach (var nacks in _nacks.Values)
+                    foreach (var nacks in Nacking ? _nacks.Values : (IEnumerable<NackGenerator>)Array.Empty<NackGenerator>())
                     {
                         int length = nacks.Write(packet.Slice(8), _ssrc, now);
                         if (length > 0)
@@ -2491,6 +2671,11 @@ namespace SharpWebRTC
             _pacer?.Dispose();
             foreach (var reorder in _reorderList)
                 reorder.Dispose();
+            lock (_sync)
+            {
+                foreach (var fec in _fecs.Values)
+                    fec.Dispose();
+            }
             try
             {
                 SendGoodbyes();

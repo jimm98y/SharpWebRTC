@@ -61,7 +61,10 @@ namespace SharpWebRTC
         /// <summary>The packets held, of a gap before them.</summary>
         public int Held { get { lock (_buffers) return _held; } }
 
-        /// <summary>A packet received, of its sequence number: handed up now, of no gap before it, or held.</summary>
+        /// <summary>
+        /// A packet received, of its sequence number: handed up now, of no gap before it, or held. Of a packet of null - of a
+        /// sequence number of the source a FEC packet took - nothing handed up of it, but no gap either.
+        /// </summary>
         public void Insert(MediaTrack track, ushort sequence, byte[] packet, int length, DateTime arrival, long now)
         {
             lock (_buffers)
@@ -79,7 +82,8 @@ namespace SharpWebRTC
                     _next++;
                     if (unwrapped > _highest)
                         _highest = unwrapped;
-                    _deliver(track, packet, length, arrival);
+                    if (packet != null)
+                        _deliver(track, packet, length, arrival);
                     return;
                 }
                 if (unwrapped - _next >= Window)
@@ -92,8 +96,12 @@ namespace SharpWebRTC
                 int slot = (int)(unwrapped % Window);
                 if (_sequences[slot] == unwrapped)
                     return;
-                byte[] copy = ArrayPool<byte>.Shared.Rent(length);
-                Buffer.BlockCopy(packet, 0, copy, 0, length);
+                byte[] copy = null;
+                if (packet != null)
+                {
+                    copy = ArrayPool<byte>.Shared.Rent(length);
+                    Buffer.BlockCopy(packet, 0, copy, 0, length);
+                }
                 _buffers[slot] = copy;
                 _lengths[slot] = length;
                 _sequences[slot] = unwrapped;
@@ -155,6 +163,8 @@ namespace SharpWebRTC
             _tracks[slot] = null;
             _sequences[slot] = -1;
             _held--;
+            if (buffer == null)
+                return;
             try
             {
                 _deliver(track, buffer, _lengths[slot], _arrivals[slot]);
