@@ -3044,8 +3044,11 @@ namespace SharpWebRTC
                 long now = TransportFeedback.NowMicroseconds();
                 lock (_sync)
                 {
-                    foreach (var nacks in Nacking ? _nacks.Values : (IEnumerable<NackGenerator>)Array.Empty<NackGenerator>())
+                    // of the dictionary's own enumerator: of no allocation each 50 ms
+                    foreach (var nacks in _nacks.Values)
                     {
+                        if (!Nacking)
+                            break;
                         int length = nacks.Write(packet.Slice(8), _ssrc, now);
                         if (length > 0)
                             SendRtcp(packet.Slice(0, 8 + length));
