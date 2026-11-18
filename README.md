@@ -67,3 +67,6 @@ connection.AddRemoteCandidate(candidate);
 // once connected, each payload of its RTP timestamp, its marker and its payload type
 connection.SendRtp(video, payload, timestamp, marker, 102);
 ```
+
+## Samples
+WPF apps of the scenarios of [webrtc.github.io/samples](https://webrtc.github.io/samples/), one of each, in [samples](samples/README.md).

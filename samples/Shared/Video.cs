@@ -102,6 +102,9 @@ namespace Samples
 
         public uint Fps { get; set; } = 30;
 
+        /// <summary>Temporal layers, of scalable video coding: 0 or 1 for none.</summary>
+        public uint TemporalLayers { get; set; }
+
         /// <summary>Of each access unit encoded, Annex B, before <see cref="Encoded"/>: changed in place, of its length.</summary>
         public Action<byte[], int> Transform { get; set; }
 
@@ -140,7 +143,7 @@ namespace Samples
             Dispose();
             _restart = false;
             (_width, _height, _codec) = (width, height, Codec);
-            _encoder = MediaCodecs.CreateVideoEncoder(_codec, new VideoEncoderOptions { Width = (uint)width & ~15u, Height = (uint)height & ~15u, FpsNom = Fps, FpsDenom = 1, Bitrate = _bitrate, RateControl = RateControlMode.ConstantBitrate, KeyFrameInterval = Fps * 2, LowLatency = true });
+            _encoder = MediaCodecs.CreateVideoEncoder(_codec, new VideoEncoderOptions { Width = (uint)width & ~15u, Height = (uint)height & ~15u, FpsNom = Fps, FpsDenom = 1, Bitrate = _bitrate, RateControl = RateControlMode.ConstantBitrate, KeyFrameInterval = Fps * 2, LowLatency = true, TemporalLayers = TemporalLayers });
             _encoder.Initialize();
             _converter = MediaCodecs.CreateColorConverter(MediaFormats.RGB32, MediaFormats.NV12, new ColorConverterOptions { Width = _encoder.Width, Height = _encoder.Height, TopDown = true });
             _converter.Initialize();
@@ -211,6 +214,9 @@ namespace Samples
         /// <summary>Of each access unit received, Annex B, of its length and RTP timestamp.</summary>
         public event Action<byte[], int, uint> Received;
 
+        /// <summary>Of each access unit received, Annex B, whether to decode it: false drops it.</summary>
+        public Func<byte[], int, bool> Filter { get; set; }
+
         /// <summary>The frames decoded.</summary>
         public long FramesDecoded { get; private set; }
 
@@ -232,6 +238,8 @@ namespace Samples
         {
             Transform?.Invoke(au, length);
             Received?.Invoke(au, length, timestamp);
+            if (Filter != null && !Filter(au, length))
+                return true;
             try
             {
                 if (H26x.TryGetSize(au.AsSpan(0, length), h265, out uint width, out uint height) && (width != _width || height != _height || _decoder == null))
