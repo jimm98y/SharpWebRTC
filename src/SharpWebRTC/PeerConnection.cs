@@ -279,6 +279,34 @@ namespace SharpWebRTC
 
         internal RtpSender Sender { get; }
 
+        // of simulcast sent (RFC 8853), its layers: the first of its own source, the rest each of one of theirs; of each, the
+        // extensions of its packets - its RID - and of its retransmissions - of the repaired RID - and whether the peer takes it
+        internal SendLayer[] SendLayers { get; set; } = Array.Empty<SendLayer>();
+
+        // its sources that send: of each layer, else its own
+        internal int SenderCount => SendLayers.Length > 0 ? SendLayers.Length : (Sender != null ? 1 : 0);
+
+        internal RtpSender SenderAt(int index) => SendLayers.Length > 0 ? SendLayers[index].Sender : Sender;
+
+        // whether a source of its own is the one given, of its packets or its retransmissions
+        internal bool UsesSsrc(uint ssrc)
+        {
+            for (int i = 0; i < SenderCount; i++)
+            {
+                // of a layer's source not made yet, none
+                var sender = SenderAt(i);
+                if (sender != null && (sender.Ssrc == ssrc || sender.RtxSsrc == ssrc))
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>Of simulcast sent, the RIDs of its layers; of those the peer takes, <see cref="IsLayerSending"/>.</summary>
+        public IReadOnlyList<string> SendRids => SendLayers.Select(l => l.Rid).ToList();
+
+        /// <summary>Of simulcast sent, whether the peer's description took the layer of the RID.</summary>
+        public bool IsLayerSending(string rid) => SendLayers.Any(l => l.Rid == rid && l.Active);
+
         // when a key frame was last asked of it, of the Stopwatch's ticks
         internal long KeyFrameRequestedAt;
 
@@ -308,6 +336,16 @@ namespace SharpWebRTC
         }
 
         public override string ToString() => $"{Kind} {Mid}: {string.Join(", ", Formats)}";
+    }
+
+    // of a track of simulcast sent, a layer of it
+    internal sealed class SendLayer
+    {
+        public string Rid;
+        public RtpSender Sender;
+        public volatile RtpExtensions Extensions = RtpExtensions.None;
+        public volatile RtpExtensions RtxExtensions = RtpExtensions.None;
+        public volatile bool Active;
     }
 
     /// <summary>
@@ -739,6 +777,19 @@ namespace SharpWebRTC
             foreach (var (id, uri) in RtpExtensions.Answered(media))
                 _extensionIds[uri] = id;
             track.Extensions = RtpExtensions.Of(media, track.Mid);
+            // of simulcast sent: the layers the peer's description takes (RFC 8853 5.3), of "a=simulcast:recv"; of none, the
+            // first alone, as one stream
+            if (track.SendLayers.Length > 0)
+            {
+                var taken = SimulcastOf(media, "recv");
+                for (int i = 0; i < track.SendLayers.Length; i++)
+                {
+                    var layer = track.SendLayers[i];
+                    layer.Extensions = RtpExtensions.Of(media, track.Mid, taken.Count > 0 ? layer.Rid : null);
+                    layer.RtxExtensions = RtpExtensions.Of(media, track.Mid, taken.Count > 0 ? layer.Rid : null, repaired: true);
+                    layer.Active = taken.Count > 0 ? taken.Contains(layer.Rid) : i == 0;
+                }
+            }
         }
 
         // the media descriptions of the session, of the last negotiation; of the offer under way, those it offers
@@ -1035,8 +1086,12 @@ namespace SharpWebRTC
         private void OnStopping(MediaTrack track)
         {
             // its BYE (RFC 3550 6.6), of a source that sent
-            if (track.Sender != null && track.Sender.HasSent)
-                SendRtcp(RTCPUtilities.CreateCompoundPacket(RTCPUtilities.CreateReceiverReport(new ReceiverReport { SSRC = track.Sender.Ssrc }), RTCPUtilities.CreateGoodbye(track.Sender.Ssrc)));
+            for (int i = 0; i < track.SenderCount; i++)
+            {
+                var sender = track.SenderAt(i);
+                if (sender.HasSent)
+                    SendRtcp(RTCPUtilities.CreateCompoundPacket(RTCPUtilities.CreateReceiverReport(new ReceiverReport { SSRC = sender.Ssrc }), RTCPUtilities.CreateGoodbye(sender.Ssrc)));
+            }
             NeedNegotiation();
         }
 
@@ -1152,17 +1207,17 @@ namespace SharpWebRTC
 
         // of a media description of the peer's of simulcast it sends (RFC 8853 5.2): its RIDs of "a=simulcast:send", each of
         // an "a=rid:<rid> send", the first of each alternative, those paused too; else none
-        private static List<string> SimulcastOf(MediaDescription media)
+        private static List<string> SimulcastOf(MediaDescription media, string direction = "send")
         {
             string simulcast = media.GetAttribute("simulcast");
             var rids = new List<string>();
             if (simulcast == null)
                 return rids;
             string[] parts = simulcast.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
-            int send = Array.IndexOf(parts, "send");
+            int send = Array.IndexOf(parts, direction);
             if (send < 0 || send + 1 >= parts.Length)
                 return rids;
-            var declared = new HashSet<string>(media.GetAttributes("rid").Select(r => r?.Split(' ')).Where(r => r != null && r.Length >= 2 && r[1] == "send").Select(r => r[0]));
+            var declared = new HashSet<string>(media.GetAttributes("rid").Select(r => r?.Split(' ')).Where(r => r != null && r.Length >= 2 && r[1] == direction).Select(r => r[0]));
             foreach (string alternatives in parts[send + 1].Split(';'))
             {
                 string rid = alternatives.Split(',')[0].TrimStart('~');
@@ -1286,8 +1341,20 @@ namespace SharpWebRTC
         /// offer's and its own. Of video, of no feedback given, "nack", "nack pli" and "ccm fir" are offered of each format.
         /// Once the first offer and answer are done, a negotiation is needed of it: <see cref="NegotiationNeeded"/>.
         /// </summary>
-        public MediaTrack AddTrack(string kind, MediaDirection direction, params RtpFormat[] formats)
+        public MediaTrack AddTrack(string kind, MediaDirection direction, params RtpFormat[] formats) => AddTrack(kind, direction, null, formats);
+
+        /// <summary>
+        /// A track of video of simulcast (RFC 8853): of the RIDs of its layers, of 1 to 16 letters and digits each, in the
+        /// order of the offer - "a=rid:&lt;rid&gt; send", "a=simulcast:send" - each layer of a source of its own, its packets of
+        /// its RID, sent of <see cref="SendRtp(MediaTrack, string, ReadOnlySpan{byte}, uint, bool, int)"/>. Of a peer that
+        /// takes no simulcast, as a browser that receives does not, the first layer alone is sent, as one stream. Else as
+        /// <see cref="AddTrack(string, MediaDirection, RtpFormat[])"/>.
+        /// </summary>
+        public MediaTrack AddTrack(string kind, MediaDirection direction, string[] rids, params RtpFormat[] formats)
         {
+            if (rids != null && (kind != "video" || rids.Length == 0 || rids.Length > 8 || rids.Distinct().Count() != rids.Length
+                || rids.Any(r => string.IsNullOrEmpty(r) || r.Length > 16 || !r.All(char.IsLetterOrDigit))))
+                throw new ArgumentException("The RIDs of a track of video of simulcast are 1 to 8, distinct, each of 1 to 16 letters and digits.", nameof(rids));
             if (_closed)
                 throw new ObjectDisposedException(nameof(PeerConnection));
             if (kind != "audio" && kind != "video")
@@ -1325,8 +1392,13 @@ namespace SharpWebRTC
                     }
                     track.SetRtx(rtx);
                 }
+                // of simulcast, a source of each layer, the first the track's
+                if (rids != null)
+                    track.SendLayers = rids.Select((rid, i) => new SendLayer { Rid = rid, Sender = i == 0 ? track.Sender : null, Active = i == 0 }).ToArray();
                 Own(track);
                 _tracks.Add(track);
+                foreach (var layer in track.SendLayers)
+                    layer.Sender ??= NewSender();
             }
             NeedNegotiation();
             return track;
@@ -1343,7 +1415,7 @@ namespace SharpWebRTC
                     rng.GetBytes(random);
                 ssrc = BinaryPrimitives.ReadUInt32LittleEndian(random);
             }
-            while (ssrc == 0 || ssrc == _ssrc || _tracks.Any(t => t.LocalSsrc == ssrc || t.Sender?.RtxSsrc == ssrc));
+            while (ssrc == 0 || ssrc == _ssrc || _tracks.Any(t => t.UsesSsrc(ssrc) || t.SendLayers.Any(l => l.Sender?.Ssrc == ssrc || l.Sender?.RtxSsrc == ssrc)));
             uint rtxSsrc;
             byte[] rtxRandom = new byte[6];
             do
@@ -1352,7 +1424,7 @@ namespace SharpWebRTC
                     rng.GetBytes(rtxRandom);
                 rtxSsrc = BinaryPrimitives.ReadUInt32LittleEndian(rtxRandom);
             }
-            while (rtxSsrc == 0 || rtxSsrc == ssrc || rtxSsrc == _ssrc || _tracks.Any(t => t.LocalSsrc == rtxSsrc || t.Sender?.RtxSsrc == rtxSsrc));
+            while (rtxSsrc == 0 || rtxSsrc == ssrc || rtxSsrc == _ssrc || _tracks.Any(t => t.UsesSsrc(rtxSsrc) || t.SendLayers.Any(l => l.Sender?.Ssrc == rtxSsrc || l.Sender?.RtxSsrc == rtxSsrc)));
             return new RtpSender(ssrc, BinaryPrimitives.ReadUInt16LittleEndian(random.AsSpan(4)), _options.RetransmissionHistory, _options.MaxRetransmissionsPerSecond,
                 rtxSsrc, BinaryPrimitives.ReadUInt16LittleEndian(rtxRandom.AsSpan(4)));
         }
@@ -1652,8 +1724,9 @@ namespace SharpWebRTC
             // its formats of FEC and of RTX, after the others
             public IReadOnlyList<RtpFormat> Fec;
             public IReadOnlyList<RtpFormat> Rtx;
-            // of simulcast received, the RIDs of its layers
+            // of simulcast received, the RIDs of its layers; of simulcast sent, those of its layers it offers or the answer takes
             public IReadOnlyList<string> Rids;
+            public IReadOnlyList<string> SendRids;
             public Func<RtpFormat, IEnumerable<string>> Feedback;
             public string Setup;
             public MediaDirection Direction;
@@ -1744,6 +1817,7 @@ namespace SharpWebRTC
                     Setup = "actpass",
                     Direction = direction,
                     Extensions = RtpExtensions.Offered(_extensionIds, track.Kind),
+                    SendRids = Sends(direction) && track.SendLayers.Length > 0 ? track.SendLayers.Select(l => l.Rid).ToList() : null,
                     Track = track,
                 };
             }).ToList();
@@ -1765,6 +1839,9 @@ namespace SharpWebRTC
                     Fec = a.Fec,
                     Rtx = a.Rtx,
                     Rids = a.Rids,
+                    // of an offer of simulcast it receives, of the layers of this track's it takes
+                    SendRids = a.Track != null && Sends(a.Direction) && SimulcastOf(media, "recv").Count > 0
+                        ? a.Track.SendLayers.Where(l => l.Active).Select(l => l.Rid).ToList() : null,
                     Feedback = format => AnswerFeedback(format, a.Direction),
                     Setup = _isDtlsClient ? "active" : "passive",
                     Direction = a.Direction,
@@ -1880,6 +1957,14 @@ namespace SharpWebRTC
                     media.Lines.Add(SdpLine.Attribute("rid", rid + " recv"));
                 media.Lines.Add(SdpLine.Attribute("simulcast", "recv " + string.Join(";", section.Rids)));
             }
+            bool simulcast = section.SendRids != null && section.SendRids.Count > 0;
+            if (simulcast)
+            {
+                // of simulcast sent: of each layer, its RID, and the layers; its sources of their RIDs alone, as browsers have them
+                foreach (string rid in section.SendRids)
+                    media.Lines.Add(SdpLine.Attribute("rid", rid + " send"));
+                media.Lines.Add(SdpLine.Attribute("simulcast", "send " + string.Join(";", section.SendRids)));
+            }
 
             foreach (var format in section.Formats)
             {
@@ -1906,7 +1991,7 @@ namespace SharpWebRTC
                 media.Lines.Add(SdpLine.Attribute("fmtp", id + " " + format.Parameters));
             }
 
-            if (sends)
+            if (sends && !simulcast)
             {
                 // its source, and the stream and track it is of (RFC 5576, RFC 8830)
                 string ssrc = section.Track.LocalSsrc.ToString(CultureInfo.InvariantCulture);
@@ -2330,10 +2415,9 @@ namespace SharpWebRTC
             uint now = (uint)((ulong)((arrival - NtpEpoch).TotalSeconds * 65536.0) & 0xFFFFFFFF);
             foreach (var (_, block) in blocks)
             {
-                var track = SendingTrackOf(block.SSRC);
+                var track = SendingTrackOf(block.SSRC, out var sender);
                 if (track == null)
                     continue;
-                var sender = track.Sender;
                 lock (sender)
                 {
                     sender.RemoteReport = block;
@@ -2389,14 +2473,17 @@ namespace SharpWebRTC
                         LastPacketReceived = c.Packets > 0 ? c.LastArrival : (DateTime?)null,
                     });
                 }
-                sending.AddRange(_tracks.Where(t => t.Sender != null && t.Sender.HasSent));
+                sending.AddRange(_tracks.Where(t => t.Sender != null));
             }
             stats.Inbound = inbound;
 
             var outbound = new List<OutboundRtpStats>();
             foreach (var track in sending)
+            for (int s = 0; s < track.SenderCount; s++)
             {
-                var sender = track.Sender;
+                var sender = track.SenderAt(s);
+                if (!sender.HasSent)
+                    continue;
                 lock (sender)
                 {
                     var report = sender.RemoteReport;
@@ -2404,6 +2491,7 @@ namespace SharpWebRTC
                     outbound.Add(new OutboundRtpStats
                     {
                         Track = track,
+                        Rid = track.SendLayers.Length > 0 ? track.SendLayers[s].Rid : null,
                         Ssrc = sender.Ssrc,
                         RtxSsrc = sender.RtxSsrc,
                         PacketsSent = sender.PacketCount,
@@ -2479,23 +2567,23 @@ namespace SharpWebRTC
                 else if (type == PacketType.TransportFeedback && format == 1)
                 {
                     // a generic NACK: of each entry, a packet's sequence number, and a bit of each of the 16 after it
-                    var track = SendingTrackOf(mediaSsrc);
+                    var track = SendingTrackOf(mediaSsrc, out var source);
                     if (track == null)
                         continue;
-                    Interlocked.Increment(ref track.Sender.NacksReceived);
+                    Interlocked.Increment(ref source.NacksReceived);
                     // of a packet's NACK, the first of its sequence numbers alone: more is not a lossy path's
                     int asked = 0;
                     for (int entry = at + 12; entry + 4 <= at + size && asked < MaxNackedPerPacket; entry += 4)
                     {
                         ushort sequence = BinaryPrimitives.ReadUInt16BigEndian(buffer.AsSpan(entry));
                         ushort following = BinaryPrimitives.ReadUInt16BigEndian(buffer.AsSpan(entry + 2));
-                        Retransmit(track, sequence);
+                        Retransmit(track, source, sequence);
                         asked++;
                         for (int bit = 0; bit < 16 && asked < MaxNackedPerPacket; bit++)
                         {
                             if ((following & (1 << bit)) != 0)
                             {
-                                Retransmit(track, unchecked((ushort)(sequence + bit + 1)));
+                                Retransmit(track, source, unchecked((ushort)(sequence + bit + 1)));
                                 asked++;
                             }
                         }
@@ -2596,28 +2684,36 @@ namespace SharpWebRTC
             BitrateEstimateChanged?.Invoke(this, estimate);
         }
 
-        private MediaTrack SendingTrackOf(uint ssrc)
+        private MediaTrack SendingTrackOf(uint ssrc) => SendingTrackOf(ssrc, out _);
+
+        // the track of a source that sends, of its layers too, and the source
+        private MediaTrack SendingTrackOf(uint ssrc, out RtpSender sender)
         {
             lock (_sync)
             {
                 foreach (var track in _tracks)
                 {
-                    if (track.Sender != null && track.Sender.Ssrc == ssrc)
-                        return track;
+                    for (int i = 0; i < track.SenderCount; i++)
+                    {
+                        sender = track.SenderAt(i);
+                        if (sender.Ssrc == ssrc)
+                            return track;
+                    }
                 }
+                sender = null;
                 return null;
             }
         }
 
         private void RequestedKeyFrame(uint ssrc, bool fir)
         {
-            var track = SendingTrackOf(ssrc);
+            var track = SendingTrackOf(ssrc, out var source);
             if (track == null || !track.IsSending)
                 return;
             if (fir)
-                Interlocked.Increment(ref track.Sender.Firs);
+                Interlocked.Increment(ref source.Firs);
             else
-                Interlocked.Increment(ref track.Sender.Plis);
+                Interlocked.Increment(ref source.Plis);
             // of a peer that asks again and again - a FIR of a hundred entries - once of a tenth of a second
             long now = System.Diagnostics.Stopwatch.GetTimestamp();
             long last = Interlocked.Read(ref track.KeyFrameRequestedAt);
@@ -2631,9 +2727,8 @@ namespace SharpWebRTC
         // the sequence numbers of one NACK packet acted on at most
         private const int MaxNackedPerPacket = 64;
 
-        private void Retransmit(MediaTrack track, ushort sequence)
+        private void Retransmit(MediaTrack track, RtpSender sender, ushort sequence)
         {
-            var sender = track.Sender;
             var srtp = _srtp;
             if (srtp == null)
                 return;
@@ -2662,7 +2757,13 @@ namespace SharpWebRTC
                     int at = 12 + 4 * (kept[0] & 0x0F);
                     if ((kept[0] & 0x10) != 0)
                         at += 4 + 4 * BinaryPrimitives.ReadUInt16BigEndian(kept.AsSpan(at + 2));
+                    // of a layer of simulcast, of the repaired RID of the layer
                     var extensions = track.Extensions;
+                    foreach (var layer in track.SendLayers)
+                    {
+                        if (layer.Sender == sender)
+                            extensions = layer.RtxExtensions;
+                    }
                     int headerLength = RtpHeaderLength + extensions.Length;
                     int rtxLength = headerLength + 2 + (length - at);
                     packet = ArrayPool<byte>.Shared.Rent(srtp.CalculateRequiredSrtpPayloadLength(rtxLength));
@@ -2718,7 +2819,35 @@ namespace SharpWebRTC
         {
             if (track == null)
                 throw new ArgumentNullException(nameof(track));
-            var sender = track.Sender;
+            var layers = track.SendLayers;
+            return layers.Length > 0
+                ? Send(track, layers[0].Sender, layers[0].Extensions, payload, timestamp, marker, payloadType)
+                : Send(track, track.Sender, track.Extensions, payload, timestamp, marker, payloadType);
+        }
+
+        /// <summary>
+        /// Sends a payload of a layer of a track of simulcast, of its RID: as <see cref="SendRtp(MediaTrack, ReadOnlySpan{byte},
+        /// uint, bool, int)"/>, of the layer's source, its packets of its RID. False of a layer the peer does not take too.
+        /// </summary>
+        public bool SendRtp(MediaTrack track, string rid, ReadOnlySpan<byte> payload, uint timestamp, bool marker, int payloadType)
+        {
+            if (track == null)
+                throw new ArgumentNullException(nameof(track));
+            foreach (var layer in track.SendLayers)
+            {
+                if (layer.Rid == rid)
+                    return layer.Active && Send(track, layer.Sender, layer.Extensions, payload, timestamp, marker, payloadType);
+            }
+            return false;
+        }
+
+        /// <inheritdoc cref="SendRtp(MediaTrack, string, ReadOnlySpan{byte}, uint, bool, int)"/>
+        public bool SendRtp(MediaTrack track, string rid, byte[] payload, int offset, int count, uint timestamp, bool marker, int payloadType)
+            => SendRtp(track, rid, new ReadOnlySpan<byte>(payload, offset, count), timestamp, marker, payloadType);
+
+        // of a source of a track, of the extensions of its packets
+        private bool Send(MediaTrack track, RtpSender sender, RtpExtensions extensions, ReadOnlySpan<byte> payload, uint timestamp, bool marker, int payloadType)
+        {
             var srtp = _srtp;
             if (sender == null || srtp == null || _closed || !track.IsSending || State == PeerConnectionState.Failed)
                 return false;
@@ -2726,7 +2855,6 @@ namespace SharpWebRTC
             if (format == null)
                 return false;
 
-            var extensions = track.Extensions;
             int headerLength = RtpHeaderLength + extensions.Length;
             int length = headerLength + payload.Length;
             byte[] buffer = ArrayPool<byte>.Shared.Rent(srtp.CalculateRequiredSrtpPayloadLength(length));
@@ -2856,8 +2984,9 @@ namespace SharpWebRTC
                     Span<byte> packet = stackalloc byte[RTCPUtilities.GetSenderReportLength(RTCPUtilities.MaxReportBlocks) + RTCPUtilities.GetSourceDescriptionLength(_cname)];
                     bool reported = false;
                     foreach (var track in sending)
+                    for (int s = 0; s < track.SenderCount; s++)
                     {
-                        var sender = track.Sender;
+                        var sender = track.SenderAt(s);
                         var report = _senderReport;
                         lock (sender)
                         {
@@ -2934,11 +3063,15 @@ namespace SharpWebRTC
         {
             List<MediaTrack> sending;
             lock (_sync)
-                sending = _tracks.Where(t => t.Sender != null && t.Sender.HasSent).ToList();
+                sending = _tracks.Where(t => t.Sender != null).ToList();
             foreach (var track in sending)
             {
-                uint ssrc = track.Sender.Ssrc;
-                SendRtcp(RTCPUtilities.CreateCompoundPacket(RTCPUtilities.CreateReceiverReport(new ReceiverReport { SSRC = ssrc }), RTCPUtilities.CreateGoodbye(ssrc)));
+                for (int i = 0; i < track.SenderCount; i++)
+                {
+                    var sender = track.SenderAt(i);
+                    if (sender.HasSent)
+                        SendRtcp(RTCPUtilities.CreateCompoundPacket(RTCPUtilities.CreateReceiverReport(new ReceiverReport { SSRC = sender.Ssrc }), RTCPUtilities.CreateGoodbye(sender.Ssrc)));
+                }
             }
         }
 

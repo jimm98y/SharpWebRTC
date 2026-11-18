@@ -1,4 +1,5 @@
-﻿using System;
+﻿using SharpWebRTC.SDP;
+using System;
 using System.Collections.Concurrent;
 using System.Linq;
 using System.Threading.Tasks;
@@ -9,6 +10,71 @@ namespace SharpWebRTC.Tests
     [TestClass]
     public class TestSimulcast
     {
+        [TestMethod]
+        public async Task SendsTheLayersOfItsRids()
+        {
+            using var offerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlling), ReportInterval = TimeSpan.FromMilliseconds(200) });
+            using var answerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlled) });
+            var video = offerer.AddTrack("video", MediaDirection.SendOnly, new[] { "q", "h", "f" }, new RtpFormat { PayloadType = 96, Name = "VP8", ClockRate = 90000 });
+            string offer = await offerer.CreateOfferAsync();
+            StringAssert.Contains(offer, "a=rid:q send\r\na=rid:h send\r\na=rid:f send\r\na=simulcast:send q;h;f\r\n");
+            Assert.IsFalse(offer.Contains("a=ssrc:"), "of its RIDs alone");
+            string answer = await answerer.CreateAnswerAsync(offer);
+            StringAssert.Contains(answer, "a=simulcast:recv q;h;f\r\n");
+            offerer.SetAnswer(answer);
+            Assert.IsTrue(video.IsLayerSending("q") && video.IsLayerSending("h") && video.IsLayerSending("f"));
+            await TestPeers.Until(() => offerer.State == PeerConnectionState.Connected && answerer.State == PeerConnectionState.Connected, "both to connect");
+
+            var received = new ConcurrentQueue<(uint Ssrc, string Rid, byte First)>();
+            answerer.RtpPacketReceived += (s, e) => received.Enqueue((e.Ssrc, e.Rid, e.Buffer[e.PayloadOffset]));
+            // of the layer h, its 3rd packet lost: sent again of RTX, of the repaired RID
+            int ofH = 0;
+            offerer.DropOutgoing = sequence => false;
+            for (int i = 0; i < 5; i++)
+            {
+                Assert.IsTrue(offerer.SendRtp(video, "q", new byte[] { 1, (byte)i }, (uint)(i * 3000), true, 96));
+                offerer.DropOutgoing = sequence => ++ofH == 3;
+                Assert.IsTrue(offerer.SendRtp(video, "h", new byte[] { 2, (byte)i }, (uint)(i * 3000), true, 96));
+                offerer.DropOutgoing = null;
+                Assert.IsTrue(offerer.SendRtp(video, "f", new byte[] { 3, (byte)i }, (uint)(i * 3000), true, 96));
+            }
+            Assert.IsFalse(offerer.SendRtp(video, "x", new byte[1], 0, true, 96), "of no such layer");
+            await TestPeers.Until(() => received.Count == 15, "the packets of the three layers, and the one lost");
+            foreach (var (rid, first) in new[] { ("q", (byte)1), ("h", (byte)2), ("f", (byte)3) })
+            {
+                var layer = received.Where(r => r.Rid == rid).ToList();
+                Assert.AreEqual(5, layer.Count, rid);
+                Assert.IsTrue(layer.All(r => r.First == first && r.Ssrc == layer[0].Ssrc), rid);
+            }
+            Assert.AreEqual(3, received.Select(r => r.Ssrc).Distinct().Count(), "a source of each");
+            Assert.AreEqual(1, offerer._rtxSent);
+            var outbound = offerer.GetStats().Outbound;
+            CollectionAssert.AreEqual(new[] { "q", "h", "f" }, outbound.Select(o => o.Rid).ToArray());
+            Assert.IsTrue(outbound.All(o => o.PacketsSent == 5));
+        }
+
+        [TestMethod]
+        public async Task SendsTheFirstLayerAloneOfAPeerOfNoSimulcast()
+        {
+            using var offerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlling) });
+            using var answerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlled) });
+            var video = offerer.AddTrack("video", MediaDirection.SendOnly, new[] { "q", "f" }, new RtpFormat { PayloadType = 96, Name = "VP8", ClockRate = 90000 });
+            // as a browser answers: of no simulcast of its own
+            string answer = await answerer.CreateAnswerAsync(await offerer.CreateOfferAsync());
+            answer = string.Join("\r\n", answer.Split(new[] { "\r\n" }, StringSplitOptions.None).Where(l => !l.StartsWith("a=rid:") && !l.StartsWith("a=simulcast:")));
+            offerer.SetAnswer(answer);
+            Assert.IsTrue(video.IsLayerSending("q"));
+            Assert.IsFalse(video.IsLayerSending("f"));
+            await TestPeers.Until(() => offerer.State == PeerConnectionState.Connected && answerer.State == PeerConnectionState.Connected, "both to connect");
+            var received = new ConcurrentQueue<uint>();
+            answerer.RtpPacketReceived += (s, e) => received.Enqueue(e.Ssrc);
+            Assert.IsTrue(offerer.SendRtp(video, "q", new byte[3], 0, true, 96));
+            Assert.IsFalse(offerer.SendRtp(video, "f", new byte[3], 0, true, 96));
+            Assert.IsTrue(offerer.SendRtp(video, new byte[3], 3000, true, 96), "of no RID, the first");
+            await TestPeers.Until(() => received.Count == 2, "the first layer's");
+            Assert.IsTrue(received.All(s => s == video.LocalSsrc));
+        }
+
         private const string Rid = "urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id";
         private const string RepairedRid = "urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id";
 

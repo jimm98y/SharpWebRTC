@@ -90,6 +90,10 @@ namespace SharpWebRTC
     public sealed class OutboundRtpStats
     {
         public MediaTrack Track { get; internal set; }
+
+        /// <summary>Of simulcast sent, the RID of its layer; else null.</summary>
+        public string Rid { get; internal set; }
+
         public uint Ssrc { get; internal set; }
 
         /// <summary>The source of its retransmissions of RTX.</summary>

@@ -222,6 +222,9 @@ namespace SharpWebRTC.BrowserCheck
                 case "add-track":
                     AddTrack();
                     break;
+                case "add-simulcast":
+                    AddTrack(new[] { "q", "h", "f" });
+                    break;
                 case "lossy":
                     _lossy = message.GetProperty("on").GetBoolean();
                     Console.WriteLine($"Lossy: {_lossy}");
@@ -259,11 +262,12 @@ namespace SharpWebRTC.BrowserCheck
 
         // a track that sends the page's first video back, of its formats as negotiated; sendrecv, as a browser's addTrack
         // takes the transceiver of it once the page adds a video of its own (WebRTC 5.1, addTrack), and sends on it
-        private void AddTrack()
+        private void AddTrack(string[] rids = null)
         {
             var source = _source ?? throw new InvalidOperationException("Of no video of the page's yet, nothing to send back.");
             var formats = source.Formats.Select(f => new RtpFormat { PayloadType = f.PayloadType, Name = f.Name, ClockRate = f.ClockRate, Channels = f.Channels, Parameters = f.Parameters }).ToArray();
-            var track = _connection.AddTrack("video", MediaDirection.SendRecv, formats);
+            // of simulcast, of its layers, each of the same video: sent of those the page takes
+            var track = rids != null ? _connection.AddTrack("video", MediaDirection.SendOnly, rids, formats) : _connection.AddTrack("video", MediaDirection.SendRecv, formats);
             lock (_forwards)
                 _forwards.Add(track);
             Console.WriteLine($"Adds a track, of {string.Join(", ", formats.Select(f => f.ToString()))}");
@@ -292,8 +296,15 @@ namespace SharpWebRTC.BrowserCheck
             var payload = new ReadOnlySpan<byte>(e.Buffer, e.PayloadOffset, e.PayloadCount);
             foreach (var track in forwards)
             {
-                if (_connection.SendRtp(track, payload, e.Timestamp, e.Marker, e.PayloadType))
+                if (track.SendRids.Count > 0)
+                {
+                    foreach (string rid in track.SendRids)
+                        _connection.SendRtp(track, rid, payload, e.Timestamp, e.Marker, e.PayloadType);
+                }
+                else if (_connection.SendRtp(track, payload, e.Timestamp, e.Marker, e.PayloadType))
+                {
                     Interlocked.Increment(ref _forwarded);
+                }
             }
         }
 
@@ -348,7 +359,7 @@ namespace SharpWebRTC.BrowserCheck
         {
             roundTripTime = stats.RoundTripTime?.TotalSeconds,
             inbound = stats.Inbound.Select(i => new { ssrc = i.Ssrc, mid = i.Track.Mid, packets = i.PacketsReceived, bytes = i.BytesReceived, lost = i.PacketsLost, nacks = i.NacksSent, rtx = i.RetransmittedPacketsReceived }).ToArray(),
-            outbound = stats.Outbound.Select(o => new { ssrc = o.Ssrc, mid = o.Track.Mid, packets = o.PacketsSent, retransmitted = o.RetransmittedPacketsSent, nacks = o.NacksReceived, rtt = o.RoundTripTime?.TotalSeconds }).ToArray(),
+            outbound = stats.Outbound.Select(o => new { ssrc = o.Ssrc, mid = o.Track.Mid, rid = o.Rid, packets = o.PacketsSent, retransmitted = o.RetransmittedPacketsSent, nacks = o.NacksReceived, rtt = o.RoundTripTime?.TotalSeconds }).ToArray(),
         };
 
         private async Task Send(object message)

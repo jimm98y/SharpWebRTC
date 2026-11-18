@@ -295,10 +295,23 @@ async function run() {
       && at1.rtt >= 0 && at1.browserRtt >= 0 && at1.browserRtt < 0.1,
       `of 5 s: the browser sent ${d('browserSent')}, SharpWebRTC received ${d('oursReceived')}; SharpWebRTC sent ${d('oursSent')}, ` +
       `the browser received ${d('browserReceived')}; round trip of SharpWebRTC ${at1.rtt} s, of the browser ${at1.browserRtt} s`);
+
+    // 12. simulcast SharpWebRTC sends: of a browser that receives none, the answer of no simulcast, and the first layer
+    // alone sent, decoded
+    const beforeSimulcast = remote.length;
+    send({ type: 'add-simulcast' });
+    const offeredLayers = await until(() => /a=simulcast:send q;h;f/.test(pc.remoteDescription.sdp), 15000);
+    const decodedLayer = await until(async () => remote.length > beforeSimulcast && await framesDecoded(remote[remote.length - 1].transceiver.receiver) > 15, 20000);
+    const mid12 = remote[remote.length - 1]?.transceiver.mid;
+    const layersSent = (report?.stats?.outbound || []).filter(o => o.mid === mid12 && o.rid).map(o => `${o.rid}: ${o.packets}`);
+    check('simulcast SharpWebRTC sends, of the first layer alone of a browser of none', offeredLayers && decodedLayer
+      && !/a=simulcast:recv/.test(pc.localDescription.sdp) && layersSent.length === 1 && layersSent[0].startsWith('q:'),
+      `offered ${offeredLayers}, the browser's answer of simulcast ${/a=simulcast:recv/.test(pc.localDescription.sdp)}; mid ${mid12}, ` +
+      `layers sent ${layersSent.join(', ')}, frames decoded ${remote.length > beforeSimulcast ? await framesDecoded(remote[remote.length - 1].transceiver.receiver) : 0}`);
   } catch (e) {
     check('the scenarios ran', false, e.message);
   }
-  send({ type: 'result', ok: checks.length === 11 && checks.every(c => c.ok), checks, browser });
+  send({ type: 'result', ok: checks.length === 12 && checks.every(c => c.ok), checks, browser });
 }
 </script>
 </body>

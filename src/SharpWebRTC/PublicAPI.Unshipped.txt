@@ -90,3 +90,9 @@ SharpWebRTC.PeerConnectionStats.Timestamp.get -> System.DateTime
 SharpWebRTC.RtpPacketEventArgs.AudioLevel.get -> int?
 SharpWebRTC.RtpPacketEventArgs.VideoRotation.get -> int?
 SharpWebRTC.RtpPacketEventArgs.VoiceActivity.get -> bool?
+SharpWebRTC.MediaTrack.IsLayerSending(string rid) -> bool
+SharpWebRTC.MediaTrack.SendRids.get -> System.Collections.Generic.IReadOnlyList<string>
+SharpWebRTC.OutboundRtpStats.Rid.get -> string
+SharpWebRTC.PeerConnection.AddTrack(string kind, SharpWebRTC.MediaDirection direction, string[] rids, params SharpWebRTC.SDP.RtpFormat[] formats) -> SharpWebRTC.MediaTrack
+SharpWebRTC.PeerConnection.SendRtp(SharpWebRTC.MediaTrack track, string rid, System.ReadOnlySpan<byte> payload, uint timestamp, bool marker, int payloadType) -> bool
+SharpWebRTC.PeerConnection.SendRtp(SharpWebRTC.MediaTrack track, string rid, byte[] payload, int offset, int count, uint timestamp, bool marker, int payloadType) -> bool
