@@ -495,6 +495,8 @@ namespace SharpWebRTC
         // of each RTP packet, its track: of the descriptions last negotiated, swapped whole of each new one
         private volatile RtpDemux _demux = RtpDemux.Empty;
         private readonly Dictionary<uint, ReceptionStatistics> _statistics = new Dictionary<uint, ReceptionStatistics>();
+        // of each source received, its counts for the stats; of _sync held
+        private readonly Dictionary<uint, InboundCounters> _inbound = new Dictionary<uint, InboundCounters>();
         // of each source received of video of NACK negotiated, what it is missing; of _sync held
         private readonly Dictionary<uint, NackGenerator> _nacks = new Dictionary<uint, NackGenerator>();
         // of a reorder delay, of each source received, its packets in order: of _sync held; and all of them, for the timer
@@ -2091,6 +2093,7 @@ namespace SharpWebRTC
                     }
                 }
                 RTCPUtilities.ReadReportBlocks(buffer.AsSpan(0, length), packet._reportBlocks);
+                OnReportBlocks(packet._reportBlocks, arrival);
                 OnFeedback(buffer, length);
                 RtcpPacketReceived?.Invoke(this, packet.Set(buffer, length, arrival));
                 _rtcpPacket = packet;
@@ -2154,7 +2157,7 @@ namespace SharpWebRTC
                 }
                 if (track.GetFormat(payloadType) == null)
                     return;
-                OnMedia(track, buffer, length, arrival, deliver: true);
+                OnMedia(track, buffer, length, arrival, deliver: true, origin: apt >= 0 ? Origin.Retransmitted : Origin.Received);
             }
         }
 
@@ -2184,11 +2187,11 @@ namespace SharpWebRTC
             }
             try
             {
-                OnMedia(track, buffer, length, arrival, deliver: false);
+                OnMedia(track, buffer, length, arrival, deliver: false, origin: Origin.Fec);
                 if (recoveredLength > 0 && track.GetFormat(recovered[1] & 0x7F) != null)
                 {
                     Interlocked.Increment(ref _fecRecovered);
-                    OnMedia(track, recovered, recoveredLength, arrival, deliver: true, kept: true);
+                    OnMedia(track, recovered, recoveredLength, arrival, deliver: true, kept: true, origin: Origin.Recovered);
                 }
             }
             finally
@@ -2219,7 +2222,7 @@ namespace SharpWebRTC
                 BinaryPrimitives.WriteUInt32BigEndian(recovered.AsSpan(4), unchecked(BinaryPrimitives.ReadUInt32BigEndian(buffer.AsSpan(4)) - (uint)timestampOffset));
                 block.CopyTo(recovered.AsSpan(headerLength));
                 Interlocked.Increment(ref _redRecovered);
-                OnMedia(track, recovered, headerLength + block.Length, arrival, deliver: true);
+                OnMedia(track, recovered, headerLength + block.Length, arrival, deliver: true, origin: Origin.Recovered);
             }
             finally
             {
@@ -2230,7 +2233,9 @@ namespace SharpWebRTC
         // of a media packet of a track, at the start of the buffer: its statistics, NACKs, FEC store, order and event; of one
         // not to be handed up - of FEC, of a sequence number of the source - its sequence number taken alone; of one kept, of
         // FEC's own recovery, not kept again
-        private void OnMedia(MediaTrack track, byte[] buffer, int length, DateTime arrival, bool deliver, bool kept = false)
+        private enum Origin { Received, Retransmitted, Fec, Recovered }
+
+        private void OnMedia(MediaTrack track, byte[] buffer, int length, DateTime arrival, bool deliver, bool kept = false, Origin origin = Origin.Received)
         {
             uint ssrc = BinaryPrimitives.ReadUInt32BigEndian(buffer.AsSpan(8));
             ushort sequence = BinaryPrimitives.ReadUInt16BigEndian(buffer.AsSpan(2));
@@ -2248,6 +2253,7 @@ namespace SharpWebRTC
                         return;
                     statistics = new ReceptionStatistics();
                     _statistics[ssrc] = statistics;
+                    _inbound[ssrc] = new InboundCounters { Track = track, ClockRate = clockRate };
                     lock (track._ssrcs)
                         track._ssrcs.Add(ssrc);
                     // of video of NACK negotiated, its losses asked for again (RFC 4585 6.2.1)
@@ -2263,6 +2269,23 @@ namespace SharpWebRTC
                     }
                 }
                 statistics.RecordPacket(sequence, timestamp, clockRate);
+                if (_inbound.TryGetValue(ssrc, out var counters))
+                {
+                    if (origin == Origin.Fec)
+                    {
+                        counters.Fec++;
+                    }
+                    else
+                    {
+                        counters.Packets++;
+                        counters.Bytes += Math.Max(0, length - HeaderLength(buffer, length));
+                        counters.LastArrival = arrival;
+                        if (origin == Origin.Retransmitted)
+                            counters.Retransmitted++;
+                        else if (origin == Origin.Recovered)
+                            counters.Recovered++;
+                    }
+                }
                 if (_nacks.TryGetValue(ssrc, out var nacks))
                     nacks.Received(sequence);
                 if (deliver && !kept)
@@ -2282,6 +2305,125 @@ namespace SharpWebRTC
                 Deliver(track, buffer, length, arrival);
         }
 
+        // of the peer's report blocks of the tracks that send: what it says of each, and the round trip of it (RFC 3550 6.4.1:
+        // of the arrival less the sender report's time, less the delay since it, of units of 1/65536 s)
+        private void OnReportBlocks(List<(uint Reporter, ReportBlock Block)> blocks, DateTime arrival)
+        {
+            if (blocks.Count == 0)
+                return;
+            uint now = (uint)((ulong)((arrival - NtpEpoch).TotalSeconds * 65536.0) & 0xFFFFFFFF);
+            foreach (var (_, block) in blocks)
+            {
+                var track = SendingTrackOf(block.SSRC);
+                if (track == null)
+                    continue;
+                var sender = track.Sender;
+                lock (sender)
+                {
+                    sender.RemoteReport = block;
+                    if (block.LastSenderReport != 0)
+                    {
+                        uint rtt = unchecked(now - block.LastSenderReport - block.DelaySinceLastSenderReport);
+                        if (rtt < 65536 * 60)
+                            sender.RoundTripTime = TimeSpan.FromSeconds(rtt / 65536.0);
+                    }
+                }
+            }
+        }
+
+        private static readonly DateTime NtpEpoch = new DateTime(1900, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+        /// <summary>
+        /// What it did, as of now: of the transport, of each source received and each track that sends, and of each data
+        /// channel (<see cref="PeerConnectionStats"/>). A snapshot of its own, made of each call.
+        /// </summary>
+        public PeerConnectionStats GetStats()
+        {
+            var stats = new PeerConnectionStats
+            {
+                Timestamp = DateTime.UtcNow,
+                State = State,
+                EstimatedBitrate = EstimatedBitrate,
+            };
+            var pair = _agent?.SelectedPair;
+            stats.LocalCandidate = pair?.Local?.ToString();
+            stats.RemoteCandidate = pair?.Remote?.ToString();
+
+            var inbound = new List<InboundRtpStats>();
+            var sending = new List<MediaTrack>();
+            lock (_sync)
+            {
+                foreach (var source in _inbound)
+                {
+                    var c = source.Value;
+                    _nacks.TryGetValue(source.Key, out var nacks);
+                    inbound.Add(new InboundRtpStats
+                    {
+                        Track = c.Track,
+                        Ssrc = source.Key,
+                        Rid = c.Track.RidOf(source.Key),
+                        PacketsReceived = c.Packets,
+                        BytesReceived = c.Bytes,
+                        PacketsLost = c.Report.HasData ? c.Report.CumulativeLost : 0,
+                        Jitter = c.Report.HasData && c.ClockRate > 0 ? TimeSpan.FromSeconds(c.Report.Jitter / (double)c.ClockRate) : TimeSpan.Zero,
+                        NacksSent = nacks?.Sent ?? 0,
+                        RetransmittedPacketsReceived = c.Retransmitted,
+                        FecPacketsReceived = c.Fec,
+                        PacketsRecovered = c.Recovered,
+                        LastPacketReceived = c.Packets > 0 ? c.LastArrival : (DateTime?)null,
+                    });
+                }
+                sending.AddRange(_tracks.Where(t => t.Sender != null && t.Sender.HasSent));
+            }
+            stats.Inbound = inbound;
+
+            var outbound = new List<OutboundRtpStats>();
+            foreach (var track in sending)
+            {
+                var sender = track.Sender;
+                lock (sender)
+                {
+                    var report = sender.RemoteReport;
+                    int clockRate = track.Formats.Count > 0 ? track.Formats[0].ClockRate : 90000;
+                    outbound.Add(new OutboundRtpStats
+                    {
+                        Track = track,
+                        Ssrc = sender.Ssrc,
+                        RtxSsrc = sender.RtxSsrc,
+                        PacketsSent = sender.PacketCount,
+                        BytesSent = sender.OctetCount,
+                        RetransmittedPacketsSent = Interlocked.Read(ref sender.Retransmitted),
+                        NacksReceived = Interlocked.Read(ref sender.NacksReceived),
+                        PliCount = Interlocked.Read(ref sender.Plis),
+                        FirCount = Interlocked.Read(ref sender.Firs),
+                        RemotePacketsLost = report.CumulativeLost,
+                        RemoteFractionLost = report.FractionLost / 256.0,
+                        RemoteJitter = TimeSpan.FromSeconds(report.Jitter / (double)clockRate),
+                        RoundTripTime = sender.RoundTripTime,
+                    });
+                    if (sender.RoundTripTime.HasValue)
+                        stats.RoundTripTime = sender.RoundTripTime;
+                }
+            }
+            stats.Outbound = outbound;
+
+            var channels = _channels;
+            if (channels != null)
+            {
+                stats.DataChannels = channels.Channels.Select(c => new DataChannelStats
+                {
+                    Label = c.Label,
+                    Id = c.Id,
+                    State = c.State.ToString(),
+                    MessagesSent = c.MessagesSent,
+                    BytesSent = c.BytesSent,
+                    MessagesReceived = c.MessagesReceived,
+                    BytesReceived = c.BytesReceived,
+                }).ToList();
+            }
+            return stats;
+        }
+
         // of the tracks that send: a NACK answered of the packets kept, a PLI or FIR told of (RFC 4585 6.2.1, 6.3.1; RFC 5104 4.3.1)
         private void OnFeedback(byte[] buffer, int length)
         {
@@ -2294,13 +2436,13 @@ namespace SharpWebRTC
                 uint mediaSsrc = BinaryPrimitives.ReadUInt32BigEndian(buffer.AsSpan(at + 8));
                 if (type == PacketType.PayloadFeedback && format == 1)
                 {
-                    RequestedKeyFrame(mediaSsrc);
+                    RequestedKeyFrame(mediaSsrc, fir: false);
                 }
                 else if (type == PacketType.PayloadFeedback && format == 4)
                 {
                     // a Full Intra Request: of each of its entries, the source it asks of
                     for (int entry = at + 12; entry + 8 <= at + size; entry += 8)
-                        RequestedKeyFrame(BinaryPrimitives.ReadUInt32BigEndian(buffer.AsSpan(entry)));
+                        RequestedKeyFrame(BinaryPrimitives.ReadUInt32BigEndian(buffer.AsSpan(entry)), fir: true);
                 }
                 else if (type == PacketType.TransportFeedback && format == TransportFeedback.Format)
                 {
@@ -2320,6 +2462,7 @@ namespace SharpWebRTC
                     var track = SendingTrackOf(mediaSsrc);
                     if (track == null)
                         continue;
+                    Interlocked.Increment(ref track.Sender.NacksReceived);
                     // of a packet's NACK, the first of its sequence numbers alone: more is not a lossy path's
                     int asked = 0;
                     for (int entry = at + 12; entry + 4 <= at + size && asked < MaxNackedPerPacket; entry += 4)
@@ -2422,11 +2565,15 @@ namespace SharpWebRTC
             }
         }
 
-        private void RequestedKeyFrame(uint ssrc)
+        private void RequestedKeyFrame(uint ssrc, bool fir)
         {
             var track = SendingTrackOf(ssrc);
             if (track == null || !track.IsSending)
                 return;
+            if (fir)
+                Interlocked.Increment(ref track.Sender.Firs);
+            else
+                Interlocked.Increment(ref track.Sender.Plis);
             // of a peer that asks again and again - a FIR of a hundred entries - once of a tenth of a second
             long now = System.Diagnostics.Stopwatch.GetTimestamp();
             long last = Interlocked.Read(ref track.KeyFrameRequestedAt);
@@ -2498,6 +2645,7 @@ namespace SharpWebRTC
             try
             {
                 _agent.Send(packet, 0, length);
+                Interlocked.Increment(ref sender.Retransmitted);
                 if (transportSequence >= 0)
                     _estimator.Sent((ushort)transportSequence, length, TransportFeedback.NowMicroseconds());
             }
@@ -2647,6 +2795,8 @@ namespace SharpWebRTC
                             if (!block.HasData)
                                 continue;
                             block.SSRC = source.Key;
+                            if (_inbound.TryGetValue(source.Key, out var counters))
+                                counters.Report = block;
                             blocks.Add(block);
                         }
                         foreach (var track in _tracks)

@@ -270,10 +270,35 @@ async function run() {
     const t10 = tracked(simulcast.mid);
     check('simulcast: the layers of their RIDs, each of its source', layered && t10?.rids?.join() === 'q,h,f',
       `mid ${simulcast.mid}, RIDs ${t10?.rids}, packets ${JSON.stringify(t10?.layers)}, sources ${JSON.stringify(t10?.layerSources)}`);
+
+    // 11. the stats of both sides, compared over 5 seconds of no negotiation - Firefox's begin again of each: of the
+    // browser's first video, what it sent and what SharpWebRTC received; of the first video SharpWebRTC sends back, what it
+    // sent and what the browser received; the round trip the browser finds of SharpWebRTC's reports
+    const near = (a, b) => a > 0 && b > 0 && Math.abs(a - b) <= 0.1 * Math.max(a, b);
+    const counts = async () => {
+      let out = null, remoteIn = null, into = null;
+      (await first.getStats()).forEach(s => { if (s.type === 'outbound-rtp') out = s; if (s.type === 'remote-inbound-rtp') remoteIn = s; });
+      (await remote[0].transceiver.receiver.getStats()).forEach(s => { if (s.type === 'inbound-rtp') into = s; });
+      const ours = report?.stats;
+      return {
+        browserSent: out?.packetsSent, oursReceived: ours?.inbound.find(i => i.ssrc === out?.ssrc)?.packets,
+        oursSent: ours?.outbound.find(o => o.ssrc === into?.ssrc)?.packets, browserReceived: into?.packetsReceived,
+        rtt: ours?.roundTripTime, browserRtt: remoteIn?.roundTripTime,
+      };
+    };
+    await sleep(1000);
+    const at0 = await counts();
+    await sleep(5000);
+    const at1 = await counts();
+    const d = k => (at1[k] || 0) - (at0[k] || 0);
+    check('the stats of both sides, of what went and came', near(d('browserSent'), d('oursReceived')) && near(d('oursSent'), d('browserReceived'))
+      && at1.rtt >= 0 && at1.browserRtt >= 0 && at1.browserRtt < 0.1,
+      `of 5 s: the browser sent ${d('browserSent')}, SharpWebRTC received ${d('oursReceived')}; SharpWebRTC sent ${d('oursSent')}, ` +
+      `the browser received ${d('browserReceived')}; round trip of SharpWebRTC ${at1.rtt} s, of the browser ${at1.browserRtt} s`);
   } catch (e) {
     check('the scenarios ran', false, e.message);
   }
-  send({ type: 'result', ok: checks.length === 10 && checks.every(c => c.ok), checks, browser });
+  send({ type: 'result', ok: checks.length === 11 && checks.every(c => c.ok), checks, browser });
 }
 </script>
 </body>

@@ -54,6 +54,11 @@ namespace SharpWebRTC
 
         public uint Ssrc { get; }
 
+        /// <summary>The NACKs written.</summary>
+        public long Sent { get { lock (_missing) return _sent; } }
+
+        private long _sent;
+
         /// <summary>The packets missing now.</summary>
         public int Missing { get { lock (_missing) return _count; } }
 
@@ -162,6 +167,7 @@ namespace SharpWebRTC
                 if (entries == 0)
                     return 0;
                 int length = 12 + 4 * entries;
+                _sent++;
                 packet[0] = 0x81;
                 packet[1] = 205;
                 BinaryPrimitives.WriteUInt16BigEndian(packet.Slice(2), (ushort)(length / 4 - 1));

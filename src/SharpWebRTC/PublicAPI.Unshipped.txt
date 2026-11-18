@@ -37,3 +37,53 @@ SharpWebRTC.PeerConnectionOptions.ReorderDelay.get -> System.TimeSpan
 SharpWebRTC.PeerConnectionOptions.ReorderDelay.set -> void
 SharpWebRTC.MediaTrack.Rids.get -> System.Collections.Generic.IReadOnlyList<string>
 SharpWebRTC.RtpPacketEventArgs.Rid.get -> string
+SharpWebRTC.DataChannelStats
+SharpWebRTC.DataChannelStats.BytesReceived.get -> long
+SharpWebRTC.DataChannelStats.BytesSent.get -> long
+SharpWebRTC.DataChannelStats.DataChannelStats() -> void
+SharpWebRTC.DataChannelStats.Id.get -> ushort
+SharpWebRTC.DataChannelStats.Label.get -> string
+SharpWebRTC.DataChannelStats.MessagesReceived.get -> long
+SharpWebRTC.DataChannelStats.MessagesSent.get -> long
+SharpWebRTC.DataChannelStats.State.get -> string
+SharpWebRTC.InboundRtpStats
+SharpWebRTC.InboundRtpStats.BytesReceived.get -> long
+SharpWebRTC.InboundRtpStats.FecPacketsReceived.get -> long
+SharpWebRTC.InboundRtpStats.InboundRtpStats() -> void
+SharpWebRTC.InboundRtpStats.Jitter.get -> System.TimeSpan
+SharpWebRTC.InboundRtpStats.LastPacketReceived.get -> System.DateTime?
+SharpWebRTC.InboundRtpStats.NacksSent.get -> long
+SharpWebRTC.InboundRtpStats.PacketsLost.get -> long
+SharpWebRTC.InboundRtpStats.PacketsReceived.get -> long
+SharpWebRTC.InboundRtpStats.PacketsRecovered.get -> long
+SharpWebRTC.InboundRtpStats.RetransmittedPacketsReceived.get -> long
+SharpWebRTC.InboundRtpStats.Rid.get -> string
+SharpWebRTC.InboundRtpStats.Ssrc.get -> uint
+SharpWebRTC.InboundRtpStats.Track.get -> SharpWebRTC.MediaTrack
+SharpWebRTC.OutboundRtpStats
+SharpWebRTC.OutboundRtpStats.BytesSent.get -> long
+SharpWebRTC.OutboundRtpStats.FirCount.get -> long
+SharpWebRTC.OutboundRtpStats.NacksReceived.get -> long
+SharpWebRTC.OutboundRtpStats.OutboundRtpStats() -> void
+SharpWebRTC.OutboundRtpStats.PacketsSent.get -> long
+SharpWebRTC.OutboundRtpStats.PliCount.get -> long
+SharpWebRTC.OutboundRtpStats.RemoteFractionLost.get -> double
+SharpWebRTC.OutboundRtpStats.RemoteJitter.get -> System.TimeSpan
+SharpWebRTC.OutboundRtpStats.RemotePacketsLost.get -> long
+SharpWebRTC.OutboundRtpStats.RetransmittedPacketsSent.get -> long
+SharpWebRTC.OutboundRtpStats.RoundTripTime.get -> System.TimeSpan?
+SharpWebRTC.OutboundRtpStats.RtxSsrc.get -> uint
+SharpWebRTC.OutboundRtpStats.Ssrc.get -> uint
+SharpWebRTC.OutboundRtpStats.Track.get -> SharpWebRTC.MediaTrack
+SharpWebRTC.PeerConnection.GetStats() -> SharpWebRTC.PeerConnectionStats
+SharpWebRTC.PeerConnectionStats
+SharpWebRTC.PeerConnectionStats.DataChannels.get -> System.Collections.Generic.IReadOnlyList<SharpWebRTC.DataChannelStats>
+SharpWebRTC.PeerConnectionStats.EstimatedBitrate.get -> long
+SharpWebRTC.PeerConnectionStats.Inbound.get -> System.Collections.Generic.IReadOnlyList<SharpWebRTC.InboundRtpStats>
+SharpWebRTC.PeerConnectionStats.LocalCandidate.get -> string
+SharpWebRTC.PeerConnectionStats.Outbound.get -> System.Collections.Generic.IReadOnlyList<SharpWebRTC.OutboundRtpStats>
+SharpWebRTC.PeerConnectionStats.PeerConnectionStats() -> void
+SharpWebRTC.PeerConnectionStats.RemoteCandidate.get -> string
+SharpWebRTC.PeerConnectionStats.RoundTripTime.get -> System.TimeSpan?
+SharpWebRTC.PeerConnectionStats.State.get -> SharpWebRTC.PeerConnectionState
+SharpWebRTC.PeerConnectionStats.Timestamp.get -> System.DateTime

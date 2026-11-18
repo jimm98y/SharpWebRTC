@@ -75,6 +75,13 @@ namespace SharpWebRTC
 
         public bool HasSent => PacketCount > 0;
 
+        // of the stats: the retransmissions sent, the NACKs, PLIs and FIRs received; of _sync's Interlocked
+        public long Retransmitted, NacksReceived, Plis, Firs;
+
+        // of the peer's last report of it, and the round trip of it; of its lock
+        public SharpRTCP.ReportBlock RemoteReport;
+        public TimeSpan? RoundTripTime;
+
         private uint _lastTimestamp;
         private long _lastSentAt;
         private int _clockRate;

@@ -321,6 +321,7 @@ namespace SharpWebRTC.BrowserCheck
                     rtxSent = Volatile.Read(ref connection._rtxSent),
                     redReceived = Volatile.Read(ref connection._redReceived),
                     fecReceived = Volatile.Read(ref connection._fecReceived),
+                    stats = Stats(connection.GetStats()),
                     fecRecovered = Volatile.Read(ref connection._fecRecovered),
                     tracks = connection.Tracks.Select(t => new
                     {
@@ -341,6 +342,14 @@ namespace SharpWebRTC.BrowserCheck
             {
             }
         }
+
+        // of the stats, what the page compares with its own
+        private static object Stats(PeerConnectionStats stats) => new
+        {
+            roundTripTime = stats.RoundTripTime?.TotalSeconds,
+            inbound = stats.Inbound.Select(i => new { ssrc = i.Ssrc, mid = i.Track.Mid, packets = i.PacketsReceived, bytes = i.BytesReceived, lost = i.PacketsLost, nacks = i.NacksSent, rtx = i.RetransmittedPacketsReceived }).ToArray(),
+            outbound = stats.Outbound.Select(o => new { ssrc = o.Ssrc, mid = o.Track.Mid, packets = o.PacketsSent, retransmitted = o.RetransmittedPacketsSent, nacks = o.NacksReceived, rtt = o.RoundTripTime?.TotalSeconds }).ToArray(),
+        };
 
         private async Task Send(object message)
         {
