@@ -33,3 +33,5 @@ SharpWebRTC.PeerConnectionOptions.Pacing.get -> bool
 SharpWebRTC.PeerConnectionOptions.Pacing.set -> void
 SharpWebRTC.PeerConnectionOptions.StartBitrate.get -> long
 SharpWebRTC.PeerConnectionOptions.StartBitrate.set -> void
+SharpWebRTC.PeerConnectionOptions.ReorderDelay.get -> System.TimeSpan
+SharpWebRTC.PeerConnectionOptions.ReorderDelay.set -> void

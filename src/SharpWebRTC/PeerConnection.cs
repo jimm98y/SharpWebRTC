@@ -362,6 +362,14 @@ namespace SharpWebRTC
         /// </summary>
         public bool Pacing { get; set; } = true;
 
+        /// <summary>
+        /// Of more than zero, the packets of each source received are handed up in the order of their sequence numbers: one
+        /// after a gap held until the gap is filled - of the retransmission a NACK asks for - or for this long at most, when
+        /// the gap is given up on; one older than what was handed up, or one twice, dropped. Of zero, the default, each as it
+        /// comes.
+        /// </summary>
+        public TimeSpan ReorderDelay { get; set; } = TimeSpan.Zero;
+
         /// <summary>What it does, a line at a time, of anything given: of its ICE agent too, of none given it.</summary>
         public Action<string> Trace { get; set; }
     }
@@ -403,6 +411,11 @@ namespace SharpWebRTC
         private readonly Dictionary<uint, ReceptionStatistics> _statistics = new Dictionary<uint, ReceptionStatistics>();
         // of each source received of video of NACK negotiated, what it is missing; of _sync held
         private readonly Dictionary<uint, NackGenerator> _nacks = new Dictionary<uint, NackGenerator>();
+        // of a reorder delay, of each source received, its packets in order: of _sync held; and all of them, for the timer
+        private readonly Dictionary<uint, ReorderBuffer> _reorders = new Dictionary<uint, ReorderBuffer>();
+        private volatile ReorderBuffer[] _reorderList = Array.Empty<ReorderBuffer>();
+        private Timer _reorderTimer;
+        private Action<MediaTrack, byte[], int, DateTime> _deliver;
         private readonly List<MediaTrack> _tracks = new List<MediaTrack>();
         // the peer's candidates trickled before its offer was answered
         private readonly List<string> _pendingCandidates = new List<string>();
@@ -1781,6 +1794,8 @@ namespace SharpWebRTC
 
             _reportTimer = new Timer(_ => SendReports(), null, _options.ReportInterval, _options.ReportInterval);
             _feedbackTimer = new Timer(_ => SendTransportFeedback(), null, FeedbackIntervalMilliseconds, FeedbackIntervalMilliseconds);
+            if (_options.ReorderDelay > TimeSpan.Zero)
+                _reorderTimer = new Timer(_ => TickReorders(), null, 10, 10);
             if (_options.Pacing)
                 _pacer = new Pacer((packet, length) => _agent.Send(packet, 0, length), (sequence, length) =>
                 {
@@ -1941,6 +1956,7 @@ namespace SharpWebRTC
 
                 // of the connection's own, of each packet: of no allocation
                 var packet = (Interlocked.Exchange(ref _rtpPacket, null) ?? new RtpPacketEventArgs()).Set(track, track.GetFormat(payloadType), buffer, length, arrival);
+                ReorderBuffer reordered = null;
                 lock (_sync)
                 {
                     if (!_statistics.TryGetValue(packet.Ssrc, out var statistics))
@@ -1958,10 +1974,24 @@ namespace SharpWebRTC
                         // of video of NACK negotiated, its losses asked for again (RFC 4585 6.2.1)
                         if (track.Kind == "video" && packet.Format.Feedback.Contains("nack"))
                             _nacks[packet.Ssrc] = new NackGenerator(packet.Ssrc);
+                        if (_options.ReorderDelay > TimeSpan.Zero)
+                        {
+                            var reorder = new ReorderBuffer(ReorderBuffer.Ticks(_options.ReorderDelay), _deliver ??= Deliver);
+                            _reorders[packet.Ssrc] = reorder;
+                            _reorderList = _reorderList.Concat(new[] { reorder }).ToArray();
+                        }
                     }
                     statistics.RecordPacket(packet.SequenceNumber, packet.Timestamp, packet.Format.ClockRate);
                     if (_nacks.TryGetValue(packet.Ssrc, out var nacks))
                         nacks.Received(packet.SequenceNumber);
+                    _reorders.TryGetValue(packet.Ssrc, out reordered);
+                }
+                if (reordered != null)
+                {
+                    // in order, of its own copy of what is held
+                    _rtpPacket = packet;
+                    reordered.Insert(track, packet.SequenceNumber, buffer, length, arrival, System.Diagnostics.Stopwatch.GetTimestamp());
+                    return;
                 }
                 RtpPacketReceived?.Invoke(this, packet);
                 _rtpPacket = packet;
@@ -2023,6 +2053,37 @@ namespace SharpWebRTC
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // of a reorder buffer, a packet handed up, in order
+        private void Deliver(MediaTrack track, byte[] buffer, int length, DateTime arrival)
+        {
+            var packet = (Interlocked.Exchange(ref _rtpPacket, null) ?? new RtpPacketEventArgs()).Set(track, track.GetFormat(buffer[1] & 0x7F), buffer, length, arrival);
+            try
+            {
+                RtpPacketReceived?.Invoke(this, packet);
+            }
+            finally
+            {
+                _rtpPacket = packet;
+            }
+        }
+
+        // of the reorder buffers, the gaps waited for long enough given up on
+        private void TickReorders()
+        {
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            foreach (var reorder in _reorderList)
+            {
+                try
+                {
+                    reorder.Tick(now);
+                }
+                catch (Exception ex)
+                {
+                    Trace($"A packet's handler failed: {ex.Message}");
                 }
             }
         }
@@ -2426,7 +2487,10 @@ namespace SharpWebRTC
                 return;
             _reportTimer?.Dispose();
             _feedbackTimer?.Dispose();
+            _reorderTimer?.Dispose();
             _pacer?.Dispose();
+            foreach (var reorder in _reorderList)
+                reorder.Dispose();
             try
             {
                 SendGoodbyes();

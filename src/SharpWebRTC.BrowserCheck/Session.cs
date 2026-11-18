@@ -64,6 +64,9 @@ namespace SharpWebRTC.BrowserCheck
         private volatile bool _lossyOut;
         private readonly ConcurrentDictionary<ushort, bool> _droppedOut = new ConcurrentDictionary<ushort, bool>();
         private int _recovered;
+        // of each source, the last sequence number handed up, and those handed up out of their order
+        private readonly ConcurrentDictionary<uint, ushort> _last = new ConcurrentDictionary<uint, ushort>();
+        private int _outOfOrder;
         private readonly Random _random = new Random(1);
 
         public Session(WebSocket socket, TaskCompletionSource<bool> result, bool verbose)
@@ -79,6 +82,8 @@ namespace SharpWebRTC.BrowserCheck
             using var connection = _connection = new PeerConnection(new PeerConnectionOptions
             {
                 Trace = _verbose ? (Action<string>)(line => Console.WriteLine("  " + line)) : null,
+                // in order, though what is lost comes again later
+                ReorderDelay = TimeSpan.FromMilliseconds(300),
             });
             connection.TrackAdded += (s, track) =>
             {
@@ -254,6 +259,9 @@ namespace SharpWebRTC.BrowserCheck
         private void OnRtp(object sender, RtpPacketEventArgs e)
         {
             _packets.AddOrUpdate(e.Track, 1, (track, count) => count + 1);
+            if (_last.TryGetValue(e.Ssrc, out ushort last) && (short)(ushort)(e.SequenceNumber - last) <= 0)
+                Interlocked.Increment(ref _outOfOrder);
+            _last[e.Ssrc] = e.SequenceNumber;
             if (_dropped.TryGetValue((e.Ssrc, e.SequenceNumber), out bool pending) && pending && _dropped.TryUpdate((e.Ssrc, e.SequenceNumber), false, true))
                 Interlocked.Increment(ref _recovered);
             if (e.Track != _source)
@@ -290,6 +298,7 @@ namespace SharpWebRTC.BrowserCheck
                     estimates = Volatile.Read(ref _estimates),
                     dropped = _dropped.Count,
                     recovered = Volatile.Read(ref _recovered),
+                    outOfOrder = Volatile.Read(ref _outOfOrder),
                     droppedOut = _droppedOut.Count,
                     rtxSent = Volatile.Read(ref connection._rtxSent),
                     tracks = connection.Tracks.Select(t => new

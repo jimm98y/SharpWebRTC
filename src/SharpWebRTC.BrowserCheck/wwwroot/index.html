@@ -221,9 +221,9 @@ async function run() {
     const recovered = await until(() => report?.dropped > 0 && report.recovered >= report.dropped * 0.9, 5000);
     const after7 = await sent();
     const rtxTaken = /a=rtpmap:\d+ rtx\//.test(pc.remoteDescription.sdp);
-    check('losses of what SharpWebRTC receives, asked for again', recovered && after7.nacks > before7.nacks,
+    check('losses of what SharpWebRTC receives, asked for again, handed up in order', recovered && after7.nacks > before7.nacks && report.outOfOrder === 0,
       `dropped ${report?.dropped}, came again ${report?.recovered}; the browser's NACKs ${after7.nacks - before7.nacks}, ` +
-      `packets sent again ${after7.again - before7.again}, RTX taken ${rtxTaken}`);
+      `packets sent again ${after7.again - before7.again}, RTX taken ${rtxTaken}; out of order ${report?.outOfOrder}`);
 
     // 8. losses of what SharpWebRTC sends, of the browser's NACKs, sent again of RTX
     const receivedStats = async () => {

@@ -71,6 +71,66 @@ namespace SharpWebRTC.Tests
         }
 
         [TestMethod]
+        public void ReordersOfItsDelay()
+        {
+            var handed = new List<ushort>();
+            using var reorder = new ReorderBuffer(100, (track, buffer, length, arrival) => handed.Add(BinaryPrimitives.ReadUInt16BigEndian(buffer.AsSpan(2))));
+            void Insert(ushort sequence, long now)
+            {
+                var packet = new byte[20];
+                BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(2), sequence);
+                reorder.Insert(null, sequence, packet, packet.Length, DateTime.UtcNow, now);
+            }
+            // across the wrap: of 65535 late, held what is after it; of 65535 twice and 65533 too late, dropped
+            Insert(65533, 0);
+            Insert(65534, 0);
+            Insert(0, 10);
+            Insert(1, 10);
+            CollectionAssert.AreEqual(new ushort[] { 65533, 65534 }, handed);
+            Assert.AreEqual(2, reorder.Held);
+            Insert(65535, 20);
+            Insert(65535, 20);
+            Insert(65533, 20);
+            CollectionAssert.AreEqual(new ushort[] { 65533, 65534, 65535, 0, 1 }, handed);
+
+            // of a gap not filled: held for the delay, then given up on
+            Insert(3, 30);
+            reorder.Tick(129);
+            Assert.AreEqual(5, handed.Count);
+            reorder.Tick(130);
+            CollectionAssert.AreEqual(new ushort[] { 65533, 65534, 65535, 0, 1, 3 }, handed);
+            Insert(2, 140);
+            Assert.AreEqual(6, handed.Count, "given up on: too late");
+
+            // of a jump past its window, what was held handed up, and on from the jump
+            Insert(5, 150);
+            Insert(5000, 150);
+            CollectionAssert.AreEqual(new ushort[] { 5, 5000 }, handed.Skip(6).ToArray());
+        }
+
+        [TestMethod]
+        public async Task InOrderOfTheReorderDelay()
+        {
+            using var offerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlling) });
+            using var answerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlled), ReorderDelay = TimeSpan.FromMilliseconds(500) });
+            var video = offerer.AddTrack("video", new RtpFormat { PayloadType = 96, Name = "VP8", ClockRate = 90000 });
+            offerer.SetAnswer(await answerer.CreateAnswerAsync(await offerer.CreateOfferAsync()));
+            await TestPeers.Until(() => offerer.State == PeerConnectionState.Connected && answerer.State == PeerConnectionState.Connected, "both to connect");
+
+            var received = new ConcurrentQueue<(ushort Sequence, byte First)>();
+            answerer.RtpPacketReceived += (s, e) => received.Enqueue((e.SequenceNumber, e.Buffer[e.PayloadOffset]));
+            int sent = 0;
+            var dropped = new ConcurrentDictionary<ushort, bool>();
+            offerer.DropOutgoing = sequence => Interlocked.Increment(ref sent) % 7 == 3 && dropped.TryAdd(sequence, true);
+            for (int i = 0; i < 40; i++)
+                Assert.IsTrue(offerer.SendRtp(video, new byte[] { (byte)i, 0 }, (uint)(i * 3000), true, 96));
+            await TestPeers.Until(() => received.Count == 40, "every packet");
+            // each in its order, though the lost came again later, of RTX
+            CollectionAssert.AreEqual(Enumerable.Range(0, 40).Select(i => (byte)i).ToArray(), received.Select(r => r.First).ToArray());
+            Assert.IsTrue(dropped.Count >= 5);
+        }
+
+        [TestMethod]
         public async Task LossesOfWhatIsReceivedAskedForAgain()
         {
             using var offerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlling) });
