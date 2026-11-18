@@ -4,6 +4,7 @@ A WebRTC peer connection written in C#, netstandard2.0 and NET10 without any nat
 Built of:
 1. [SharpICE](https://github.com/jimm98y/SharpICE) - ICE [RFC8445](https://www.rfc-editor.org/rfc/rfc8445) and STUN [RFC8489](https://www.rfc-editor.org/rfc/rfc8489)
 1. [SharpSRTP](https://github.com/jimm98y/SharpSRTP) - DTLS-SRTP [RFC5764](https://www.rfc-editor.org/rfc/rfc5764) and SRTP/SRTCP [RFC3711](https://www.rfc-editor.org/rfc/rfc3711)
+1. SharpSCTP - SCTP [RFC9260](https://www.rfc-editor.org/rfc/rfc9260) and data channels [RFC8831](https://www.rfc-editor.org/rfc/rfc8831), [RFC8832](https://www.rfc-editor.org/rfc/rfc8832)
 
 What it does:
 1. SDP offer and answer [RFC8829](https://www.rfc-editor.org/rfc/rfc8829): the media the offer sends, of the formats accepted, received; the rest rejected
@@ -24,9 +25,18 @@ And of a server, that sends:
 1. Sender reports [RFC3550](https://www.rfc-editor.org/rfc/rfc3550) of each track, the receiver's report blocks read, and a BYE as it closes
 1. NACKs [RFC4585](https://www.rfc-editor.org/rfc/rfc4585) answered of the packets last sent, as they went; Picture Loss Indications and Full Intra Requests [RFC5104](https://www.rfc-editor.org/rfc/rfc5104) told of as a key frame requested
 
+And of either side:
+1. Data channels over SCTP in DTLS [RFC8261](https://www.rfc-editor.org/rfc/rfc8261): `CreateDataChannel`, `DataChannelReceived`, of "a=sctp-port" or the drafts' "a=sctpmap"
+1. Header extensions [RFC8285](https://www.rfc-editor.org/rfc/rfc8285) of the IDs negotiated: the MID, transport-wide sequence numbers and abs-send-time on what it sends; the RIDs [RFC8852](https://www.rfc-editor.org/rfc/rfc8852), the audio level [RFC6464](https://www.rfc-editor.org/rfc/rfc6464) and the video orientation of what it receives; "a=extmap-allow-mixed"
+1. Congestion control: transport-wide feedback of what it receives, and of the peer's of what it sends an estimate of the path [draft-ietf-rmcat-gcc-02](https://datatracker.ietf.org/doc/html/draft-ietf-rmcat-gcc-02) - of the delay's trend and the losses - held below the peer's REMB; `EstimatedBitrate`, `BitrateEstimateChanged`; video paced at 2.5 times it
+1. Losses recovered: NACKs of the gaps of what it receives; RTX [RFC4588](https://www.rfc-editor.org/rfc/rfc4588) of both sides; RED [RFC2198](https://www.rfc-editor.org/rfc/rfc2198) and ULPFEC [RFC5109](https://www.rfc-editor.org/rfc/rfc5109) received, and RED's redundancy of audio; of `ReorderDelay`, the packets of each source handed up in order
+1. Simulcast [RFC8853](https://www.rfc-editor.org/rfc/rfc8853) of both sides: the layers of a peer's RIDs received, each of its source; a track of RIDs sending its layers, of the first alone to a peer of none
+1. `GetStats`: of the transport, each source received, each track that sends - of the peer's reports of it and the round trip - and each data channel
+1. Of no allocation of each packet, sent or received, of what it recovers and of its feedback
+
 Tried against Chrome, Edge and Firefox (of OpenH264), which receive its H.264 and PCMU, and recover what is lost of its NACKs.
 
-Checked against them too, of `src/SharpWebRTC.BrowserCheck`: a page that negotiates with a PeerConnection over a WebSocket, of perfect negotiation - the browser impolite - two videos of one payload type, a track added mid-call that sends the browser's video back, decoded, a video the browser stops, and glare. Each browser headless, of a profile of its own; the exit code 0 of all passed:
+Checked against them too, of `src/SharpWebRTC.BrowserCheck`: a page that negotiates with a PeerConnection over a WebSocket, of perfect negotiation - the browser impolite - two videos of one payload type, a track added mid-call that sends the browser's video back, decoded, a video the browser stops, glare, data channels of both sides, congestion control of both sides, losses of either direction recovered of NACKs and RTX, in order, FEC, simulcast of both sides, and the stats of both sides compared. Each browser headless, of a profile of its own; the exit code 0 of all passed:
 ```
 dotnet run --project src/SharpWebRTC.BrowserCheck -- edge|chrome|firefox
 dotnet run --project src/SharpWebRTC.BrowserCheck -- none    # the page's address, for a browser of one's own
