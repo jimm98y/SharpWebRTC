@@ -101,7 +101,7 @@ namespace SharpWebRTC.Tests
             var video = offerer.AddTrack("video", H264());
             var audio = offerer.AddTrack("audio", Opus());
             var received = new ConcurrentQueue<(string Kind, int PayloadType, uint Ssrc, ushort Sequence, uint Timestamp, bool Marker, byte[] Payload)>();
-            answerer.RtpPacketReceived += (s, e) => received.Enqueue((e.Track.Kind, e.PayloadType, e.Ssrc, e.SequenceNumber, e.Timestamp, e.Marker, e.Buffer.Skip(12).Take(e.Count - 12).ToArray()));
+            answerer.RtpPacketReceived += (s, e) => received.Enqueue((e.Track.Kind, e.PayloadType, e.Ssrc, e.SequenceNumber, e.Timestamp, e.Marker, e.Buffer.Skip(e.PayloadOffset).Take(e.PayloadCount).ToArray()));
 
             await Connect(offerer, answerer, trace);
             Assert.AreEqual(2, answerer.Tracks.Count);

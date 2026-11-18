@@ -219,17 +219,10 @@ namespace SharpWebRTC.BrowserCheck
                 forwards = _forwards.Where(t => t.IsSending).ToArray();
             if (forwards.Length == 0)
                 return;
-            // its payload: after the CSRCs and the header extension, before the padding
-            var packet = new ReadOnlySpan<byte>(e.Buffer, e.Offset, e.Count);
-            int at = 12 + 4 * (packet[0] & 0x0F);
-            if ((packet[0] & 0x10) != 0)
-                at += 4 + 4 * BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(at + 2));
-            int end = packet.Length - ((packet[0] & 0x20) != 0 ? packet[packet.Length - 1] : 0);
-            if (at > end)
-                return;
+            var payload = new ReadOnlySpan<byte>(e.Buffer, e.PayloadOffset, e.PayloadCount);
             foreach (var track in forwards)
             {
-                if (_connection.SendRtp(track, packet.Slice(at, end - at), e.Timestamp, e.Marker, e.PayloadType))
+                if (_connection.SendRtp(track, payload, e.Timestamp, e.Marker, e.PayloadType))
                     Interlocked.Increment(ref _forwarded);
             }
         }

@@ -171,6 +171,9 @@ namespace SharpWebRTC
         // of one added, the formats given, which an offer's are matched against; null of one the offer made
         internal IReadOnlyList<RtpFormat> LocalFormats { get; }
 
+        // the header extensions its packets carry, of its media description as negotiated; swapped whole of each negotiation
+        internal volatile RtpExtensions Extensions = RtpExtensions.None;
+
         // what "a=msid" names it of, of one that sends
         internal string Id { get; } = Guid.NewGuid().ToString("N");
 
@@ -218,6 +221,13 @@ namespace SharpWebRTC
             SequenceNumber = BinaryPrimitives.ReadUInt16BigEndian(span.Slice(2));
             Timestamp = BinaryPrimitives.ReadUInt32BigEndian(span.Slice(4));
             Ssrc = BinaryPrimitives.ReadUInt32BigEndian(span.Slice(8));
+            // of its CSRCs and extensions, the payload after them; of padding, the payload before it (RFC 3550 5.1)
+            int offset = 12 + 4 * (span[0] & 0x0F);
+            if ((span[0] & 0x10) != 0 && span.Length >= offset + 4)
+                offset += 4 + 4 * BinaryPrimitives.ReadUInt16BigEndian(span.Slice(offset + 2));
+            int end = (span[0] & 0x20) != 0 ? count - span[count - 1] : count;
+            PayloadOffset = Math.Min(offset, count);
+            PayloadCount = Math.Max(0, end - PayloadOffset);
             return this;
         }
 
@@ -232,6 +242,12 @@ namespace SharpWebRTC
         public ushort SequenceNumber { get; private set; }
         public uint Timestamp { get; private set; }
         public uint Ssrc { get; private set; }
+
+        /// <summary>Where its payload begins in the buffer: after its header, its CSRCs and its header extensions.</summary>
+        public int PayloadOffset { get; private set; }
+
+        /// <summary>The bytes of its payload, its padding not of them.</summary>
+        public int PayloadCount { get; private set; }
     }
 
     /// <summary>
@@ -515,6 +531,18 @@ namespace SharpWebRTC
             public bool IsData;
         }
 
+        // the header extensions negotiated, of their IDs, kept in the offers after (RFC 8285 6); of _sync held
+        private readonly Dictionary<string, int> _extensionIds = new Dictionary<string, int>();
+
+        // of a media description negotiated of a track - the peer's offer, or its answer - its extensions, of what the track's
+        // packets carry; of _sync held
+        private void Negotiated(MediaTrack track, MediaDescription media)
+        {
+            foreach (var (id, uri) in RtpExtensions.Answered(media))
+                _extensionIds[uri] = id;
+            track.Extensions = RtpExtensions.Of(media, track.Mid);
+        }
+
         // the media descriptions of the session, of the last negotiation; of the offer under way, those it offers
         private List<MediaLine> _lines = new List<MediaLine>();
         private List<MediaLine> _offeredLines;
@@ -753,6 +781,7 @@ namespace SharpWebRTC
                     track.Mid = media.Mid;
                     track.Formats = a.Formats;
                     track.CurrentDirection = a.Direction;
+                    Negotiated(track, media);
                 }
                 else if (previous?.Track != null && previous.Mid == media.Mid)
                 {
@@ -1266,6 +1295,7 @@ namespace SharpWebRTC
                         }
                         track.Formats = formats;
                         track.CurrentDirection = negotiated;
+                        Negotiated(track, media);
                         if (Receives(negotiated))
                             received.Add((track, media));
                     }
@@ -1333,8 +1363,8 @@ namespace SharpWebRTC
             public string Setup;
             public MediaDirection Direction;
             public bool ReducedSize;
-            // of the MID header extension, its "a=extmap" ID; 0 of none
-            public int MidExtensionId;
+            // its header extensions, "a=extmap" of each (RFC 8285)
+            public List<(int Id, string Uri)> Extensions;
             // of one that sends, its source and its "a=msid"
             public MediaTrack Track;
             // of the data channels: "a=sctp-port" and "a=max-message-size", of no formats nor direction
@@ -1372,9 +1402,6 @@ namespace SharpWebRTC
             }
         }
 
-        // the ID this connection offers the MID header extension of, of a media description it receives
-        private const int OfferedMidExtensionId = 1;
-
         private static string ToSdp(MediaDirection direction)
         {
             switch (direction)
@@ -1391,7 +1418,7 @@ namespace SharpWebRTC
         // this side does of the feedback. Of one stopped or rejected, its port 0
         private List<MediaSection> OfferSections(List<MediaLine> lines)
         {
-            int midExtensionId = _demux.MidExtensionId != 0 ? _demux.MidExtensionId : OfferedMidExtensionId;
+            var extensions = RtpExtensions.Offered(_extensionIds);
             return lines.Select(line =>
             {
                 var track = line.Track;
@@ -1420,7 +1447,7 @@ namespace SharpWebRTC
                         : AnswerFeedback(format, direction),
                     Setup = "actpass",
                     Direction = direction,
-                    MidExtensionId = Receives(direction) ? midExtensionId : 0,
+                    Extensions = extensions,
                     Track = track,
                 };
             }).ToList();
@@ -1443,8 +1470,8 @@ namespace SharpWebRTC
                     Setup = _isDtlsClient ? "active" : "passive",
                     Direction = a.Direction,
                     ReducedSize = media.HasAttribute("rtcp-rsize"),
-                    // of the offer's header extensions, the MID alone, of the offer's ID (RFC 8285 6), of one it receives
-                    MidExtensionId = Receives(a.Direction) ? RtpDemux.ExtensionId(media, RtpDemux.MidExtensionUri) : 0,
+                    // of the offer's header extensions, those supported, of the offer's IDs (RFC 8285 6)
+                    Extensions = RtpExtensions.Answered(media),
                     Track = a.Track,
                 }
                 : new MediaSection
@@ -1540,8 +1567,8 @@ namespace SharpWebRTC
             media.Lines.Add(SdpLine.Attribute("rtcp-mux"));
             if (section.ReducedSize)
                 media.Lines.Add(SdpLine.Attribute("rtcp-rsize"));
-            if (section.MidExtensionId != 0)
-                media.Lines.Add(SdpLine.Attribute("extmap", section.MidExtensionId.ToString(CultureInfo.InvariantCulture) + " " + RtpDemux.MidExtensionUri));
+            foreach (var (id, uri) in section.Extensions)
+                media.Lines.Add(SdpLine.Attribute("extmap", id.ToString(CultureInfo.InvariantCulture) + " " + uri));
 
             foreach (var format in section.Formats)
             {
@@ -1908,7 +1935,9 @@ namespace SharpWebRTC
             if (format == null)
                 return false;
 
-            int length = RtpHeaderLength + payload.Length;
+            var extensions = track.Extensions;
+            int headerLength = RtpHeaderLength + extensions.Length;
+            int length = headerLength + payload.Length;
             byte[] buffer = ArrayPool<byte>.Shared.Rent(srtp.CalculateRequiredSrtpPayloadLength(length));
             try
             {
@@ -1916,13 +1945,15 @@ namespace SharpWebRTC
                 lock (sender)
                 {
                     ushort sequence = sender.NextSequence;
-                    var header = buffer.AsSpan(0, RtpHeaderLength);
-                    header[0] = 0x80;
+                    var header = buffer.AsSpan(0, headerLength);
+                    header[0] = (byte)(extensions.Length != 0 ? 0x90 : 0x80);
                     header[1] = (byte)((marker ? 0x80 : 0) | (payloadType & 0x7F));
                     BinaryPrimitives.WriteUInt16BigEndian(header.Slice(2), sequence);
                     BinaryPrimitives.WriteUInt32BigEndian(header.Slice(4), timestamp);
                     BinaryPrimitives.WriteUInt32BigEndian(header.Slice(8), sender.Ssrc);
-                    payload.CopyTo(buffer.AsSpan(RtpHeaderLength));
+                    if (extensions.Length != 0)
+                        extensions.Write(header.Slice(RtpHeaderLength), extensions.TransportSequenceId != 0 ? NextTransportSequence() : (ushort)0);
+                    payload.CopyTo(buffer.AsSpan(headerLength));
                     if (srtp.ProtectRtp(buffer, length, out int protectedLength) != 0)
                         return false;
                     sender.NextSequence = unchecked((ushort)(sequence + 1));
@@ -1938,6 +1969,11 @@ namespace SharpWebRTC
                 ArrayPool<byte>.Shared.Return(buffer);
             }
         }
+
+        // the transport-wide sequence number of the next packet of any track (draft-holmer-rmcat-transport-wide-cc-extensions)
+        private int _transportSequence;
+
+        private ushort NextTransportSequence() => unchecked((ushort)Interlocked.Increment(ref _transportSequence));
 
         /// <inheritdoc cref="SendRtp(MediaTrack, ReadOnlySpan{byte}, uint, bool, int)"/>
         public bool SendRtp(MediaTrack track, byte[] payload, int offset, int count, uint timestamp, bool marker, int payloadType)

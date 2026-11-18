@@ -82,7 +82,7 @@ namespace SharpWebRTC.Tests
             using var offerer = new TestOfferer();
             using var answerer = CreateAnswerer(trace);
             var received = new ConcurrentQueue<(string Kind, int PayloadType, uint Ssrc, byte[] Payload)>();
-            answerer.RtpPacketReceived += (s, e) => received.Enqueue((e.Track.Kind, e.PayloadType, e.Ssrc, e.Buffer.Skip(12).Take(e.Count - 12).ToArray()));
+            answerer.RtpPacketReceived += (s, e) => received.Enqueue((e.Track.Kind, e.PayloadType, e.Ssrc, e.Buffer.Skip(e.PayloadOffset).Take(e.PayloadCount).ToArray()));
             var senderReports = new ConcurrentQueue<SenderReport>();
             answerer.RtcpPacketReceived += (s, e) => { foreach (var report in e.SenderReports) senderReports.Enqueue(new SenderReport { SSRC = report.SSRC, NTPTimestamp = report.NTPTimestamp, RTPTimestamp = report.RTPTimestamp, PacketCount = report.PacketCount, OctetCount = report.OctetCount }); };
 

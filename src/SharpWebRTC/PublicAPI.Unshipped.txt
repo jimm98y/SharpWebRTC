@@ -21,3 +21,5 @@ SharpWebRTC.SignalingState.Stable = 0 -> SharpWebRTC.SignalingState
 SharpWebRTC.PeerConnection.Rollback() -> void
 SharpWebRTC.PeerConnection.CreateDataChannel(string label, SharpSCTP.DataChannels.DataChannelOptions options = null) -> SharpSCTP.DataChannels.DataChannel
 SharpWebRTC.PeerConnection.DataChannelReceived -> System.EventHandler<SharpSCTP.DataChannels.DataChannelEventArgs>
+SharpWebRTC.RtpPacketEventArgs.PayloadCount.get -> int
+SharpWebRTC.RtpPacketEventArgs.PayloadOffset.get -> int
