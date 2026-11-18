@@ -1,0 +1,18 @@
+<Window x:Class="Samples.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="clr-namespace:SharpMediaFoundationInterop.WPF;assembly=SharpMediaFoundationInterop.WPF"
+        Title="Transfer data" Width="700" Height="260">
+    <StackPanel>
+        <StackPanel Orientation="Horizontal">
+            <TextBlock Text="Megabytes" VerticalAlignment="Center" Margin="4" />
+            <TextBox x:Name="Megabytes" Width="60" Text="16" />
+            <CheckBox x:Name="Ordered" Content="Ordered" IsChecked="True" VerticalAlignment="Center" Margin="4" />
+            <Button Content="Send" Click="Send" />
+        </StackPanel>
+        <TextBlock Text="Sent" Margin="4" />
+        <ProgressBar x:Name="Sent" Height="12" Margin="4" />
+        <TextBlock Text="Received" Margin="4" />
+        <ProgressBar x:Name="Received" Height="12" Margin="4" />
+        <TextBlock x:Name="Status" Margin="4" />
+    </StackPanel>
+</Window>

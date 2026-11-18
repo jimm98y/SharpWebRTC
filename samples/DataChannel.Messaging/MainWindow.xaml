@@ -1,0 +1,23 @@
+<Window x:Class="Samples.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="clr-namespace:SharpMediaFoundationInterop.WPF;assembly=SharpMediaFoundationInterop.WPF"
+        Title="Messaging" Width="800" Height="400">
+    <UniformGrid Columns="2">
+        <DockPanel Margin="4">
+            <TextBlock DockPanel.Dock="Top" Text="Alice" FontWeight="Bold" Margin="4" />
+            <DockPanel DockPanel.Dock="Bottom">
+                <Button DockPanel.Dock="Right" Content="Send" Click="SendAlice" />
+                <TextBox x:Name="AliceMessage" />
+            </DockPanel>
+            <TextBox x:Name="AliceLog" IsReadOnly="True" VerticalScrollBarVisibility="Auto" />
+        </DockPanel>
+        <DockPanel Margin="4">
+            <TextBlock DockPanel.Dock="Top" Text="Bob" FontWeight="Bold" Margin="4" />
+            <DockPanel DockPanel.Dock="Bottom">
+                <Button DockPanel.Dock="Right" Content="Send" Click="SendBob" />
+                <TextBox x:Name="BobMessage" />
+            </DockPanel>
+            <TextBox x:Name="BobLog" IsReadOnly="True" VerticalScrollBarVisibility="Auto" />
+        </DockPanel>
+    </UniformGrid>
+</Window>

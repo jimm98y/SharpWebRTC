@@ -1,0 +1,14 @@
+<Window x:Class="Samples.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="clr-namespace:SharpMediaFoundationInterop.WPF;assembly=SharpMediaFoundationInterop.WPF"
+        Title="Data channel between two apps" Width="600" Height="400">
+    <DockPanel>
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+            <Button Content="Start" Click="Start" />
+            <TextBox x:Name="Message" Width="300" />
+            <Button Content="Send" Click="Send" IsDefault="True" />
+        </StackPanel>
+        <TextBlock x:Name="Status" DockPanel.Dock="Bottom" Margin="4" Text="Start this app twice: the second calls the first." />
+        <TextBox x:Name="Log" IsReadOnly="True" VerticalScrollBarVisibility="Auto" />
+    </DockPanel>
+</Window>

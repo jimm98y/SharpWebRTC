@@ -1,0 +1,15 @@
+<Window x:Class="Samples.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="clr-namespace:SharpMediaFoundationInterop.WPF;assembly=SharpMediaFoundationInterop.WPF"
+        Title="Video chat" Width="1000" Height="460">
+    <DockPanel>
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+            <Button Content="Join" Click="Join" />
+            <TextBlock x:Name="Status" VerticalAlignment="Center" Margin="8,0" Text="Join from two instances of this app: the second calls the first." />
+        </StackPanel>
+        <Grid>
+            <ctrl:MediaControl x:Name="Remote" />
+            <ctrl:MediaControl x:Name="Local" Width="240" Height="135" HorizontalAlignment="Right" VerticalAlignment="Bottom" />
+        </Grid>
+    </DockPanel>
+</Window>
