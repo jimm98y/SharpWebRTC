@@ -6,7 +6,7 @@ namespace Samples
     public partial class MainWindow : Window
     {
         private readonly VideoCapture _camera = VideoCapture.Camera();
-        private readonly string _file = Path.GetFullPath("recorded.mp4");
+        private readonly string _file = Path.Combine(AppContext.BaseDirectory, "recorded.mp4");
         private VideoEncoder _encoder;
         private Mp4Recorder _recorder;
 

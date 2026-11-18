@@ -16,7 +16,7 @@ namespace Samples
                 return;
             var (pc1, pc2) = (Peers.Create(), Peers.Create());
             var channel = pc1.CreateDataChannel("file");
-            string target = Path.GetFullPath("received-" + Path.GetFileName(dialog.FileName));
+            string target = Path.Combine(AppContext.BaseDirectory, "received-" + Path.GetFileName(dialog.FileName));
             long size = new FileInfo(dialog.FileName).Length;
             (Sent.Maximum, Received.Maximum) = (size, size);
             pc2.DataChannelReceived += (s, a) =>

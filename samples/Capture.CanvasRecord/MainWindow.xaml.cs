@@ -5,7 +5,7 @@ namespace Samples
     // what is drawn on a canvas, encoded of H.264 and recorded to an MP4 file, played back
     public partial class MainWindow : Window
     {
-        private readonly string _file = Path.GetFullPath("canvas.mp4");
+        private readonly string _file = Path.Combine(AppContext.BaseDirectory, "canvas.mp4");
         private CanvasCapture _canvas;
         private Mp4Recorder _recorder;
 
