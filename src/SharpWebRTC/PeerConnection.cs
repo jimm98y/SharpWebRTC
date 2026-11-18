@@ -370,6 +370,8 @@ namespace SharpWebRTC
         // of each RTP packet, its track: of the descriptions last negotiated, swapped whole of each new one
         private volatile RtpDemux _demux = RtpDemux.Empty;
         private readonly Dictionary<uint, ReceptionStatistics> _statistics = new Dictionary<uint, ReceptionStatistics>();
+        // of each source received of video of NACK negotiated, what it is missing; of _sync held
+        private readonly Dictionary<uint, NackGenerator> _nacks = new Dictionary<uint, NackGenerator>();
         private readonly List<MediaTrack> _tracks = new List<MediaTrack>();
         // the peer's candidates trickled before its offer was answered
         private readonly List<string> _pendingCandidates = new List<string>();
@@ -1527,7 +1529,8 @@ namespace SharpWebRTC
         {
             return format.Feedback.Where(type =>
                 type == "nack pli" || type == "transport-cc" ? Receives(direction) || Sends(direction)
-                : (type == "nack" || type == "ccm fir") && Sends(direction)).ToList();
+                : type == "nack" ? Receives(direction) || Sends(direction)
+                : type == "ccm fir" && Sends(direction)).ToList();
         }
 
         private SessionDescription WriteDescription(IReadOnlyList<MediaSection> sections, IReadOnlyList<IceCandidate> candidates)
@@ -1816,6 +1819,9 @@ namespace SharpWebRTC
             }
             else
             {
+                // lost as it comes, of the header SRTP leaves in the clear: before SRTP has seen its index
+                if (DropIncoming?.Invoke(BinaryPrimitives.ReadUInt32BigEndian(buffer.AsSpan(8)), BinaryPrimitives.ReadUInt16BigEndian(buffer.AsSpan(2))) == true)
+                    return;
                 int result = srtp.UnprotectRtp(buffer, count, out int length);
                 if (result != 0 || length < 12)
                 {
@@ -1849,8 +1855,13 @@ namespace SharpWebRTC
                         _statistics[packet.Ssrc] = statistics;
                         lock (track._ssrcs)
                             track._ssrcs.Add(packet.Ssrc);
+                        // of video of NACK negotiated, its losses asked for again (RFC 4585 6.2.1)
+                        if (track.Kind == "video" && packet.Format.Feedback.Contains("nack"))
+                            _nacks[packet.Ssrc] = new NackGenerator(packet.Ssrc);
                     }
                     statistics.RecordPacket(packet.SequenceNumber, packet.Timestamp, packet.Format.ClockRate);
+                    if (_nacks.TryGetValue(packet.Ssrc, out var nacks))
+                        nacks.Received(packet.SequenceNumber);
                 }
                 RtpPacketReceived?.Invoke(this, packet);
                 _rtpPacket = packet;
@@ -2055,6 +2066,9 @@ namespace SharpWebRTC
         // of the tests: a packet sent as lost, of its sequence number, to have the peer ask for it again
         internal Func<ushort, bool> DropOutgoing { get; set; }
 
+        // of the tests and the browser check: a packet received as lost, of its source and sequence number
+        internal Func<uint, ushort, bool> DropIncoming { get; set; }
+
         internal bool SendRtcp(ReadOnlySpan<byte> packet)
         {
             var srtp = _srtp;
@@ -2167,6 +2181,18 @@ namespace SharpWebRTC
                 BinaryPrimitives.WriteUInt32BigEndian(packet.Slice(4), _ssrc);
                 for (int i = 0, length; i < 8 && (length = _arrivals.Write(packet.Slice(8), _ssrc)) > 0; i++)
                     SendRtcp(packet.Slice(0, 8 + length));
+
+                // of the sources missing packets, a NACK of each, after the same empty report
+                long now = TransportFeedback.NowMicroseconds();
+                lock (_sync)
+                {
+                    foreach (var nacks in _nacks.Values)
+                    {
+                        int length = nacks.Write(packet.Slice(8), _ssrc, now);
+                        if (length > 0)
+                            SendRtcp(packet.Slice(0, 8 + length));
+                    }
+                }
             }
             catch (Exception ex)
             {

@@ -204,7 +204,9 @@ namespace SharpWebRTC.Tests
             var sequences = new ConcurrentQueue<ushort>();
             answerer.RtpPacketReceived += (s, e) => sequences.Enqueue(e.SequenceNumber);
 
-            await Connect(offerer, answerer, trace);
+            // of an answerer that asks for nothing of its own: the NACK below the test's
+            offerer.SetAnswer(await answerer.CreateAnswerAsync((await offerer.CreateOfferAsync()).Replace("a=rtcp-fb:96 nack\r\n", "")));
+            await Until(() => offerer.State == PeerConnectionState.Connected && answerer.State == PeerConnectionState.Connected, "both to connect\r\n" + string.Join("\r\n", trace));
             // the third and the fifth lost on the way
             ushort first = 0;
             int sent = 0;

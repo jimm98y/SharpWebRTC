@@ -206,10 +206,27 @@ async function run() {
     check('congestion control of transport-wide feedback, both ways', negotiated && estimated,
       `negotiated ${negotiated}; SharpWebRTC's estimate ${report?.estimate} b/s, changed ${report?.estimates} times; ` +
       `the browser's available outgoing bitrate ${browser === 'Firefox' ? 'not told of by Firefox' : await outgoing() + ' b/s'}`);
+
+    // 7. losses of what SharpWebRTC receives, asked for again: of 1 packet in 20 of the first video dropped as it comes,
+    // the browser's NACKs counted, and the packets sent again
+    const sent = async () => {
+      let out = null;
+      (await first.getStats()).forEach(s => { if (s.type === 'outbound-rtp') out = s; });
+      return { nacks: out?.nackCount || 0, again: out?.retransmittedPacketsSent || 0 };
+    };
+    const before7 = await sent();
+    send({ type: 'lossy', on: true });
+    await sleep(4000);
+    send({ type: 'lossy', on: false });
+    const recovered = await until(() => report?.dropped > 0 && report.recovered >= report.dropped * 0.9, 5000);
+    const after7 = await sent();
+    check('losses of what SharpWebRTC receives, asked for again', recovered && after7.nacks > before7.nacks,
+      `dropped ${report?.dropped}, came again ${report?.recovered}; the browser's NACKs ${after7.nacks - before7.nacks}, ` +
+      `packets sent again ${after7.again - before7.again}`);
   } catch (e) {
     check('the scenarios ran', false, e.message);
   }
-  send({ type: 'result', ok: checks.length === 6 && checks.every(c => c.ok), checks, browser });
+  send({ type: 'result', ok: checks.length === 7 && checks.every(c => c.ok), checks, browser });
 }
 </script>
 </body>

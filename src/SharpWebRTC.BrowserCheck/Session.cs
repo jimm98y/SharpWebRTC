@@ -57,6 +57,11 @@ namespace SharpWebRTC.BrowserCheck
         private int _offers;
         private int _forwarded;
         private int _estimates;
+        // of the page's first video, while lossy: the packets dropped once each, and those of them that came again
+        private readonly ConcurrentDictionary<(uint, ushort), bool> _dropped = new ConcurrentDictionary<(uint, ushort), bool>();
+        private volatile bool _lossy;
+        private int _recovered;
+        private readonly Random _random = new Random(1);
 
         public Session(WebSocket socket, TaskCompletionSource<bool> result, bool verbose)
         {
@@ -102,6 +107,19 @@ namespace SharpWebRTC.BrowserCheck
             connection.NegotiationNeeded += async (s, e) => await Step("negotiation needed", Offer);
             connection.StateChanged += (s, state) => Console.WriteLine($"Connection {state}");
             connection.BitrateEstimateChanged += (s, estimate) => Interlocked.Increment(ref _estimates);
+            // of the page's first video, while lossy, one packet in 20 lost the first time it comes
+            connection.DropIncoming = (ssrc, sequence) =>
+            {
+                var source = _source;
+                if (!_lossy || source == null || !source.Ssrcs.Contains(ssrc) || _dropped.ContainsKey((ssrc, sequence)))
+                    return false;
+                lock (_random)
+                {
+                    if (_random.Next(20) != 0)
+                        return false;
+                }
+                return _dropped.TryAdd((ssrc, sequence), true);
+            };
 
             using var reports = new Timer(_ => _ = Report(), null, 500, 500);
             try
@@ -180,6 +198,10 @@ namespace SharpWebRTC.BrowserCheck
                 case "add-track":
                     AddTrack();
                     break;
+                case "lossy":
+                    _lossy = message.GetProperty("on").GetBoolean();
+                    Console.WriteLine($"Lossy: {_lossy}");
+                    break;
                 case "data-channel":
                     var created = _connection.CreateDataChannel("of SharpWebRTC");
                     created.Opened += (s, e) => created.Send("hello of SharpWebRTC");
@@ -214,6 +236,8 @@ namespace SharpWebRTC.BrowserCheck
         private void OnRtp(object sender, RtpPacketEventArgs e)
         {
             _packets.AddOrUpdate(e.Track, 1, (track, count) => count + 1);
+            if (_dropped.TryGetValue((e.Ssrc, e.SequenceNumber), out bool pending) && pending && _dropped.TryUpdate((e.Ssrc, e.SequenceNumber), false, true))
+                Interlocked.Increment(ref _recovered);
             if (e.Track != _source)
                 return;
             MediaTrack[] forwards;
@@ -246,6 +270,8 @@ namespace SharpWebRTC.BrowserCheck
                     forwarded = Volatile.Read(ref _forwarded),
                     estimate = connection.EstimatedBitrate,
                     estimates = Volatile.Read(ref _estimates),
+                    dropped = _dropped.Count,
+                    recovered = Volatile.Read(ref _recovered),
                     tracks = connection.Tracks.Select(t => new
                     {
                         mid = t.Mid,

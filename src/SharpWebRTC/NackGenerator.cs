@@ -1,0 +1,159 @@
+﻿using System;
+using System.Buffers.Binary;
+
+namespace SharpWebRTC
+{
+    /// <summary>
+    /// The packets of a source of the peer's found missing, of the gaps of its sequence numbers, to be asked for again of a
+    /// generic NACK (RFC 4585 6.2.1): each asked for once found, and again each <see cref="RetryInterval"/> until it comes,
+    /// of <see cref="MaxRetries"/> times at most; of one older than the window, no more. Of no allocation: the missing are
+    /// kept in a ring of the window's size.
+    /// </summary>
+    internal sealed class NackGenerator
+    {
+        public const int Window = 512;
+        public const int MaxRetries = 10;
+        public const long RetryInterval = 100_000; // microseconds
+        // the entries one NACK is of at most, each a packet and a bit of each of the 16 after it
+        public const int MaxEntries = 32;
+
+        // of each slot, the unwrapped sequence number missing, of -1 of none; when it was last asked for, and how often
+        private readonly long[] _missing = new long[Window];
+        private readonly long[] _askedAt = new long[Window];
+        private readonly byte[] _asked = new byte[Window];
+        private long _highest = -1;
+        private int _count;
+
+        public NackGenerator(uint ssrc)
+        {
+            Ssrc = ssrc;
+            for (int i = 0; i < Window; i++)
+                _missing[i] = -1;
+        }
+
+        public uint Ssrc { get; }
+
+        /// <summary>The packets missing now.</summary>
+        public int Missing { get { lock (_missing) return _count; } }
+
+        /// <summary>A packet of the source arrived: of a gap before it, the packets of the gap missing; of one missing, found.</summary>
+        public void Received(ushort sequence)
+        {
+            lock (_missing)
+            {
+                if (_highest < 0)
+                {
+                    _highest = sequence;
+                    return;
+                }
+                long unwrapped = _highest + (short)(ushort)(sequence - (ushort)_highest);
+                if (unwrapped - _highest >= Window)
+                {
+                    // of a jump past the window, none of what was missing is asked for any more, nor the oldest of the gap
+                    for (int i = 0; i < Window; i++)
+                        _missing[i] = -1;
+                    _count = 0;
+                    for (long s = unwrapped - Window + 1; s < unwrapped; s++)
+                        Add(s);
+                    _highest = unwrapped;
+                }
+                else if (unwrapped > _highest)
+                {
+                    // what the window moved past is no longer asked for; the gap is
+                    for (long s = _highest + 1; s <= unwrapped; s++)
+                        Remove(s - Window);
+                    for (long s = _highest + 1; s < unwrapped; s++)
+                        Add(s);
+                    _highest = unwrapped;
+                }
+                else
+                {
+                    Remove(unwrapped);
+                }
+            }
+        }
+
+        private void Add(long sequence)
+        {
+            int slot = (int)(sequence % Window);
+            if (_missing[slot] < 0)
+                _count++;
+            _missing[slot] = sequence;
+            _askedAt[slot] = 0;
+            _asked[slot] = 0;
+        }
+
+        private void Remove(long sequence)
+        {
+            if (sequence < 0)
+                return;
+            int slot = (int)(sequence % Window);
+            if (_missing[slot] != sequence)
+                return;
+            _missing[slot] = -1;
+            _count--;
+        }
+
+        /// <summary>
+        /// A NACK of the packets to ask for now, into the span - of 12 bytes and 4 of each of <see cref="MaxEntries"/> entries -
+        /// of the sender's source; 0 of none.
+        /// </summary>
+        public int Write(Span<byte> packet, uint senderSsrc, long nowMicroseconds)
+        {
+            lock (_missing)
+            {
+                if (_count == 0)
+                    return 0;
+                int entries = 0;
+                long pid = -1;
+                int blp = 0;
+                for (long s = Math.Max(0, _highest - Window + 1); s <= _highest; s++)
+                {
+                    int slot = (int)(s % Window);
+                    if (_missing[slot] != s)
+                        continue;
+                    if (_asked[slot] >= MaxRetries)
+                    {
+                        // asked for as often as it is to be: given up on
+                        Remove(s);
+                        continue;
+                    }
+                    if (_askedAt[slot] != 0 && nowMicroseconds - _askedAt[slot] < RetryInterval)
+                        continue;
+                    if (pid >= 0 && s - pid <= 16)
+                    {
+                        blp |= 1 << (int)(s - pid - 1);
+                    }
+                    else
+                    {
+                        if (pid >= 0)
+                            WriteEntry(packet, entries++, pid, blp);
+                        if (entries == MaxEntries)
+                            break;
+                        pid = s;
+                        blp = 0;
+                    }
+                    _askedAt[slot] = nowMicroseconds;
+                    _asked[slot]++;
+                }
+                if (pid >= 0 && entries < MaxEntries)
+                    WriteEntry(packet, entries++, pid, blp);
+                if (entries == 0)
+                    return 0;
+                int length = 12 + 4 * entries;
+                packet[0] = 0x81;
+                packet[1] = 205;
+                BinaryPrimitives.WriteUInt16BigEndian(packet.Slice(2), (ushort)(length / 4 - 1));
+                BinaryPrimitives.WriteUInt32BigEndian(packet.Slice(4), senderSsrc);
+                BinaryPrimitives.WriteUInt32BigEndian(packet.Slice(8), Ssrc);
+                return length;
+            }
+        }
+
+        private static void WriteEntry(Span<byte> packet, int entry, long pid, int blp)
+        {
+            BinaryPrimitives.WriteUInt16BigEndian(packet.Slice(12 + 4 * entry), (ushort)pid);
+            BinaryPrimitives.WriteUInt16BigEndian(packet.Slice(14 + 4 * entry), (ushort)blp);
+        }
+    }
+}

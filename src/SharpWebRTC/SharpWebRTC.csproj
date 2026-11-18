@@ -13,6 +13,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="SharpWebRTC.Tests" />
+    <!-- of the browser check: losses made of the packets received -->
+    <InternalsVisibleTo Include="SharpWebRTC.BrowserCheck" />
   </ItemGroup>
 
   <!-- the public API: listed in PublicAPI.*.txt, and checked against the last release (doc/public-api.md) -->
