@@ -1,0 +1,23 @@
+<Window x:Class="Samples.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="clr-namespace:SharpMediaFoundationInterop.WPF;assembly=SharpMediaFoundationInterop.WPF"
+        Title="End to end encryption of encoded frames" Width="1000" Height="460">
+    <DockPanel>
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+            <Button Content="Call" Click="Call" />
+            <TextBlock Text="Key" VerticalAlignment="Center" Margin="8,0,4,0" />
+            <TextBox x:Name="Key" Width="120" Text="secret" />
+            <CheckBox x:Name="Decrypt" Content="Decrypt" IsChecked="True" VerticalAlignment="Center" Margin="4" />
+        </StackPanel>
+        <UniformGrid Columns="2">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Text="Received, decrypted of the key" Margin="4" />
+                <ctrl:MediaControl x:Name="Received" />
+            </DockPanel>
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Text="What a middlebox sees: encrypted" Margin="4" />
+                <ctrl:MediaControl x:Name="Middlebox" />
+            </DockPanel>
+        </UniformGrid>
+    </DockPanel>
+</Window>

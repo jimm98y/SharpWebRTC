@@ -1,0 +1,10 @@
+<Window x:Class="Samples.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="clr-namespace:SharpMediaFoundationInterop.WPF;assembly=SharpMediaFoundationInterop.WPF"
+        Title="Audio processing" Width="500" Height="200">
+    <StackPanel>
+        <CheckBox x:Name="LowPass" Content="Low-pass filter" IsChecked="True" Margin="8" />
+        <TextBlock Margin="8" Text="The microphone's sound, filtered, played: put on headphones." />
+        <ProgressBar x:Name="Level" Height="12" Margin="8" Maximum="0.3" />
+    </StackPanel>
+</Window>

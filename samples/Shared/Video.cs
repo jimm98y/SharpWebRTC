@@ -90,7 +90,7 @@ namespace Samples
         private readonly Stopwatch _clock = Stopwatch.StartNew();
         private IMediaVideoEncoder _encoder;
         private IMediaVideoTransform _converter;
-        private byte[] _nv12, _au, _padded;
+        private byte[] _nv12, _au, _cropped;
         private int _width, _height;
         private VideoCodec _codec;
         private volatile bool _restart;
@@ -116,14 +116,16 @@ namespace Samples
             if (_encoder == null || _restart || width != _width || height != _height || Codec != _codec)
                 Create(width, height);
             long ticks = _clock.Elapsed.Ticks;
-            if (_padded != null)
+            int encoded = (int)_encoder.Width * (int)_encoder.Height * 4;
+            if (_cropped != null)
             {
-                // of the size the encoder works in, of 16 pixels each way: the picture its top left
-                for (int y = 0; y < height; y++)
-                    Buffer.BlockCopy(bgra, y * width * 4, _padded, y * (int)_encoder.Width * 4, width * 4);
-                bgra = _padded;
+                // of the size the encoder works in, of 16 pixels each way, the picture's top left: an encoder that does not crop
+                // would show the rest black
+                for (int y = 0; y < _encoder.Height; y++)
+                    Buffer.BlockCopy(bgra, y * width * 4, _cropped, y * (int)_encoder.Width * 4, (int)_encoder.Width * 4);
+                bgra = _cropped;
             }
-            if (!_converter.ProcessInput(bgra, ticks) || !_converter.ProcessOutput(ref _nv12, out _) || !_encoder.ProcessInput(_nv12, ticks))
+            if (!_converter.ProcessInput(bgra.AsSpan(0, encoded), ticks) || !_converter.ProcessOutput(ref _nv12, out _) || !_encoder.ProcessInput(_nv12, ticks))
                 return;
             uint timestamp = (uint)(ticks * 9 / 1000);
             while (_encoder.ProcessOutput(ref _au, out uint length))
@@ -138,11 +140,11 @@ namespace Samples
             Dispose();
             _restart = false;
             (_width, _height, _codec) = (width, height, Codec);
-            _encoder = MediaCodecs.CreateVideoEncoder(_codec, new VideoEncoderOptions { Width = (uint)width, Height = (uint)height, FpsNom = Fps, FpsDenom = 1, Bitrate = _bitrate, RateControl = RateControlMode.ConstantBitrate, KeyFrameInterval = Fps * 2, LowLatency = true });
+            _encoder = MediaCodecs.CreateVideoEncoder(_codec, new VideoEncoderOptions { Width = (uint)width & ~15u, Height = (uint)height & ~15u, FpsNom = Fps, FpsDenom = 1, Bitrate = _bitrate, RateControl = RateControlMode.ConstantBitrate, KeyFrameInterval = Fps * 2, LowLatency = true });
             _encoder.Initialize();
             _converter = MediaCodecs.CreateColorConverter(MediaFormats.RGB32, MediaFormats.NV12, new ColorConverterOptions { Width = _encoder.Width, Height = _encoder.Height, TopDown = true });
             _converter.Initialize();
-            _padded = _encoder.Width != width || _encoder.Height != height ? new byte[_encoder.Width * _encoder.Height * 4] : null;
+            _cropped = _encoder.Width != width ? new byte[_encoder.Width * _encoder.Height * 4] : null;
             _nv12 = new byte[_converter.OutputSize];
             _au = new byte[_encoder.OutputSize];
         }
