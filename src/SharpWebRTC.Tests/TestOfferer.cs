@@ -223,11 +223,14 @@ namespace SharpWebRTC.Tests
 
         /// <summary>An RTP packet of the source given, its sequence counting up of it, of the header extensions given, of the one-byte form.</summary>
         public ushort SendRtp(uint ssrc, int payloadType, byte[] payload, uint timestamp, bool marker, params (int Id, string Value)[] extensions)
+            => SendRtp(ssrc, payloadType, payload, timestamp, marker, extensions.Select(e => (e.Id, Encoding.ASCII.GetBytes(e.Value))).ToArray());
+
+        /// <summary>As the one of strings, of the extensions' bytes.</summary>
+        public ushort SendRtp(uint ssrc, int payloadType, byte[] payload, uint timestamp, bool marker, params (int Id, byte[] Value)[] extensions)
         {
             var elements = new System.Collections.Generic.List<byte>();
-            foreach (var (id, value) in extensions)
+            foreach (var (id, bytes) in extensions)
             {
-                byte[] bytes = Encoding.ASCII.GetBytes(value);
                 elements.Add((byte)((id << 4) | (bytes.Length - 1)));
                 elements.AddRange(bytes);
             }

@@ -87,3 +87,6 @@ SharpWebRTC.PeerConnectionStats.RemoteCandidate.get -> string
 SharpWebRTC.PeerConnectionStats.RoundTripTime.get -> System.TimeSpan?
 SharpWebRTC.PeerConnectionStats.State.get -> SharpWebRTC.PeerConnectionState
 SharpWebRTC.PeerConnectionStats.Timestamp.get -> System.DateTime
+SharpWebRTC.RtpPacketEventArgs.AudioLevel.get -> int?
+SharpWebRTC.RtpPacketEventArgs.VideoRotation.get -> int?
+SharpWebRTC.RtpPacketEventArgs.VoiceActivity.get -> bool?

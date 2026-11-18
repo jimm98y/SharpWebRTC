@@ -103,7 +103,7 @@ namespace SharpWebRTC.Tests
         public async Task TakesTheMidExtensionAloneOfTheOffers()
         {
             using var connection = new PeerConnection();
-            string offer = Offer.Replace("a=rtcp-mux\r\n", "a=rtcp-mux\r\na=extmap:2 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time\r\na=extmap:9 urn:ietf:params:rtp-hdrext:sdes:mid\r\n");
+            string offer = Offer.Replace("a=rtcp-mux\r\n", "a=rtcp-mux\r\na=extmap:2 urn:ietf:params:rtp-hdrext:toffset\r\na=extmap:9 urn:ietf:params:rtp-hdrext:sdes:mid\r\n");
             var answer = SessionDescription.Parse(await connection.CreateAnswerAsync(offer));
 
             Assert.AreEqual("9 urn:ietf:params:rtp-hdrext:sdes:mid", answer.Media[0].GetAttributes("extmap").Single(), "of the offer's ID");

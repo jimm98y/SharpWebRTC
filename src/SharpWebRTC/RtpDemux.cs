@@ -73,6 +73,10 @@ namespace SharpWebRTC
         public int RidExtensionId { get; }
         public int RepairedRidExtensionId { get; }
 
+        /// <summary>The IDs of the audio level's header extension (RFC 6464) and the video orientation's, as negotiated; 0 of none.</summary>
+        public int AudioLevelExtensionId { get; private set; }
+        public int VideoOrientationExtensionId { get; private set; }
+
         /// <summary>
         /// Of the tracks received, each of the peer's media description of it: what it signals of their sources and MID
         /// extension, and their payload types. Of the sources the previous one bound, those of a track still received, and not
@@ -89,7 +93,7 @@ namespace SharpWebRTC
             var shared = new HashSet<int>();
             int midExtensionId = 0;
             int transportSequenceExtensionId = 0;
-            int ridExtensionId = 0, repairedRidExtensionId = 0;
+            int ridExtensionId = 0, repairedRidExtensionId = 0, audioLevelExtensionId = 0, videoOrientationExtensionId = 0;
 
             foreach (var (track, remote) in pairs)
             {
@@ -103,6 +107,10 @@ namespace SharpWebRTC
                     ridExtensionId = ExtensionId(remote, RtpExtensions.Rid);
                 if (repairedRidExtensionId == 0)
                     repairedRidExtensionId = ExtensionId(remote, RtpExtensions.RepairedRid);
+                if (audioLevelExtensionId == 0)
+                    audioLevelExtensionId = ExtensionId(remote, RtpExtensions.AudioLevel);
+                if (videoOrientationExtensionId == 0)
+                    videoOrientationExtensionId = ExtensionId(remote, RtpExtensions.VideoOrientation);
 
                 // "a=ssrc:<ssrc> <attribute>": a source the peer sends of it; one of two media descriptions, of neither
                 foreach (string value in remote.GetAttributes("ssrc"))
@@ -140,6 +148,8 @@ namespace SharpWebRTC
             var demux = new RtpDemux(byMid, bySignaledSsrc, payloadTypes, midExtensionId, transportSequenceExtensionId, ridExtensionId, repairedRidExtensionId);
             foreach (var pair in rtxOf)
                 demux._rtx[pair.Key] = pair.Value;
+            demux.AudioLevelExtensionId = audioLevelExtensionId;
+            demux.VideoOrientationExtensionId = videoOrientationExtensionId;
             if (previous != null)
             {
                 var tracks = new HashSet<MediaTrack>(pairs.Select(p => p.Track));

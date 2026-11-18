@@ -360,6 +360,15 @@ namespace SharpWebRTC
         /// <summary>Of simulcast received, the RID of the layer it is of (RFC 8853); else null.</summary>
         public string Rid { get; internal set; }
 
+        /// <summary>Of audio of the audio level negotiated, its level (RFC 6464): of -dBov, of 0, the loudest, to 127; else null.</summary>
+        public int? AudioLevel { get; internal set; }
+
+        /// <summary>Of audio of the audio level negotiated, whether the sender found voice in it; else null.</summary>
+        public bool? VoiceActivity { get; internal set; }
+
+        /// <summary>Of video of its orientation negotiated, the rotation it is to be shown of, of degrees clockwise; else null.</summary>
+        public int? VideoRotation { get; internal set; }
+
         /// <summary>Where its payload begins in the buffer: after its header, its CSRCs and its header extensions.</summary>
         public int PayloadOffset { get; private set; }
 
@@ -856,7 +865,7 @@ namespace SharpWebRTC
                 }
 
                 RemoteDescription = remote;
-                LocalDescription = WriteDescription(AnswerSections(remote, answered), candidates);
+                LocalDescription = WriteDescription(AnswerSections(remote, answered), candidates, remote.HasAttribute("extmap-allow-mixed"));
                 if (first)
                     Begin(remote, ufrag, password);
                 result = LocalDescription.ToString();
@@ -1398,7 +1407,7 @@ namespace SharpWebRTC
                     _sessionVersion++;
                     candidates = _agent.LocalCandidates;
                 }
-                LocalDescription = WriteDescription(OfferSections(lines), candidates);
+                LocalDescription = WriteDescription(OfferSections(lines), candidates, allowMixed: true);
                 return LocalDescription.ToString();
             }
             finally
@@ -1700,7 +1709,6 @@ namespace SharpWebRTC
         // this side does of the feedback. Of one stopped or rejected, its port 0
         private List<MediaSection> OfferSections(List<MediaLine> lines)
         {
-            var extensions = RtpExtensions.Offered(_extensionIds);
             return lines.Select(line =>
             {
                 var track = line.Track;
@@ -1731,7 +1739,7 @@ namespace SharpWebRTC
                         : AnswerFeedback(format, direction),
                     Setup = "actpass",
                     Direction = direction,
-                    Extensions = extensions,
+                    Extensions = RtpExtensions.Offered(_extensionIds, track.Kind),
                     Track = track,
                 };
             }).ToList();
@@ -1781,7 +1789,9 @@ namespace SharpWebRTC
                 : type == "ccm fir" && Sends(direction)).ToList();
         }
 
-        private SessionDescription WriteDescription(IReadOnlyList<MediaSection> sections, IReadOnlyList<IceCandidate> candidates)
+        // of an offer, or of an answer to an offer of it: "a=extmap-allow-mixed" (RFC 8285 6), of extensions of both forms the
+        // peer may send, as this side reads both
+        private SessionDescription WriteDescription(IReadOnlyList<MediaSection> sections, IReadOnlyList<IceCandidate> candidates, bool allowMixed)
         {
             var description = new SessionDescription();
             description.Lines.Add(new SdpLine('v', "0"));
@@ -1791,6 +1801,8 @@ namespace SharpWebRTC
             description.Lines.Add(new SdpLine('t', "0 0"));
             if (_agent.IsLite)
                 description.Lines.Add(SdpLine.Attribute("ice-lite"));
+            if (allowMixed)
+                description.Lines.Add(SdpLine.Attribute("extmap-allow-mixed"));
             var mids = sections.Where(s => !s.IsRejected && s.Mid != null).Select(s => s.Mid).ToList();
             if (mids.Count > 0)
                 description.Lines.Add(SdpLine.Attribute("group", "BUNDLE " + string.Join(" ", mids)));
@@ -2489,6 +2501,20 @@ namespace SharpWebRTC
         {
             var packet = (Interlocked.Exchange(ref _rtpPacket, null) ?? new RtpPacketEventArgs()).Set(track, track.GetFormat(buffer[1] & 0x7F), buffer, length, arrival);
             packet.Rid = track.RidOf(packet.Ssrc);
+            // of audio, its level (RFC 6464: of -dBov, of 0 to 127, and voice activity); of video, its orientation's rotation
+            var demux = _demux;
+            if (demux.AudioLevelExtensionId != 0 && RtpHeader.TryFindExtension(buffer.AsSpan(0, length), demux.AudioLevelExtensionId, out var level) && level.Length >= 1)
+            {
+                packet.AudioLevel = level[0] & 0x7F;
+                packet.VoiceActivity = (level[0] & 0x80) != 0;
+            }
+            else
+            {
+                packet.AudioLevel = null;
+                packet.VoiceActivity = null;
+            }
+            packet.VideoRotation = demux.VideoOrientationExtensionId != 0 && RtpHeader.TryFindExtension(buffer.AsSpan(0, length), demux.VideoOrientationExtensionId, out var orientation) && orientation.Length >= 1
+                ? (orientation[0] & 0x03) * 90 : (int?)null;
             try
             {
                 RtpPacketReceived?.Invoke(this, packet);
