@@ -14,7 +14,8 @@ SharpWebRTC.PeerConnection.NegotiationNeeded -> System.EventHandler
 SharpWebRTC.PeerConnection.SignalingState.get -> SharpWebRTC.SignalingState
 SharpWebRTC.PeerConnection.TrackAdded -> System.EventHandler<SharpWebRTC.MediaTrack>
 SharpWebRTC.SignalingState
-SharpWebRTC.SignalingState.Closed = 3 -> SharpWebRTC.SignalingState
+SharpWebRTC.SignalingState.Closed = 4 -> SharpWebRTC.SignalingState
+SharpWebRTC.SignalingState.HaveRemotePrAnswer = 3 -> SharpWebRTC.SignalingState
 SharpWebRTC.SignalingState.HaveLocalOffer = 1 -> SharpWebRTC.SignalingState
 SharpWebRTC.SignalingState.HaveRemoteOffer = 2 -> SharpWebRTC.SignalingState
 SharpWebRTC.SignalingState.Stable = 0 -> SharpWebRTC.SignalingState
@@ -96,3 +97,4 @@ SharpWebRTC.OutboundRtpStats.Rid.get -> string
 SharpWebRTC.PeerConnection.AddTrack(string kind, SharpWebRTC.MediaDirection direction, string[] rids, params SharpWebRTC.SDP.RtpFormat[] formats) -> SharpWebRTC.MediaTrack
 SharpWebRTC.PeerConnection.SendRtp(SharpWebRTC.MediaTrack track, string rid, System.ReadOnlySpan<byte> payload, uint timestamp, bool marker, int payloadType) -> bool
 SharpWebRTC.PeerConnection.SendRtp(SharpWebRTC.MediaTrack track, string rid, byte[] payload, int offset, int count, uint timestamp, bool marker, int payloadType) -> bool
+SharpWebRTC.PeerConnection.SetAnswer(string answer, bool provisional) -> void
