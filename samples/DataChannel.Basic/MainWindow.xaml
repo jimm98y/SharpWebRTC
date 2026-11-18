@@ -1,0 +1,16 @@
+<Window x:Class="Samples.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="clr-namespace:SharpMediaFoundationInterop.WPF;assembly=SharpMediaFoundationInterop.WPF"
+        Title="Transmit text" Width="800" Height="400">
+    <DockPanel>
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+            <Button Content="Start" Click="Start" />
+            <Button Content="Send" Click="Send" />
+            <Button Content="Stop" Click="Stop" />
+        </StackPanel>
+        <UniformGrid Columns="2">
+            <TextBox x:Name="Outgoing" AcceptsReturn="True" TextWrapping="Wrap" Text="Type some text, then press Send." />
+            <TextBox x:Name="Incoming" IsReadOnly="True" TextWrapping="Wrap" />
+        </UniformGrid>
+    </DockPanel>
+</Window>

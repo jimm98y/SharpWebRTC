@@ -1,0 +1,14 @@
+<Window x:Class="Samples.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="clr-namespace:SharpMediaFoundationInterop.WPF;assembly=SharpMediaFoundationInterop.WPF"
+        Title="Peer connection as input to sound processing" Width="500" Height="240">
+    <StackPanel>
+        <Button Content="Call" Click="Call" HorizontalAlignment="Left" />
+        <StackPanel Orientation="Horizontal">
+            <TextBlock Text="Gain" VerticalAlignment="Center" Margin="8,0,4,0" />
+            <Slider x:Name="Gain" Width="200" Minimum="0" Maximum="4" Value="1" VerticalAlignment="Center" />
+        </StackPanel>
+        <CheckBox x:Name="LowPass" Content="Low-pass filter" Margin="8" />
+        <ProgressBar x:Name="Level" Height="12" Margin="8" Maximum="0.3" />
+    </StackPanel>
+</Window>

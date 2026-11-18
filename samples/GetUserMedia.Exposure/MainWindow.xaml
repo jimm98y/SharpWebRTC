@@ -1,0 +1,25 @@
+<Window x:Class="Samples.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="clr-namespace:SharpMediaFoundationInterop.WPF;assembly=SharpMediaFoundationInterop.WPF"
+        Title="Control exposure" Width="800" Height="420">
+    <DockPanel>
+        <Grid DockPanel.Dock="Top" Margin="4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition />
+                <RowDefinition />
+            </Grid.RowDefinitions>
+            <TextBlock Text="Exposure" Margin="4" />
+            <Slider x:Name="Exposure" Grid.Column="1" />
+            <CheckBox x:Name="AutoExposure" Content="Auto" Grid.Column="2" Margin="4" />
+            <TextBlock Text="Focus" Grid.Row="1" Margin="4" />
+            <Slider x:Name="FocusSlider" Grid.Row="1" Grid.Column="1" />
+            <CheckBox x:Name="AutoFocus" Content="Auto" Grid.Row="1" Grid.Column="2" Margin="4" />
+        </Grid>
+        <ctrl:MediaControl x:Name="Video" />
+    </DockPanel>
+</Window>

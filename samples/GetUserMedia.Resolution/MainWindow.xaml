@@ -1,0 +1,18 @@
+<Window x:Class="Samples.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="clr-namespace:SharpMediaFoundationInterop.WPF;assembly=SharpMediaFoundationInterop.WPF"
+        Title="Choose camera resolution" Width="800" Height="560">
+    <DockPanel>
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+            <Button Content="QVGA" Tag="320x240" Click="Open" />
+            <Button Content="VGA" Tag="640x480" Click="Open" />
+            <Button Content="HD" Tag="1280x720" Click="Open" />
+            <Button Content="Full HD" Tag="1920x1080" Click="Open" />
+            <Button Content="4K" Tag="3840x2160" Click="Open" />
+            <TextBlock x:Name="Size" VerticalAlignment="Center" Margin="8,0">
+                <Run Text="{Binding Source.Width, Mode=OneWay}" /> x <Run Text="{Binding Source.Height, Mode=OneWay}" />
+            </TextBlock>
+        </StackPanel>
+        <ctrl:MediaControl x:Name="Video" />
+    </DockPanel>
+</Window>

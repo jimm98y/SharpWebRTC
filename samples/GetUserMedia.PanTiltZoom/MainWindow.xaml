@@ -1,0 +1,25 @@
+<Window x:Class="Samples.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="clr-namespace:SharpMediaFoundationInterop.WPF;assembly=SharpMediaFoundationInterop.WPF"
+        Title="Control camera pan, tilt, and zoom" Width="800" Height="600">
+    <DockPanel>
+        <Grid DockPanel.Dock="Top" Margin="4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition />
+                <RowDefinition />
+                <RowDefinition />
+            </Grid.RowDefinitions>
+            <TextBlock Text="Pan" Margin="4" />
+            <Slider x:Name="Pan" Grid.Column="1" />
+            <TextBlock Text="Tilt" Grid.Row="1" Margin="4" />
+            <Slider x:Name="Tilt" Grid.Row="1" Grid.Column="1" />
+            <TextBlock Text="Zoom" Grid.Row="2" Margin="4" />
+            <Slider x:Name="Zoom" Grid.Row="2" Grid.Column="1" />
+        </Grid>
+        <ctrl:MediaControl x:Name="Video" />
+    </DockPanel>
+</Window>

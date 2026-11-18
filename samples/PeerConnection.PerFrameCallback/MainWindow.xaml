@@ -1,0 +1,10 @@
+<Window x:Class="Samples.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="clr-namespace:SharpMediaFoundationInterop.WPF;assembly=SharpMediaFoundationInterop.WPF"
+        Title="Peer connection and a callback of each frame" Width="800" Height="520">
+    <DockPanel>
+        <Button DockPanel.Dock="Top" HorizontalAlignment="Left" Content="Call" Click="Call" />
+        <TextBlock x:Name="Metadata" DockPanel.Dock="Bottom" Margin="4" FontFamily="Consolas" />
+        <ctrl:MediaControl x:Name="Remote" />
+    </DockPanel>
+</Window>

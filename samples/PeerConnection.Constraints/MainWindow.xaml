@@ -1,0 +1,19 @@
+<Window x:Class="Samples.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="clr-namespace:SharpMediaFoundationInterop.WPF;assembly=SharpMediaFoundationInterop.WPF"
+        Title="Constraints and statistics" Width="1000" Height="560">
+    <DockPanel>
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+            <TextBlock Text="Width" VerticalAlignment="Center" Margin="4" />
+            <Slider x:Name="WidthSlider" Width="120" Minimum="160" Maximum="1920" Value="640" VerticalAlignment="Center" />
+            <TextBlock Text="Frame rate" VerticalAlignment="Center" Margin="4" />
+            <Slider x:Name="FrameRate" Width="120" Minimum="1" Maximum="30" Value="30" VerticalAlignment="Center" />
+            <Button Content="Call" Click="Call" />
+        </StackPanel>
+        <TextBlock x:Name="Stats" DockPanel.Dock="Bottom" Margin="4" FontFamily="Consolas" />
+        <UniformGrid Columns="2">
+            <ctrl:MediaControl x:Name="Local" />
+            <ctrl:MediaControl x:Name="Remote" />
+        </UniformGrid>
+    </DockPanel>
+</Window>

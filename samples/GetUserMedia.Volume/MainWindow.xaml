@@ -1,0 +1,22 @@
+<Window x:Class="Samples.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="clr-namespace:SharpMediaFoundationInterop.WPF;assembly=SharpMediaFoundationInterop.WPF"
+        Title="Audio volume" Width="420" Height="200">
+    <Grid Margin="8">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition />
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <TextBlock Text="Instant" Margin="4" />
+        <ProgressBar x:Name="Instant" Grid.Column="1" Height="12" Maximum="0.5" />
+        <TextBlock Text="Slow" Grid.Row="1" Margin="4" />
+        <ProgressBar x:Name="Slow" Grid.Row="1" Grid.Column="1" Height="12" Maximum="0.5" />
+        <TextBlock Text="Clip" Grid.Row="2" Margin="4" />
+        <ProgressBar x:Name="Clipping" Grid.Row="2" Grid.Column="1" Height="12" Maximum="1" />
+    </Grid>
+</Window>

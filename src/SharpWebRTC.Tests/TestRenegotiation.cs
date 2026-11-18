@@ -65,6 +65,29 @@ namespace SharpWebRTC.Tests
         }
 
         [TestMethod]
+        public async Task TakesAProvisionalAnswerAndThenTheFinalOne()
+        {
+            var trace = new ConcurrentQueue<string>();
+            using var offerer = Create(SharpICE.IceRole.Controlling, trace, "offerer");
+            using var answerer = Create(SharpICE.IceRole.Controlled, trace, "answerer");
+            var audio = offerer.AddTrack("audio", MediaDirection.SendOnly, Opus());
+            var atAnswerer = Received(answerer);
+            string answer = await answerer.CreateAnswerAsync(await offerer.CreateOfferAsync());
+            // of the pranswer, media begun, the offer still under way
+            offerer.SetAnswer(answer, provisional: true);
+            Assert.AreEqual(SignalingState.HaveRemotePrAnswer, offerer.SignalingState);
+            await Until(() => offerer.State == PeerConnectionState.Connected, "the offerer to connect of the pranswer");
+            Assert.IsTrue(offerer.SendRtp(audio, new byte[10], 0, false, 111));
+            await Until(() => atAnswerer.Count > 0, "early media");
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => offerer.CreateOfferAsync(), "of an offer under way");
+            offerer.SetAnswer(answer);
+            Assert.AreEqual(SignalingState.Stable, offerer.SignalingState);
+            Assert.ThrowsExactly<InvalidOperationException>(() => offerer.SetAnswer(answer), "of no offer under way");
+            Assert.IsTrue(offerer.SendRtp(audio, new byte[10], 960, false, 111));
+            await Until(() => atAnswerer.Count > 1, "media after the final answer");
+        }
+
+        [TestMethod]
         public async Task AddsAVideoOfTheOfferer()
         {
             var trace = new ConcurrentQueue<string>();

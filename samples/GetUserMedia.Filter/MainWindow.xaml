@@ -1,0 +1,21 @@
+<Window x:Class="Samples.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="clr-namespace:SharpMediaFoundationInterop.WPF;assembly=SharpMediaFoundationInterop.WPF"
+        Title="getUserMedia with filters" Width="900" Height="420">
+    <DockPanel>
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+            <Button Content="Take snapshot" Click="Snapshot" />
+            <ComboBox x:Name="Filter" SelectedIndex="0">
+                <ComboBoxItem>none</ComboBoxItem>
+                <ComboBoxItem>grayscale</ComboBoxItem>
+                <ComboBoxItem>sepia</ComboBoxItem>
+                <ComboBoxItem>invert</ComboBoxItem>
+                <ComboBoxItem>blur</ComboBoxItem>
+            </ComboBox>
+        </StackPanel>
+        <UniformGrid Columns="2">
+            <ctrl:MediaControl x:Name="Video" />
+            <Image x:Name="Canvas" Margin="4" />
+        </UniformGrid>
+    </DockPanel>
+</Window>

@@ -1,0 +1,16 @@
+<Window x:Class="Samples.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="clr-namespace:SharpMediaFoundationInterop.WPF;assembly=SharpMediaFoundationInterop.WPF"
+        Title="Choose camera, microphone and speaker" Width="800" Height="600">
+    <DockPanel>
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+            <TextBlock Text="Camera" VerticalAlignment="Center" Margin="4" />
+            <ComboBox x:Name="Cameras" Width="180" />
+            <TextBlock Text="Microphone" VerticalAlignment="Center" Margin="4" />
+            <ComboBox x:Name="Microphones" Width="180" />
+            <TextBlock Text="Speaker" VerticalAlignment="Center" Margin="4" />
+            <ComboBox x:Name="Speakers" Width="180" />
+        </StackPanel>
+        <ctrl:MediaControl x:Name="Video" />
+    </DockPanel>
+</Window>

@@ -1,0 +1,16 @@
+<Window x:Class="Samples.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="clr-namespace:SharpMediaFoundationInterop.WPF;assembly=SharpMediaFoundationInterop.WPF"
+        Title="Record a stream" Width="900" Height="440">
+    <DockPanel>
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+            <Button Content="Start recording" Click="Record" />
+            <Button Content="Stop recording" Click="Stop" />
+            <Button Content="Play" Click="Play" />
+        </StackPanel>
+        <UniformGrid Columns="2">
+            <ctrl:MediaControl x:Name="Video" />
+            <MediaElement x:Name="Recorded" Margin="4" LoadedBehavior="Manual" />
+        </UniformGrid>
+    </DockPanel>
+</Window>

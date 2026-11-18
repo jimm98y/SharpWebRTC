@@ -73,6 +73,12 @@ namespace SharpWebRTC
         /// <summary>The peer's first offer is being answered: of its candidates, gathered.</summary>
         HaveRemoteOffer,
 
+        /// <summary>
+        /// Its offer answered provisionally (RFC 8829 4.1.10.1): of the answer, media and ICE as of a final one, the offer still
+        /// the peer's to answer, finally, of <see cref="PeerConnection.SetAnswer(string, bool)"/>.
+        /// </summary>
+        HaveRemotePrAnswer,
+
         Closed
     }
 
@@ -1585,13 +1591,20 @@ namespace SharpWebRTC
         /// Of a first answer that takes none of the tracks, of a lite answer to a lite offer, or of a later answer of another
         /// fingerprint or that turns the DTLS roles. Of any of them, nothing of the connection changed.
         /// </exception>
-        public void SetAnswer(string answer)
+        public void SetAnswer(string answer) => SetAnswer(answer, false);
+
+        /// <summary>
+        /// The peer's answer to the offer, as <see cref="SetAnswer(string)"/>: of <paramref name="provisional"/>, a pranswer -
+        /// taken as a final one is, its media begun, the offer still under way of <see cref="SignalingState.HaveRemotePrAnswer"/>,
+        /// for the final answer, or another provisional one.
+        /// </summary>
+        public void SetAnswer(string answer, bool provisional)
         {
             BeginNegotiation();
             List<MediaTrack> added;
             try
             {
-                if (SignalingState != SignalingState.HaveLocalOffer)
+                if (SignalingState != SignalingState.HaveLocalOffer && SignalingState != SignalingState.HaveRemotePrAnswer)
                     throw new InvalidOperationException("Of no offer under way: CreateOfferAsync first.");
 
                 var remote = SessionDescription.Parse(answer);
@@ -1681,9 +1694,11 @@ namespace SharpWebRTC
                         Track = l.Track,
                         IsData = l.IsData && data != null,
                     }).ToList();
-                    _offeredLines = null;
+                    // of a provisional answer, the offer kept for the final one
+                    if (!provisional)
+                        _offeredLines = null;
                     _demux = RtpDemux.Create(received, first ? null : _demux);
-                    SignalingState = SignalingState.Stable;
+                    SignalingState = provisional ? SignalingState.HaveRemotePrAnswer : SignalingState.Stable;
                     added = _tracks.Where(t => t.IsReceiving && !receiving.Contains(t)).ToList();
                 }
 

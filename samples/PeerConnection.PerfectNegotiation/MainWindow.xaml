@@ -1,0 +1,17 @@
+<Window x:Class="Samples.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="clr-namespace:SharpMediaFoundationInterop.WPF;assembly=SharpMediaFoundationInterop.WPF"
+        Title="Perfect negotiation" Width="900" Height="560">
+    <DockPanel>
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+            <Button Content="Add video to peer 1" Click="Add1" />
+            <Button Content="Add video to peer 2" Click="Add2" />
+            <Button Content="Add video to both at once" Click="AddBoth" />
+        </StackPanel>
+        <TextBox x:Name="Log" DockPanel.Dock="Bottom" Height="140" IsReadOnly="True" VerticalScrollBarVisibility="Auto" />
+        <UniformGrid Columns="2">
+            <ctrl:MediaControl x:Name="Remote1" />
+            <ctrl:MediaControl x:Name="Remote2" />
+        </UniformGrid>
+    </DockPanel>
+</Window>

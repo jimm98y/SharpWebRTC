@@ -1,0 +1,13 @@
+<Window x:Class="Samples.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="clr-namespace:SharpMediaFoundationInterop.WPF;assembly=SharpMediaFoundationInterop.WPF"
+        Title="ICE restart" Width="900" Height="560">
+    <DockPanel>
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+            <Button Content="Call" Click="Call" />
+            <Button Content="Restart ICE" Click="Restart" />
+        </StackPanel>
+        <TextBox x:Name="Log" DockPanel.Dock="Bottom" Height="150" IsReadOnly="True" FontFamily="Consolas" VerticalScrollBarVisibility="Auto" />
+        <ctrl:MediaControl x:Name="Remote" />
+    </DockPanel>
+</Window>
