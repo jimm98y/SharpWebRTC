@@ -159,10 +159,38 @@ namespace SharpWebRTC
 
         void IFeedbackReceiver.EndFeedback()
         {
+            _feedbacks++;
             UpdateAcked();
             UpdateLossRate();
             UpdateDelayRate();
-            long estimate = (long)Math.Min(_max, Math.Max(_min, Math.Min(_delayRate, _lossRate)));
+            Update();
+        }
+
+        // the peer's REMB, of bits each second: of 0, none
+        private long _remb;
+        private long _feedbacks;
+
+        /// <summary>
+        /// The peer's REMB (draft-alvestrand-rmcat-remb-03): the most it asks to be sent, of its own estimate - the estimate
+        /// of the transport-wide feedback is held below it; of no such feedback, it is the estimate.
+        /// </summary>
+        public void OnRemb(long bitrate)
+        {
+            lock (_sequences)
+            {
+                Changed = false;
+                _remb = Math.Max(1, bitrate);
+                Update();
+            }
+        }
+
+        // the estimate, of the rates and the REMB, between the least and the most; told of of 5% or more
+        private void Update()
+        {
+            double rate = _feedbacks > 0 ? Math.Min(_delayRate, _lossRate) : (_remb > 0 ? _remb : _delayRate);
+            if (_remb > 0)
+                rate = Math.Min(rate, _remb);
+            long estimate = (long)Math.Min(_max, Math.Max(_min, rate));
             Estimate = estimate;
             if (_told == 0 || Math.Abs(estimate - _told) * 20 >= _told)
             {

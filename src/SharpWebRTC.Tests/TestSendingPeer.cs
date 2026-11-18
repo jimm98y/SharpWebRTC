@@ -66,7 +66,7 @@ namespace SharpWebRTC.Tests
             Assert.IsTrue(m.HasAttribute("rtcp-mux"));
             Assert.IsTrue(m.GetAttributes("candidate").Any(), "its candidates, gathered all");
             Assert.IsTrue(m.HasAttribute("end-of-candidates"));
-            CollectionAssert.AreEquivalent(new[] { "nack", "nack pli", "ccm fir", "transport-cc" }, m.GetFormats().First().Feedback);
+            CollectionAssert.AreEquivalent(new[] { "nack", "nack pli", "ccm fir", "goog-remb", "transport-cc" }, m.GetFormats().First().Feedback);
             // of video, RTX of its format, of a payload type of its own, and its source of retransmissions (RFC 4588)
             Assert.AreEqual("97 apt=96", m.GetAttributes("fmtp").Single(f => f.StartsWith("97 ")));
             StringAssert.StartsWith(m.GetAttribute("ssrc-group"), "FID " + video.LocalSsrc + " ");

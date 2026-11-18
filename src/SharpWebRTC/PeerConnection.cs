@@ -598,7 +598,11 @@ namespace SharpWebRTC
         /// </summary>
         public long EstimatedBitrate => _estimator.Estimate;
 
-        /// <summary>The estimate changed, of 5% or more: of bits each second, raised on the thread of the feedback.</summary>
+        /// <summary>
+        /// The estimate changed, of 5% or more: of bits each second, raised on the thread of the feedback. Of a peer's REMB
+        /// (draft-alvestrand-rmcat-remb-03), the estimate is held below what it asks for - and of a peer of no transport-wide
+        /// feedback, is it.
+        /// </summary>
         public event EventHandler<long> BitrateEstimateChanged;
 
         public SessionDescription RemoteDescription { get; private set; }
@@ -1735,7 +1739,7 @@ namespace SharpWebRTC
                     Fec = track.Fec,
                     Rtx = track.Rtx.Select(r => r.Format).ToList(),
                     Feedback = format => track.LocalFormats != null && track.LocalFormats.Contains(format)
-                        ? (format.Feedback.Count > 0 || track.Kind != "video" ? (IEnumerable<string>)format.Feedback : new[] { "nack", "nack pli", "ccm fir" }).Union(new[] { "transport-cc" })
+                        ? (format.Feedback.Count > 0 || track.Kind != "video" ? (IEnumerable<string>)format.Feedback : new[] { "nack", "nack pli", "ccm fir", "goog-remb" }).Union(new[] { "transport-cc" })
                         : AnswerFeedback(format, direction),
                     Setup = "actpass",
                     Direction = direction,
@@ -1786,7 +1790,7 @@ namespace SharpWebRTC
             return format.Feedback.Where(type =>
                 type == "nack pli" || type == "transport-cc" ? Receives(direction) || Sends(direction)
                 : type == "nack" ? Receives(direction) || Sends(direction)
-                : type == "ccm fir" && Sends(direction)).ToList();
+                : (type == "ccm fir" || type == "goog-remb") && Sends(direction)).ToList();
         }
 
         // of an offer, or of an answer to an offer of it: "a=extmap-allow-mixed" (RFC 8285 6), of extensions of both forms the
@@ -2450,6 +2454,16 @@ namespace SharpWebRTC
                 {
                     RequestedKeyFrame(mediaSsrc, fir: false);
                 }
+                else if (type == PacketType.PayloadFeedback && format == 15 && size >= 20 && buffer[at + 12] == (byte)'R' && buffer[at + 13] == (byte)'E'
+                    && buffer[at + 14] == (byte)'M' && buffer[at + 15] == (byte)'B')
+                {
+                    // REMB: of 6 bits of exponent and 18 of mantissa, the bitrate the peer asks for
+                    int exponent = buffer[at + 17] >> 2;
+                    long mantissa = ((buffer[at + 17] & 0x03) << 16) | (buffer[at + 18] << 8) | buffer[at + 19];
+                    _estimator.OnRemb(exponent > 40 ? long.MaxValue : mantissa << exponent);
+                    if (_estimator.Changed)
+                        EstimateChanged();
+                }
                 else if (type == PacketType.PayloadFeedback && format == 4)
                 {
                     // a Full Intra Request: of each of its entries, the source it asks of
@@ -2460,13 +2474,7 @@ namespace SharpWebRTC
                 {
                     // of the packets sent, when they arrived: the estimate of them, and the pace of it
                     if (_estimator.OnFeedback(buffer.AsSpan(at, size), TransportFeedback.NowMicroseconds()) && _estimator.Changed)
-                    {
-                        long estimate = _estimator.Estimate;
-                        var pacer = _pacer;
-                        if (pacer != null)
-                            pacer.Rate = (long)(estimate * PacingFactor);
-                        BitrateEstimateChanged?.Invoke(this, estimate);
-                    }
+                        EstimateChanged();
                 }
                 else if (type == PacketType.TransportFeedback && format == 1)
                 {
@@ -2576,6 +2584,16 @@ namespace SharpWebRTC
             BinaryPrimitives.WriteUInt16BigEndian(packet.Slice(2), original);
             BinaryPrimitives.WriteUInt32BigEndian(packet.Slice(8), media);
             return end - 2;
+        }
+
+        // of the estimate changed: the pace of it, and the event
+        private void EstimateChanged()
+        {
+            long estimate = _estimator.Estimate;
+            var pacer = _pacer;
+            if (pacer != null)
+                pacer.Rate = (long)(estimate * PacingFactor);
+            BitrateEstimateChanged?.Invoke(this, estimate);
         }
 
         private MediaTrack SendingTrackOf(uint ssrc)

@@ -184,6 +184,37 @@ namespace SharpWebRTC.Tests
             Assert.AreNotEqual(600_000, offerer.EstimatedBitrate);
         }
 
+        [TestMethod]
+        public async Task HeldBelowThePeersRemb()
+        {
+            using var offerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlling) });
+            using var answerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlled) });
+            var video = offerer.AddTrack("video", new RtpFormat { PayloadType = 96, Name = "VP8", ClockRate = 90000 });
+            string offer = await offerer.CreateOfferAsync();
+            StringAssert.Contains(offer, "a=rtcp-fb:96 goog-remb\r\n", "of the video it sends");
+            offerer.SetAnswer(await answerer.CreateAnswerAsync(offer));
+            await TestPeers.Until(() => offerer.State == PeerConnectionState.Connected && answerer.State == PeerConnectionState.Connected, "both to connect");
+
+            var estimates = new ConcurrentQueue<long>();
+            offerer.BitrateEstimateChanged += (s, estimate) => estimates.Enqueue(estimate);
+            // a REMB of 200 kb/s: of a mantissa of 200000 >> 2 and an exponent of 2, of the video's source
+            byte[] remb = new byte[24];
+            remb[0] = 0x80 | 15;
+            remb[1] = 206;
+            remb[3] = 5;
+            remb[4] = 1;
+            "REMB".Select(c => (byte)c).ToArray().CopyTo(remb, 12);
+            remb[16] = 1;
+            int mantissa = 200_000 >> 2;
+            remb[17] = (byte)((2 << 2) | (mantissa >> 16));
+            remb[18] = (byte)(mantissa >> 8);
+            remb[19] = (byte)mantissa;
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(remb.AsSpan(20), video.LocalSsrc);
+            Assert.IsTrue(answerer.SendRtcp(remb));
+            await TestPeers.Until(() => estimates.Contains(200_000), "the estimate of the REMB");
+            Assert.AreEqual(200_000, offerer.EstimatedBitrate);
+        }
+
 #if NET
         [TestMethod]
         public async Task NoAllocationOfSendingPaced()
