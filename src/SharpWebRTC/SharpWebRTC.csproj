@@ -25,6 +25,7 @@
     <ProjectReference Include="..\..\..\SharpSRTP\src\SharpSRTP\SharpSRTP.csproj" />
     <ProjectReference Include="..\..\..\SharpRealTimeStreaming\src\SharpRTCP\SharpRTCP.csproj" />
     <ProjectReference Include="..\..\..\SharpICE\src\SharpICE\SharpICE.csproj" />
+    <ProjectReference Include="..\..\..\SharpSCTP\src\SharpSCTP\SharpSCTP.csproj" />
   </ItemGroup>
 
   <PropertyGroup>

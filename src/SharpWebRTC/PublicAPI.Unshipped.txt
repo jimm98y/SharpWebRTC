@@ -19,3 +19,5 @@ SharpWebRTC.SignalingState.HaveLocalOffer = 1 -> SharpWebRTC.SignalingState
 SharpWebRTC.SignalingState.HaveRemoteOffer = 2 -> SharpWebRTC.SignalingState
 SharpWebRTC.SignalingState.Stable = 0 -> SharpWebRTC.SignalingState
 SharpWebRTC.PeerConnection.Rollback() -> void
+SharpWebRTC.PeerConnection.CreateDataChannel(string label, SharpSCTP.DataChannels.DataChannelOptions options = null) -> SharpSCTP.DataChannels.DataChannel
+SharpWebRTC.PeerConnection.DataChannelReceived -> System.EventHandler<SharpSCTP.DataChannels.DataChannelEventArgs>

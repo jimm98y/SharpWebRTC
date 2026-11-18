@@ -72,7 +72,7 @@ namespace SharpWebRTC.Tests
             using var connection = new PeerConnection();
             var answer = SessionDescription.Parse(await connection.CreateAnswerAsync(Offer));
 
-            Assert.AreEqual("BUNDLE 0 1", answer.GetAttribute("group"));
+            Assert.AreEqual("BUNDLE 0 1 2", answer.GetAttribute("group"));
             Assert.AreEqual(3, answer.Media.Count);
 
             var video = answer.Media[0];
@@ -89,9 +89,10 @@ namespace SharpWebRTC.Tests
             CollectionAssert.AreEqual(new[] { "111", "0" }, answer.Media[1].FormatIds);
             Assert.IsFalse(answer.Media[1].HasAttribute("candidate"));
 
-            // the data channel rejected
-            Assert.AreEqual(0, answer.Media[2].Port);
+            // the data channels taken
+            Assert.AreEqual(9, answer.Media[2].Port);
             Assert.AreEqual("2", answer.Media[2].Mid);
+            Assert.AreEqual("5000", answer.Media[2].GetAttribute("sctp-port"));
 
             Assert.AreEqual(2, connection.Tracks.Count);
             Assert.IsTrue(connection.Tracks.All(t => t.Direction == MediaDirection.RecvOnly && t.CurrentDirection == MediaDirection.RecvOnly));
@@ -107,7 +108,7 @@ namespace SharpWebRTC.Tests
 
             Assert.AreEqual("9 urn:ietf:params:rtp-hdrext:sdes:mid", answer.Media[0].GetAttributes("extmap").Single(), "of the offer's ID");
             Assert.AreEqual("9 urn:ietf:params:rtp-hdrext:sdes:mid", answer.Media[1].GetAttributes("extmap").Single());
-            Assert.IsFalse(answer.Media[2].HasAttribute("extmap"), "of one rejected, none");
+            Assert.IsFalse(answer.Media[2].HasAttribute("extmap"), "of the data channels, none");
             Assert.IsFalse(SessionDescription.Parse(await new PeerConnection().CreateAnswerAsync(Offer)).Media.Any(m => m.HasAttribute("extmap")), "of an offer of none, none");
         }
 
@@ -120,7 +121,7 @@ namespace SharpWebRTC.Tests
             var answer = SessionDescription.Parse(await connection.CreateAnswerAsync(bundleOnly));
 
             Assert.AreEqual(9, answer.Media[1].Port, "taken, of the BUNDLE transport");
-            Assert.AreEqual("BUNDLE 0 1", answer.GetAttribute("group"));
+            Assert.AreEqual("BUNDLE 0 1 2", answer.GetAttribute("group"));
             Assert.AreEqual(2, connection.Tracks.Count);
 
             // of a port of 0 and no "a=bundle-only", rejected as before

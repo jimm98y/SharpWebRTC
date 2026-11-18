@@ -22,6 +22,8 @@
 using Org.BouncyCastle.Tls;
 using SharpICE;
 using SharpRTCP;
+using SharpSCTP;
+using SharpSCTP.DataChannels;
 using SharpSRTP.DTLS;
 using SharpSRTP.DTLSSRTP;
 using SharpSRTP.SRTP;
@@ -362,6 +364,12 @@ namespace SharpWebRTC
         private Timer _reportTimer;
         private volatile bool _closed;
         private int _unprotectFailures;
+        // the data channels' SCTP association over DTLS (RFC 8261), of the first channel created or offered
+        private SctpAssociation _sctp;
+        private DataChannelTransport _channels;
+        // of a packet of SCTP in a DTLS record of a datagram of IceDatagramTransport.Mtu
+        private const int SctpPacketSize = IceDatagramTransport.Mtu - 100;
+        private const string DataChannelFormat = "webrtc-datachannel";
 
         public PeerConnection(PeerConnectionOptions options = null)
         {
@@ -406,6 +414,71 @@ namespace SharpWebRTC
         /// <summary>A track that sends is asked for a key frame: of the peer's Picture Loss Indication (RFC 4585 6.3.1) or Full Intra Request (RFC 5104 4.3.1).</summary>
         public event EventHandler<MediaTrack> KeyFrameRequested;
 
+        /// <summary>A data channel the peer opened.</summary>
+        public event EventHandler<DataChannelEventArgs> DataChannelReceived;
+
+        /// <summary>
+        /// A data channel (RFC 8831): offered of an "application" media description of its own, of the first one; it opens
+        /// once DTLS and SCTP are up. Of one created once negotiated, a negotiation is needed of none negotiated yet.
+        /// </summary>
+        public DataChannel CreateDataChannel(string label, DataChannelOptions options = null)
+        {
+            if (_closed)
+                throw new ObjectDisposedException(nameof(PeerConnection));
+            DataChannel channel;
+            bool needed;
+            lock (_sync)
+            {
+                channel = DataChannels().CreateDataChannel(label, options);
+                needed = !_lines.Any(l => l.IsData);
+            }
+            if (needed)
+                NeedNegotiation();
+            return channel;
+        }
+
+        // the data channels, made of the first; of _sync held
+        private DataChannelTransport DataChannels()
+        {
+            if (_channels == null)
+            {
+                _sctp = new SctpAssociation(new SctpAssociationOptions { MaxPacketSize = SctpPacketSize, MessageInterleaving = true, ZeroChecksum = true, Log = m => Trace("SCTP: " + m) }, (buffer, offset, count) =>
+                {
+                    try
+                    {
+                        _dtlsTransport?.Send(buffer, offset, count);
+                    }
+                    catch (Exception ex)
+                    {
+                        Trace($"SCTP not sent: {ex.Message}");
+                    }
+                });
+                _channels = new DataChannelTransport(_sctp, _isDtlsClient);
+                _channels.DataChannelReceived += (s, e) => DataChannelReceived?.Invoke(this, e);
+            }
+            return _channels;
+        }
+
+        // of a data channel media description negotiated and DTLS up: SCTP connects, of both sides (RFC 8841 9.3)
+        private void ConnectSctp()
+        {
+            lock (_sync)
+            {
+                if (_sctp == null || _dtlsTransport == null || !_lines.Any(l => l.IsData))
+                    return;
+            }
+            _sctp.ConnectAsync().ContinueWith(t => Trace($"SCTP not connected: {t.Exception.InnerException?.Message}"), TaskContinuationOptions.OnlyOnFaulted);
+        }
+
+        // of the peer's data channel media description: the largest message it takes (RFC 8841 6), 64 KiB of none given; of
+        // _sync held
+        private void SetMaxMessageSize(MediaDescription media)
+        {
+            var channels = DataChannels();
+            if (long.TryParse(media.GetAttribute("max-message-size"), NumberStyles.None, CultureInfo.InvariantCulture, out long size))
+                channels.MaxMessageSize = size;
+        }
+
         private void Trace(string message) => _options.Trace?.Invoke(message);
 
         #region Offer and answer
@@ -419,6 +492,8 @@ namespace SharpWebRTC
             public string Mid;
             public IReadOnlyList<string> FormatIds;
             public MediaTrack Track;
+            // of the data channels, negotiated or offered: of no track
+            public bool IsData;
         }
 
         // the media descriptions of the session, of the last negotiation; of the offer under way, those it offers
@@ -497,6 +572,8 @@ namespace SharpWebRTC
                     // RFC 8842 5.3: "active" of the offer leaves the answerer passive, the DTLS server; else - "actpass",
                     // "passive" - the answerer is the client
                     _isDtlsClient = setup != "active";
+                    if (_channels != null)
+                        _channels.IsDtlsClient = _isDtlsClient;
 
                     // RFC 8445 6.1.1: of a lite peer, the full agent controls; of two lite ones, neither would check
                     if (remoteLite && _options.Ice.Lite)
@@ -601,7 +678,7 @@ namespace SharpWebRTC
             {
                 var line = _lines[i];
                 var media = offer.Media[i];
-                if (line.Track != null && !line.Track.IsStopped && (media.Mid != line.Mid || media.Kind != line.Kind))
+                if (((line.Track != null && !line.Track.IsStopped) || line.IsData) && (media.Mid != line.Mid || media.Kind != line.Kind))
                     throw new NotSupportedException($"The offer reorders or changes the media description of mid {line.Mid}.");
             }
             var mids = offer.Media.Where(m => m.Mid != null).Select(m => m.Mid).ToList();
@@ -639,6 +716,12 @@ namespace SharpWebRTC
                 var a = answered[i];
                 var previous = i < _lines.Count ? _lines[i] : null;
                 MediaTrack track = null;
+                if (a != null && a.IsData)
+                {
+                    SetMaxMessageSize(media);
+                    lines.Add(new MediaLine { Kind = media.Kind, Protocol = media.Protocol, Mid = media.Mid, FormatIds = media.FormatIds.ToList(), IsData = true });
+                    continue;
+                }
                 if (a != null)
                 {
                     if (a.Track == null)
@@ -682,6 +765,7 @@ namespace SharpWebRTC
         {
             foreach (var track in added)
                 TrackAdded?.Invoke(this, track);
+            ConnectSctp();
             bool needed;
             lock (_sync)
             {
@@ -752,6 +836,8 @@ namespace SharpWebRTC
             public MediaTrack Track;
             public List<RtpFormat> Formats;
             public MediaDirection Direction;
+            // of the data channels: of no track
+            public bool IsData;
         }
 
         /// <summary>
@@ -765,6 +851,13 @@ namespace SharpWebRTC
             var used = new HashSet<MediaTrack>();
             foreach (var media in offer.Media)
             {
+                // of the first data channel media description (RFC 8841 5.1)
+                if (!IsRejected(media) && media.Kind == "application" && media.Protocol != null && media.Protocol.Contains("SCTP")
+                    && media.FormatIds.Contains(DataChannelFormat) && !answered.Any(a => a != null && a.IsData))
+                {
+                    answered.Add(new Answered { Media = media, IsData = true });
+                    continue;
+                }
                 if (IsRejected(media) || (media.Kind != "audio" && media.Kind != "video") || media.Protocol == null || !media.Protocol.Contains("RTP")
                     || (media.Mid != null && tracks.Any(t => t.IsStopped && t.Mid == media.Mid)))
                 {
@@ -831,7 +924,7 @@ namespace SharpWebRTC
 
         // the tracks the answer receives, each of its media description of the offer
         private static IEnumerable<(MediaTrack, MediaDescription)> Received(IEnumerable<Answered> answered)
-            => answered.Where(a => a != null && Receives(a.Direction)).Select(a => (a.Track, a.Media)).ToList();
+            => answered.Where(a => a != null && !a.IsData && Receives(a.Direction)).Select(a => (a.Track, a.Media)).ToList();
 
         // the candidates of an offer, and its end-of-candidates (RFC 8840 4.4), of the session or of a media description
         private void AddRemoteCandidates(SessionDescription remote)
@@ -938,7 +1031,7 @@ namespace SharpWebRTC
         /// lite; a later one, of either side, is of the candidates gathered and the credentials as they are. The answer is of
         /// <see cref="SetAnswer"/>.
         /// </summary>
-        /// <exception cref="InvalidOperationException">Of a first offer of no tracks, or of an offer or an answer under way.</exception>
+        /// <exception cref="InvalidOperationException">Of a first offer of no tracks nor data channels, or of an offer or an answer under way.</exception>
         public async Task<string> CreateOfferAsync(CancellationToken cancellationToken = default)
         {
             BeginNegotiation();
@@ -951,8 +1044,8 @@ namespace SharpWebRTC
                     if (SignalingState != SignalingState.Stable)
                         throw new InvalidOperationException("An offer is under way: its answer is of SetAnswer.");
                     first = _agent == null;
-                    if (first && !_tracks.Any(t => !t.IsStopped))
-                        throw new InvalidOperationException("No track to offer: AddTrack first.");
+                    if (first && !_tracks.Any(t => !t.IsStopped) && _channels == null)
+                        throw new InvalidOperationException("No track to offer: AddTrack or CreateDataChannel first.");
                     lines = OfferLines();
                     if (first)
                     {
@@ -1056,7 +1149,7 @@ namespace SharpWebRTC
         // the media descriptions negotiated, then one of each track not offered yet, of a mid of its own; of _sync held
         private List<MediaLine> OfferLines()
         {
-            var lines = _lines.Select(l => new MediaLine { Kind = l.Kind, Protocol = l.Protocol, Mid = l.Mid, FormatIds = l.FormatIds, Track = l.Track }).ToList();
+            var lines = _lines.Select(l => new MediaLine { Kind = l.Kind, Protocol = l.Protocol, Mid = l.Mid, FormatIds = l.FormatIds, Track = l.Track, IsData = l.IsData }).ToList();
             foreach (var track in _tracks.Where(t => t.Mid == null && !t.IsStopped))
             {
                 int next = 0;
@@ -1064,6 +1157,14 @@ namespace SharpWebRTC
                     next++;
                 track.Mid = next.ToString(CultureInfo.InvariantCulture);
                 lines.Add(new MediaLine { Kind = track.Kind, Protocol = "UDP/TLS/RTP/SAVPF", Mid = track.Mid, Track = track });
+            }
+            // of the data channels, of none negotiated yet: one after them (RFC 8841 5.1)
+            if (_channels != null && !lines.Any(l => l.IsData))
+            {
+                int next = 0;
+                while (lines.Any(l => l.Mid == next.ToString(CultureInfo.InvariantCulture)) || _tracks.Any(t => t.Mid == next.ToString(CultureInfo.InvariantCulture)))
+                    next++;
+                lines.Add(new MediaLine { Kind = "application", Protocol = "UDP/DTLS/SCTP", Mid = next.ToString(CultureInfo.InvariantCulture), FormatIds = new[] { DataChannelFormat }, IsData = true });
             }
             return lines;
         }
@@ -1107,8 +1208,15 @@ namespace SharpWebRTC
                 // of each track offered, the media description of its mid, or of its place; what is left of it
                 var taken = new List<(MediaTrack Track, MediaDescription Media, List<RtpFormat> Formats, MediaDirection Direction)>();
                 var lines = _offeredLines;
+                // of the data channels offered, the answer's media description of their mid, of none rejected
+                MediaDescription data = null;
                 for (int i = 0; i < lines.Count; i++)
                 {
+                    if (lines[i].IsData)
+                    {
+                        data = remote.Media.FirstOrDefault(m => m.Mid == lines[i].Mid && !IsRejected(m));
+                        continue;
+                    }
                     var track = lines[i].Track;
                     if (track == null || track.IsStopped)
                         continue;
@@ -1120,7 +1228,7 @@ namespace SharpWebRTC
                         : media.GetFormats().Where(f => track.Formats.Any(o => o.PayloadType == f.PayloadType)).ToList();
                     taken.Add((track, media, formats, negotiated));
                 }
-                if (first && taken.All(t => t.Formats.Count == 0))
+                if (first && taken.All(t => t.Formats.Count == 0) && data == null)
                     throw new NotSupportedException("The answer rejects every track.");
 
                 lock (_sync)
@@ -1146,7 +1254,13 @@ namespace SharpWebRTC
                     {
                         SetRemoteFingerprint(fingerprint);
                         _isDtlsClient = setup == "passive";
+                        if (_channels != null)
+                            _channels.IsDtlsClient = _isDtlsClient;
                     }
+                    if (data != null)
+                        SetMaxMessageSize(data);
+                    else if (lines.Any(l => l.IsData))
+                        Trace("The answer rejects the data channels");
                     _lines = lines.Select(l => new MediaLine
                     {
                         Kind = l.Kind,
@@ -1154,6 +1268,7 @@ namespace SharpWebRTC
                         Mid = l.Mid,
                         FormatIds = l.Track != null ? l.Track.Formats.Select(f => f.PayloadType.ToString(CultureInfo.InvariantCulture)).ToList() : l.FormatIds,
                         Track = l.Track,
+                        IsData = l.IsData && data != null,
                     }).ToList();
                     _offeredLines = null;
                     _demux = RtpDemux.Create(received, first ? null : _demux);
@@ -1203,6 +1318,8 @@ namespace SharpWebRTC
             public int MidExtensionId;
             // of one that sends, its source and its "a=msid"
             public MediaTrack Track;
+            // of the data channels: "a=sctp-port" and "a=max-message-size", of no formats nor direction
+            public bool IsData;
         }
 
         // of a port of 0, rejected - unless of "a=bundle-only" (RFC 8843 6): of the BUNDLE transport alone, as Firefox offers
@@ -1257,6 +1374,8 @@ namespace SharpWebRTC
             return lines.Select(line =>
             {
                 var track = line.Track;
+                if (line.IsData)
+                    return new MediaSection { Kind = line.Kind, Protocol = line.Protocol, Mid = line.Mid, Setup = "actpass", Direction = MediaDirection.Inactive, IsData = true };
                 if (track == null || track.IsStopped)
                 {
                     return new MediaSection
@@ -1291,7 +1410,9 @@ namespace SharpWebRTC
         private List<MediaSection> AnswerSections(SessionDescription offer, List<Answered> answered)
         {
             return offer.Media.Select((media, i) => answered[i] is Answered a
-                ? new MediaSection
+                ? a.IsData
+                ? new MediaSection { Kind = media.Kind, Protocol = media.Protocol, Mid = media.Mid, Setup = _isDtlsClient ? "active" : "passive", Direction = MediaDirection.Inactive, IsData = true }
+                : new MediaSection
                 {
                     Kind = media.Kind,
                     Protocol = media.Protocol,
@@ -1365,9 +1486,10 @@ namespace SharpWebRTC
         {
             bool sends = Sends(section.Direction);
             var media = new MediaDescription { Kind = section.Kind, Port = 9, Protocol = section.Protocol };
-            media.FormatIds.AddRange(section.Formats.Select(f => f.PayloadType.ToString(CultureInfo.InvariantCulture)));
+            media.FormatIds.AddRange(section.IsData ? new[] { DataChannelFormat } : section.Formats.Select(f => f.PayloadType.ToString(CultureInfo.InvariantCulture)));
             media.Lines.Add(new SdpLine('c', "IN IP4 0.0.0.0"));
-            media.Lines.Add(SdpLine.Attribute("rtcp", "9 IN IP4 0.0.0.0"));
+            if (!section.IsData)
+                media.Lines.Add(SdpLine.Attribute("rtcp", "9 IN IP4 0.0.0.0"));
             media.Lines.Add(SdpLine.Attribute("ice-ufrag", _agent.LocalUfrag));
             media.Lines.Add(SdpLine.Attribute("ice-pwd", _agent.LocalPassword));
             media.Lines.Add(SdpLine.Attribute("ice-options", "trickle"));
@@ -1375,6 +1497,19 @@ namespace SharpWebRTC
             media.Lines.Add(SdpLine.Attribute("setup", section.Setup));
             if (section.Mid != null)
                 media.Lines.Add(SdpLine.Attribute("mid", section.Mid));
+            if (section.IsData)
+            {
+                // SCTP's port, as browsers have it, and the messages it takes: no larger than its receive window
+                media.Lines.Add(SdpLine.Attribute("sctp-port", "5000"));
+                media.Lines.Add(SdpLine.Attribute("max-message-size", "262144"));
+                if (candidates != null)
+                {
+                    foreach (var candidate in candidates)
+                        media.Lines.Add(SdpLine.Attribute("candidate", candidate.ToString().Substring("candidate:".Length)));
+                    media.Lines.Add(SdpLine.Attribute("end-of-candidates"));
+                }
+                return media;
+            }
             if (sends)
                 media.Lines.Add(SdpLine.Attribute("msid", _streamId + " " + section.Track.Id));
             media.Lines.Add(SdpLine.Attribute(ToSdp(section.Direction)));
@@ -1466,14 +1601,18 @@ namespace SharpWebRTC
 
             _reportTimer = new Timer(_ => SendReports(), null, _options.ReportInterval, _options.ReportInterval);
             SetState(PeerConnectionState.Connected);
+            ConnectSctp();
 
-            // what comes of DTLS after the handshake: retransmissions of its end, and the peer's close_notify
-            byte[] buffer = new byte[IceDatagramTransport.Mtu];
+            // what comes of DTLS after the handshake: SCTP of the data channels, retransmissions of its end, and the peer's
+            // close_notify
+            byte[] buffer = new byte[transport.GetReceiveLimit()];
             while (!_closed && State != PeerConnectionState.Closed)
             {
                 try
                 {
-                    transport.Receive(buffer, 0, buffer.Length, 1000);
+                    int length = transport.Receive(buffer, 0, buffer.Length, 1000);
+                    if (length > 0)
+                        _sctp?.Receive(buffer, 0, length);
                 }
                 catch (Exception ex)
                 {
@@ -1934,6 +2073,10 @@ namespace SharpWebRTC
             _closed = true;
             try
             {
+                // its data channels closed, of an ABORT the peer has before the close_notify
+                _channels?.Dispose();
+                _sctp?.Abort();
+                _sctp?.Dispose();
                 // its close_notify, which ends the session at the peer
                 _dtlsTransport?.Close();
             }
