@@ -1,0 +1,17 @@
+<Window x:Class="Samples.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="clr-namespace:SharpMediaFoundationInterop.WPF;assembly=SharpMediaFoundationInterop.WPF"
+        Title="Guiding video encoding with content hints" Width="900" Height="640">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition />
+            <RowDefinition Height="Auto" />
+            <RowDefinition />
+        </Grid.RowDefinitions>
+        <TextBlock Margin="4" Text="Motion: of the frame rate kept at 300 kbps, the picture made smaller" />
+        <ctrl:MediaControl x:Name="Motion" Grid.Row="1" />
+        <TextBlock Margin="4" Grid.Row="2" Text="Detail: of the picture kept at 300 kbps, fewer frames" />
+        <ctrl:MediaControl x:Name="Detail" Grid.Row="3" />
+    </Grid>
+</Window>

@@ -14,7 +14,8 @@ namespace Samples
     {
         private readonly CancellationTokenSource _stop = new CancellationTokenSource();
 
-        public Mp4Video(string path = "bunny.mp4") => new Thread(() => Run(path)) { IsBackground = true }.Start();
+        /// <summary>Of the file given, or of the bunny next to the app.</summary>
+        public Mp4Video(string path = null) => new Thread(() => Run(path ?? Path.Combine(AppContext.BaseDirectory, "bunny.mp4"))) { IsBackground = true }.Start();
 
         /// <summary>Of each access unit, Annex B, of its length and its timestamp of 90 kHz.</summary>
         public event Action<byte[], int, uint> AccessUnit;
