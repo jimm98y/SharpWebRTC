@@ -65,6 +65,39 @@ namespace SharpWebRTC.Tests
         }
 
         [TestMethod]
+        public async Task OfAnOfferOfSctpmap()
+        {
+            var trace = new ConcurrentQueue<string>();
+            using var offerer = Create(SharpICE.IceRole.Controlling, trace, "offerer");
+            using var answerer = Create(SharpICE.IceRole.Controlled, trace, "answerer");
+            var received = new ConcurrentQueue<DataChannel>();
+            answerer.DataChannelReceived += (s, e) => received.Enqueue(e.Channel);
+            var chat = offerer.CreateDataChannel("chat");
+
+            // as the drafts before RFC 8841 had it
+            string offer = (await offerer.CreateOfferAsync())
+                .Replace("UDP/DTLS/SCTP webrtc-datachannel", "DTLS/SCTP 5000").Replace("a=sctp-port:5000", "a=sctpmap:5000 webrtc-datachannel 1024");
+            string answer = await answerer.CreateAnswerAsync(offer);
+            StringAssert.Contains(answer, "m=application 9 DTLS/SCTP 5000\r\n");
+            StringAssert.Contains(answer, "a=sctpmap:5000 webrtc-datachannel 1024\r\n");
+            Assert.IsFalse(answer.Contains("a=sctp-port"), "of the form of the offer");
+            offerer.SetAnswer(answer);
+
+            await Until(() => chat.State == DataChannelState.Open && received.Count == 1, "the channel to open\r\n" + string.Join("\r\n", trace));
+        }
+
+        [TestMethod]
+        public async Task OfThePeersSctpPort()
+        {
+            using var offerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlling) });
+            using var answerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlled) });
+            offerer.CreateDataChannel("chat");
+            await answerer.CreateAnswerAsync((await offerer.CreateOfferAsync()).Replace("a=sctp-port:5000", "a=sctp-port:5001"));
+            var sctp = (SharpSCTP.SctpAssociation)typeof(PeerConnection).GetField("_sctp", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(answerer);
+            Assert.AreEqual((ushort)5001, sctp.RemotePort);
+        }
+
+        [TestMethod]
         public async Task OfMediaAndDataAddedLater()
         {
             var trace = new ConcurrentQueue<string>();

@@ -370,6 +370,8 @@ namespace SharpWebRTC
         // of a packet of SCTP in a DTLS record of a datagram of IceDatagramTransport.Mtu
         private const int SctpPacketSize = IceDatagramTransport.Mtu - 100;
         private const string DataChannelFormat = "webrtc-datachannel";
+        // this side's SCTP port, SctpAssociationOptions.LocalPort's, as browsers have it
+        private const string SctpPort = "5000";
 
         public PeerConnection(PeerConnectionOptions options = null)
         {
@@ -470,13 +472,30 @@ namespace SharpWebRTC
             _sctp.ConnectAsync().ContinueWith(t => Trace($"SCTP not connected: {t.Exception.InnerException?.Message}"), TaskContinuationOptions.OnlyOnFaulted);
         }
 
-        // of the peer's data channel media description: the largest message it takes (RFC 8841 6), 64 KiB of none given; of
+        // of the peer's data channel media description: its SCTP port (RFC 8841 5.2, or of "a=sctpmap" of the drafts before
+        // it), 5000 of none given, set until SCTP connects; the largest message it takes (RFC 8841 6), 64 KiB of none given. Of
         // _sync held
-        private void SetMaxMessageSize(MediaDescription media)
+        private void SetRemoteSctp(MediaDescription media)
         {
             var channels = DataChannels();
+            if (ushort.TryParse(media.GetAttribute("sctp-port") ?? SctpMapPort(media), NumberStyles.None, CultureInfo.InvariantCulture, out ushort port)
+                && port != 0 && _sctp.State == SctpState.Closed)
+                _sctp.RemotePort = port;
             if (long.TryParse(media.GetAttribute("max-message-size"), NumberStyles.None, CultureInfo.InvariantCulture, out long size))
                 channels.MaxMessageSize = size;
+        }
+
+        // of a data channel media description of the drafts before RFC 8841 - "m=application 9 DTLS/SCTP 5000" and
+        // "a=sctpmap:5000 webrtc-datachannel 1024" - its port, of its format; else null
+        private static string SctpMapPort(MediaDescription media)
+        {
+            foreach (string map in media.GetAttributes("sctpmap"))
+            {
+                string[] parts = map.Split(' ');
+                if (parts.Length >= 2 && parts[1] == DataChannelFormat && media.FormatIds.Contains(parts[0]))
+                    return parts[0];
+            }
+            return null;
         }
 
         private void Trace(string message) => _options.Trace?.Invoke(message);
@@ -718,7 +737,7 @@ namespace SharpWebRTC
                 MediaTrack track = null;
                 if (a != null && a.IsData)
                 {
-                    SetMaxMessageSize(media);
+                    SetRemoteSctp(media);
                     lines.Add(new MediaLine { Kind = media.Kind, Protocol = media.Protocol, Mid = media.Mid, FormatIds = media.FormatIds.ToList(), IsData = true });
                     continue;
                 }
@@ -853,7 +872,7 @@ namespace SharpWebRTC
             {
                 // of the first data channel media description (RFC 8841 5.1)
                 if (!IsRejected(media) && media.Kind == "application" && media.Protocol != null && media.Protocol.Contains("SCTP")
-                    && media.FormatIds.Contains(DataChannelFormat) && !answered.Any(a => a != null && a.IsData))
+                    && (media.FormatIds.Contains(DataChannelFormat) || SctpMapPort(media) != null) && !answered.Any(a => a != null && a.IsData))
                 {
                     answered.Add(new Answered { Media = media, IsData = true });
                     continue;
@@ -1258,7 +1277,7 @@ namespace SharpWebRTC
                             _channels.IsDtlsClient = _isDtlsClient;
                     }
                     if (data != null)
-                        SetMaxMessageSize(data);
+                        SetRemoteSctp(data);
                     else if (lines.Any(l => l.IsData))
                         Trace("The answer rejects the data channels");
                     _lines = lines.Select(l => new MediaLine
@@ -1320,6 +1339,8 @@ namespace SharpWebRTC
             public MediaTrack Track;
             // of the data channels: "a=sctp-port" and "a=max-message-size", of no formats nor direction
             public bool IsData;
+            // of an answer to an offer of "a=sctpmap": of the port as its format, and "a=sctpmap" of it
+            public bool SctpMap;
         }
 
         // of a port of 0, rejected - unless of "a=bundle-only" (RFC 8843 6): of the BUNDLE transport alone, as Firefox offers
@@ -1411,7 +1432,7 @@ namespace SharpWebRTC
         {
             return offer.Media.Select((media, i) => answered[i] is Answered a
                 ? a.IsData
-                ? new MediaSection { Kind = media.Kind, Protocol = media.Protocol, Mid = media.Mid, Setup = _isDtlsClient ? "active" : "passive", Direction = MediaDirection.Inactive, IsData = true }
+                ? new MediaSection { Kind = media.Kind, Protocol = media.Protocol, Mid = media.Mid, Setup = _isDtlsClient ? "active" : "passive", Direction = MediaDirection.Inactive, IsData = true, SctpMap = !media.FormatIds.Contains(DataChannelFormat) }
                 : new MediaSection
                 {
                     Kind = media.Kind,
@@ -1486,7 +1507,7 @@ namespace SharpWebRTC
         {
             bool sends = Sends(section.Direction);
             var media = new MediaDescription { Kind = section.Kind, Port = 9, Protocol = section.Protocol };
-            media.FormatIds.AddRange(section.IsData ? new[] { DataChannelFormat } : section.Formats.Select(f => f.PayloadType.ToString(CultureInfo.InvariantCulture)));
+            media.FormatIds.AddRange(section.IsData ? new[] { section.SctpMap ? SctpPort : DataChannelFormat } : section.Formats.Select(f => f.PayloadType.ToString(CultureInfo.InvariantCulture)));
             media.Lines.Add(new SdpLine('c', "IN IP4 0.0.0.0"));
             if (!section.IsData)
                 media.Lines.Add(SdpLine.Attribute("rtcp", "9 IN IP4 0.0.0.0"));
@@ -1500,7 +1521,10 @@ namespace SharpWebRTC
             if (section.IsData)
             {
                 // SCTP's port, as browsers have it, and the messages it takes: no larger than its receive window
-                media.Lines.Add(SdpLine.Attribute("sctp-port", "5000"));
+                if (section.SctpMap)
+                    media.Lines.Add(SdpLine.Attribute("sctpmap", SctpPort + " " + DataChannelFormat + " 1024"));
+                else
+                    media.Lines.Add(SdpLine.Attribute("sctp-port", SctpPort));
                 media.Lines.Add(SdpLine.Attribute("max-message-size", "262144"));
                 if (candidates != null)
                 {
