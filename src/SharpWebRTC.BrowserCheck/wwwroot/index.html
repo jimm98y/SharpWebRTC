@@ -192,10 +192,24 @@ async function run() {
     const data = await until(() => echoed.length === 2 && hello, 15000);
     check('data channels of both sides', data && echoed[0] === 'ping' && echoed[1] === 20000 && hello === 'hello of SharpWebRTC',
       `echo ${echo.readyState}, id ${echo.id}, echoed ${echoed.join('/')}; SharpWebRTC's '${theirs?.label}', id ${theirs?.id}: ${hello}`);
+
+    // 6. congestion control of transport-wide feedback, both ways: SharpWebRTC's estimate of the browser's feedback of the
+    // video it sends back, and the browser's of SharpWebRTC's feedback of its videos
+    const outgoing = async () => {
+      let bitrate = 0;
+      (await pc.getStats()).forEach(s => { if (s.type === 'candidate-pair' && s.nominated && s.availableOutgoingBitrate) bitrate = s.availableOutgoingBitrate; });
+      return bitrate;
+    };
+    const negotiated = pc.localDescription.sdp.includes('transport-cc') && pc.remoteDescription.sdp.includes('transport-cc');
+    // Firefox has no availableOutgoingBitrate of its candidate pairs: of it, SharpWebRTC's side alone
+    const estimated = await until(async () => report?.estimates > 0 && (browser === 'Firefox' || await outgoing() > 0), 20000);
+    check('congestion control of transport-wide feedback, both ways', negotiated && estimated,
+      `negotiated ${negotiated}; SharpWebRTC's estimate ${report?.estimate} b/s, changed ${report?.estimates} times; ` +
+      `the browser's available outgoing bitrate ${browser === 'Firefox' ? 'not told of by Firefox' : await outgoing() + ' b/s'}`);
   } catch (e) {
     check('the scenarios ran', false, e.message);
   }
-  send({ type: 'result', ok: checks.length === 5 && checks.every(c => c.ok), checks, browser });
+  send({ type: 'result', ok: checks.length === 6 && checks.every(c => c.ok), checks, browser });
 }
 </script>
 </body>

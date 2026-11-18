@@ -43,23 +43,27 @@ namespace SharpWebRTC
         // of the sources bound of their packets: of a peer that names ever more of them, the rest are routed but not bound
         internal const int MaxBindings = 1024;
 
-        public static readonly RtpDemux Empty = new RtpDemux(new List<(byte[], MediaTrack)>(), new Dictionary<uint, MediaTrack>(), new Dictionary<int, MediaTrack>(), 0);
+        public static readonly RtpDemux Empty = new RtpDemux(new List<(byte[], MediaTrack)>(), new Dictionary<uint, MediaTrack>(), new Dictionary<int, MediaTrack>(), 0, 0);
 
         private readonly List<(byte[] Mid, MediaTrack Track)> _byMid;
         private readonly Dictionary<uint, MediaTrack> _bySignaledSsrc;
         private readonly Dictionary<int, MediaTrack> _byPayloadType;
         private readonly ConcurrentDictionary<uint, MediaTrack> _bound = new ConcurrentDictionary<uint, MediaTrack>();
 
-        private RtpDemux(List<(byte[], MediaTrack)> byMid, Dictionary<uint, MediaTrack> bySignaledSsrc, Dictionary<int, MediaTrack> byPayloadType, int midExtensionId)
+        private RtpDemux(List<(byte[], MediaTrack)> byMid, Dictionary<uint, MediaTrack> bySignaledSsrc, Dictionary<int, MediaTrack> byPayloadType, int midExtensionId, int transportSequenceExtensionId)
         {
             _byMid = byMid;
             _bySignaledSsrc = bySignaledSsrc;
             _byPayloadType = byPayloadType;
             MidExtensionId = midExtensionId;
+            TransportSequenceExtensionId = transportSequenceExtensionId;
         }
 
         /// <summary>The ID of the MID header extension, as negotiated; 0 of none.</summary>
         public int MidExtensionId { get; }
+
+        /// <summary>The ID of the transport-wide sequence number's header extension, as negotiated; 0 of none.</summary>
+        public int TransportSequenceExtensionId { get; }
 
         /// <summary>
         /// Of the tracks received, each of the peer's media description of it: what it signals of their sources and MID
@@ -75,6 +79,7 @@ namespace SharpWebRTC
             var payloadTypes = new Dictionary<int, MediaTrack>();
             var shared = new HashSet<int>();
             int midExtensionId = 0;
+            int transportSequenceExtensionId = 0;
 
             foreach (var (track, remote) in pairs)
             {
@@ -82,6 +87,8 @@ namespace SharpWebRTC
                     byMid.Add((Encoding.ASCII.GetBytes(track.Mid), track));
                 if (midExtensionId == 0)
                     midExtensionId = ExtensionId(remote, MidExtensionUri);
+                if (transportSequenceExtensionId == 0)
+                    transportSequenceExtensionId = ExtensionId(remote, RtpExtensions.TransportSequence);
 
                 // "a=ssrc:<ssrc> <attribute>": a source the peer sends of it; one of two media descriptions, of neither
                 foreach (string value in remote.GetAttributes("ssrc"))
@@ -107,7 +114,7 @@ namespace SharpWebRTC
             foreach (int payloadType in shared)
                 payloadTypes.Remove(payloadType);
 
-            var demux = new RtpDemux(byMid, bySignaledSsrc, payloadTypes, midExtensionId);
+            var demux = new RtpDemux(byMid, bySignaledSsrc, payloadTypes, midExtensionId, transportSequenceExtensionId);
             if (previous != null)
             {
                 var tracks = new HashSet<MediaTrack>(pairs.Select(p => p.Track));

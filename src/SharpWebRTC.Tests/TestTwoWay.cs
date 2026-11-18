@@ -86,7 +86,7 @@ namespace SharpWebRTC.Tests
             Assert.AreEqual("sendrecv", video.GetDirection(answer));
             Assert.IsNotNull(video.GetAttribute("msid"));
             StringAssert.StartsWith(video.GetAttributes("ssrc").First(), answeringVideo.LocalSsrc + " cname:");
-            CollectionAssert.AreEqual(new[] { "nack", "nack pli", "ccm fir" }, video.GetFormats().Single().Feedback);
+            CollectionAssert.AreEqual(new[] { "nack", "nack pli", "ccm fir", "transport-cc" }, video.GetFormats().Single().Feedback);
             Assert.AreEqual("1 " + RtpDemux.MidExtensionUri, video.GetAttribute("extmap"), "of the offerer, that receives, the MID extension offered and taken");
 
             for (int i = 0; i < 5; i++)

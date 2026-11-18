@@ -56,6 +56,7 @@ namespace SharpWebRTC.BrowserCheck
         private int _rollbacks;
         private int _offers;
         private int _forwarded;
+        private int _estimates;
 
         public Session(WebSocket socket, TaskCompletionSource<bool> result, bool verbose)
         {
@@ -100,6 +101,7 @@ namespace SharpWebRTC.BrowserCheck
             };
             connection.NegotiationNeeded += async (s, e) => await Step("negotiation needed", Offer);
             connection.StateChanged += (s, state) => Console.WriteLine($"Connection {state}");
+            connection.BitrateEstimateChanged += (s, estimate) => Interlocked.Increment(ref _estimates);
 
             using var reports = new Timer(_ => _ = Report(), null, 500, 500);
             try
@@ -242,6 +244,8 @@ namespace SharpWebRTC.BrowserCheck
                     rollbacks = Volatile.Read(ref _rollbacks),
                     offers = Volatile.Read(ref _offers),
                     forwarded = Volatile.Read(ref _forwarded),
+                    estimate = connection.EstimatedBitrate,
+                    estimates = Volatile.Read(ref _estimates),
                     tracks = connection.Tracks.Select(t => new
                     {
                         mid = t.Mid,

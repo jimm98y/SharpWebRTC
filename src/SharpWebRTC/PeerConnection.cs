@@ -312,6 +312,25 @@ namespace SharpWebRTC
         /// </summary>
         public int MaxRetransmissionsPerSecond { get; set; } = 200;
 
+        /// <summary>
+        /// The estimate of what the path takes, of bits each second, before the peer's transport-wide feedback has told of it
+        /// (draft-ietf-rmcat-gcc-02): see <see cref="PeerConnection.EstimatedBitrate"/>.
+        /// </summary>
+        public long StartBitrate { get; set; } = 600_000;
+
+        /// <summary>The least the estimate falls to, of bits each second.</summary>
+        public long MinBitrate { get; set; } = 30_000;
+
+        /// <summary>The most the estimate grows to, of bits each second.</summary>
+        public long MaxBitrate { get; set; } = 10_000_000;
+
+        /// <summary>
+        /// Whether the packets of video are paced: sent at 2.5 times the estimate, rather than a frame at once, of a track of
+        /// the transport-wide sequence number negotiated. Of a pace too slow for what is sent, a queue of up to 2048 packets
+        /// builds, and what comes past it goes at once.
+        /// </summary>
+        public bool Pacing { get; set; } = true;
+
         /// <summary>What it does, a line at a time, of anything given: of its ICE agent too, of none given it.</summary>
         public Action<string> Trace { get; set; }
     }
@@ -378,6 +397,13 @@ namespace SharpWebRTC
         private string _remoteFingerprint;
         private Thread _dtlsThread;
         private Timer _reportTimer;
+        // of congestion control: the peer's packets' arrivals told of, the estimate of the peer's feedback, the pace of video
+        private readonly TransportFeedback _arrivals = new TransportFeedback();
+        private readonly BandwidthEstimator _estimator;
+        private Pacer _pacer;
+        private Timer _feedbackTimer;
+        private const int FeedbackIntervalMilliseconds = 50;
+        private const double PacingFactor = 2.5;
         private volatile bool _closed;
         private int _unprotectFailures;
         // the data channels' SCTP association over DTLS (RFC 8261), of the first channel created or offered
@@ -392,6 +418,7 @@ namespace SharpWebRTC
         public PeerConnection(PeerConnectionOptions options = null)
         {
             _options = options ?? new PeerConnectionOptions();
+            _estimator = new BandwidthEstimator(_options.StartBitrate, _options.MinBitrate, _options.MaxBitrate);
             _certificate = DtlsCertificateUtils.GenerateECDSACertificate("WebRTC", DateTime.UtcNow.AddDays(-1), DateTime.UtcNow.AddDays(30));
             LocalFingerprint = DtlsCertificateUtils.Fingerprint(_certificate.Certificate);
 
@@ -406,6 +433,16 @@ namespace SharpWebRTC
         public string LocalFingerprint { get; }
 
         public PeerConnectionState State { get; private set; } = PeerConnectionState.New;
+
+        /// <summary>
+        /// What the path to the peer takes, of bits each second, as the peer's transport-wide feedback tells of the packets
+        /// sent (draft-ietf-rmcat-gcc-02): of the delay it builds, and of the losses. What the encoders are to send of, all
+        /// tracks together; of no feedback, <see cref="PeerConnectionOptions.StartBitrate"/>.
+        /// </summary>
+        public long EstimatedBitrate => _estimator.Estimate;
+
+        /// <summary>The estimate changed, of 5% or more: of bits each second, raised on the thread of the feedback.</summary>
+        public event EventHandler<long> BitrateEstimateChanged;
 
         public SessionDescription RemoteDescription { get; private set; }
 
@@ -1443,7 +1480,7 @@ namespace SharpWebRTC
                     Mid = track.Mid,
                     Formats = track.Formats,
                     Feedback = format => track.LocalFormats != null && track.LocalFormats.Contains(format)
-                        ? (format.Feedback.Count > 0 || track.Kind != "video" ? (IEnumerable<string>)format.Feedback : new[] { "nack", "nack pli", "ccm fir" })
+                        ? (format.Feedback.Count > 0 || track.Kind != "video" ? (IEnumerable<string>)format.Feedback : new[] { "nack", "nack pli", "ccm fir" }).Union(new[] { "transport-cc" })
                         : AnswerFeedback(format, direction),
                     Setup = "actpass",
                     Direction = direction,
@@ -1489,7 +1526,7 @@ namespace SharpWebRTC
         private static IEnumerable<string> AnswerFeedback(RtpFormat format, MediaDirection direction)
         {
             return format.Feedback.Where(type =>
-                type == "nack pli" ? Receives(direction) || Sends(direction)
+                type == "nack pli" || type == "transport-cc" ? Receives(direction) || Sends(direction)
                 : (type == "nack" || type == "ccm fir") && Sends(direction)).ToList();
         }
 
@@ -1651,6 +1688,13 @@ namespace SharpWebRTC
             _dtlsTransport = transport;
 
             _reportTimer = new Timer(_ => SendReports(), null, _options.ReportInterval, _options.ReportInterval);
+            _feedbackTimer = new Timer(_ => SendTransportFeedback(), null, FeedbackIntervalMilliseconds, FeedbackIntervalMilliseconds);
+            if (_options.Pacing)
+                _pacer = new Pacer((packet, length) => _agent.Send(packet, 0, length), (sequence, length) =>
+                {
+                    if (sequence >= 0)
+                        _estimator.Sent((ushort)sequence, length, TransportFeedback.NowMicroseconds());
+                }, (long)(_estimator.Estimate * PacingFactor));
             SetState(PeerConnectionState.Connected);
             ConnectSctp();
 
@@ -1780,7 +1824,11 @@ namespace SharpWebRTC
                     return;
                 }
                 int payloadType = buffer[1] & 0x7F;
-                var track = _demux.Route(buffer.AsSpan(0, length));
+                var demux = _demux;
+                // of the transport-wide sequence number, its arrival, told of in the next feedback
+                if (demux.TransportSequenceExtensionId != 0 && RtpHeader.TryFindExtension(buffer.AsSpan(0, length), demux.TransportSequenceExtensionId, out var transport) && transport.Length >= 2)
+                    _arrivals.Record(BinaryPrimitives.ReadUInt16BigEndian(transport), BinaryPrimitives.ReadUInt32BigEndian(buffer.AsSpan(8)), TransportFeedback.NowMicroseconds());
+                var track = demux.Route(buffer.AsSpan(0, length));
                 // of a track stopped, nothing more, though the peer is yet to be told
                 if (track == null || track.IsStopped)
                     return;
@@ -1828,6 +1876,18 @@ namespace SharpWebRTC
                     // a Full Intra Request: of each of its entries, the source it asks of
                     for (int entry = at + 12; entry + 8 <= at + size; entry += 8)
                         RequestedKeyFrame(BinaryPrimitives.ReadUInt32BigEndian(buffer.AsSpan(entry)));
+                }
+                else if (type == PacketType.TransportFeedback && format == TransportFeedback.Format)
+                {
+                    // of the packets sent, when they arrived: the estimate of them, and the pace of it
+                    if (_estimator.OnFeedback(buffer.AsSpan(at, size), TransportFeedback.NowMicroseconds()) && _estimator.Changed)
+                    {
+                        long estimate = _estimator.Estimate;
+                        var pacer = _pacer;
+                        if (pacer != null)
+                            pacer.Rate = (long)(estimate * PacingFactor);
+                        BitrateEstimateChanged?.Invoke(this, estimate);
+                    }
                 }
                 else if (type == PacketType.TransportFeedback && format == 1)
                 {
@@ -1939,6 +1999,7 @@ namespace SharpWebRTC
             int headerLength = RtpHeaderLength + extensions.Length;
             int length = headerLength + payload.Length;
             byte[] buffer = ArrayPool<byte>.Shared.Rent(srtp.CalculateRequiredSrtpPayloadLength(length));
+            bool paced = false;
             try
             {
                 // numbered and protected in one order, as SRTP's index of the source follows its sequence numbers
@@ -1951,8 +2012,9 @@ namespace SharpWebRTC
                     BinaryPrimitives.WriteUInt16BigEndian(header.Slice(2), sequence);
                     BinaryPrimitives.WriteUInt32BigEndian(header.Slice(4), timestamp);
                     BinaryPrimitives.WriteUInt32BigEndian(header.Slice(8), sender.Ssrc);
+                    int transportSequence = extensions.TransportSequenceId != 0 ? NextTransportSequence() : -1;
                     if (extensions.Length != 0)
-                        extensions.Write(header.Slice(RtpHeaderLength), extensions.TransportSequenceId != 0 ? NextTransportSequence() : (ushort)0);
+                        extensions.Write(header.Slice(RtpHeaderLength), (ushort)Math.Max(0, transportSequence));
                     payload.CopyTo(buffer.AsSpan(headerLength));
                     if (srtp.ProtectRtp(buffer, length, out int protectedLength) != 0)
                         return false;
@@ -1961,12 +2023,23 @@ namespace SharpWebRTC
                     sender.Remember(sequence, buffer, protectedLength);
                     if (DropOutgoing?.Invoke(sequence) == true)
                         return true;
-                    return _agent.Send(buffer, 0, protectedLength);
+                    // of video of the transport-wide sequence number, paced: the buffer the pacer's from now
+                    var pacer = _pacer;
+                    if (pacer != null && transportSequence >= 0 && track.Kind == "video")
+                    {
+                        paced = true;
+                        return pacer.Send(buffer, protectedLength, transportSequence);
+                    }
+                    bool sent = _agent.Send(buffer, 0, protectedLength);
+                    if (transportSequence >= 0)
+                        _estimator.Sent((ushort)transportSequence, protectedLength, TransportFeedback.NowMicroseconds());
+                    return sent;
                 }
             }
             finally
             {
-                ArrayPool<byte>.Shared.Return(buffer);
+                if (!paced)
+                    ArrayPool<byte>.Shared.Return(buffer);
             }
         }
 
@@ -2080,6 +2153,27 @@ namespace SharpWebRTC
             }
         }
 
+        // of the peer's packets of the transport-wide sequence number, the arrivals since the last: a feedback each 50 ms,
+        // after an empty receiver report, as a compound packet begins of one (RFC 3550 6.1); of more than one feedback tells
+        // of, several
+        private void SendTransportFeedback()
+        {
+            try
+            {
+                Span<byte> packet = stackalloc byte[8 + TransportFeedback.MaxLength];
+                packet[0] = 0x80;
+                packet[1] = 201;
+                BinaryPrimitives.WriteUInt16BigEndian(packet.Slice(2), 1);
+                BinaryPrimitives.WriteUInt32BigEndian(packet.Slice(4), _ssrc);
+                for (int i = 0, length; i < 8 && (length = _arrivals.Write(packet.Slice(8), _ssrc)) > 0; i++)
+                    SendRtcp(packet.Slice(0, 8 + length));
+            }
+            catch (Exception ex)
+            {
+                Trace($"Transport feedback failed: {ex.Message}");
+            }
+        }
+
         // of each track that sent, its BYE (RFC 3550 6.6), in a compound packet that begins of a report as each does
         private void SendGoodbyes()
         {
@@ -2123,6 +2217,8 @@ namespace SharpWebRTC
             if (_closed)
                 return;
             _reportTimer?.Dispose();
+            _feedbackTimer?.Dispose();
+            _pacer?.Dispose();
             try
             {
                 SendGoodbyes();

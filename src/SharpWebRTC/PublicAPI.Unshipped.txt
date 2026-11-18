@@ -23,3 +23,13 @@ SharpWebRTC.PeerConnection.CreateDataChannel(string label, SharpSCTP.DataChannel
 SharpWebRTC.PeerConnection.DataChannelReceived -> System.EventHandler<SharpSCTP.DataChannels.DataChannelEventArgs>
 SharpWebRTC.RtpPacketEventArgs.PayloadCount.get -> int
 SharpWebRTC.RtpPacketEventArgs.PayloadOffset.get -> int
+SharpWebRTC.PeerConnection.BitrateEstimateChanged -> System.EventHandler<long>
+SharpWebRTC.PeerConnection.EstimatedBitrate.get -> long
+SharpWebRTC.PeerConnectionOptions.MaxBitrate.get -> long
+SharpWebRTC.PeerConnectionOptions.MaxBitrate.set -> void
+SharpWebRTC.PeerConnectionOptions.MinBitrate.get -> long
+SharpWebRTC.PeerConnectionOptions.MinBitrate.set -> void
+SharpWebRTC.PeerConnectionOptions.Pacing.get -> bool
+SharpWebRTC.PeerConnectionOptions.Pacing.set -> void
+SharpWebRTC.PeerConnectionOptions.StartBitrate.get -> long
+SharpWebRTC.PeerConnectionOptions.StartBitrate.set -> void

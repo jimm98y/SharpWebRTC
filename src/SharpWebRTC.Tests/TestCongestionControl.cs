@@ -1,0 +1,248 @@
+﻿using SharpWebRTC.SDP;
+using System;
+using System.Buffers;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace SharpWebRTC.Tests
+{
+    /// <summary>
+    /// Congestion control: transport-wide feedback written of the arrivals and read back, the estimate of a clear path, of a
+    /// path that builds a queue and of one that loses, the pace of the packets of video, and all of it of two connections.
+    /// </summary>
+    [TestClass]
+    public class TestCongestionControl
+    {
+        private sealed class Collector : IFeedbackReceiver
+        {
+            public readonly List<(ushort Sequence, long? Arrival)> Packets = new List<(ushort, long?)>();
+            public void BeginFeedback() { }
+            public void Received(ushort sequence, long arrival) => Packets.Add((sequence, arrival));
+            public void Lost(ushort sequence) => Packets.Add((sequence, null));
+            public void EndFeedback() { }
+        }
+
+        [TestMethod]
+        public void FeedbackOfTheArrivalsReadBack()
+        {
+            var arrivals = new TransportFeedback();
+            long time = 10_000_000_000;
+            var expected = new List<(ushort, long?)>();
+            // across the wrap of the sequence numbers, of each tenth lost, and of a pause of 100 ms - a delta of 2 bytes
+            for (int i = 0; i < 300; i++)
+            {
+                ushort sequence = unchecked((ushort)(65400 + i));
+                time += i == 150 ? 100_000 : 1_000;
+                if (i % 10 == 3)
+                {
+                    expected.Add((sequence, null));
+                    continue;
+                }
+                arrivals.Record(sequence, 1234, time);
+                expected.Add((sequence, time));
+            }
+            var packet = new byte[TransportFeedback.MaxLength];
+            int length = arrivals.Write(packet, 42);
+            Assert.IsTrue(length > 0 && length % 4 == 0);
+            Assert.AreEqual(0, arrivals.Write(packet, 42), "nothing more to tell of");
+
+            var collector = new Collector();
+            Assert.IsTrue(TransportFeedback.Read(packet.AsSpan(0, length), collector));
+            Assert.AreEqual(expected.Count, collector.Packets.Count);
+            long? first = null, firstExpected = null;
+            for (int i = 0; i < expected.Count; i++)
+            {
+                Assert.AreEqual(expected[i].Item1, collector.Packets[i].Sequence);
+                Assert.AreEqual(expected[i].Item2.HasValue, collector.Packets[i].Arrival.HasValue, $"of {i}");
+                if (!expected[i].Item2.HasValue)
+                    continue;
+                first ??= collector.Packets[i].Arrival;
+                firstExpected ??= expected[i].Item2;
+                // of the peer's clock, of units of 250 us: each as far from the first as it was
+                long apart = collector.Packets[i].Arrival.Value - first.Value;
+                long expectedApart = expected[i].Item2.Value - firstExpected.Value;
+                Assert.IsTrue(Math.Abs(apart - expectedApart) < 500, $"of {i}: {apart} against {expectedApart}");
+            }
+        }
+
+        [TestMethod]
+        public void FeedbackOfARunRead()
+        {
+            // as Chrome writes them: a run of 5 received of small deltas, then a run of 3 lost
+            byte[] packet =
+            {
+                0x8F, 205, 0, 7, 0, 0, 0, 1, 0, 0, 0, 2,
+                0x00, 0x10, 0x00, 0x08, 0x00, 0x00, 0x01, 0x00,
+                0x20, 0x05, 0x00, 0x03,
+                4, 4, 4, 4, 4, 0, 0, 0,
+            };
+            var collector = new Collector();
+            Assert.IsTrue(TransportFeedback.Read(packet, collector));
+            Assert.AreEqual(8, collector.Packets.Count);
+            Assert.IsTrue(collector.Packets.Take(5).All(p => p.Arrival.HasValue));
+            Assert.IsTrue(collector.Packets.Skip(5).All(p => !p.Arrival.HasValue));
+            Assert.AreEqual(1000, collector.Packets[1].Arrival - collector.Packets[0].Arrival, "of 4 units of 250 us");
+            Assert.AreEqual((ushort)23, collector.Packets[7].Sequence);
+        }
+
+        // the estimate of a path, of packets of 1000 bytes sent of a rate, each arriving as the path lets it: of its capacity
+        // and delay, and of each one in so many lost; told of each 50 ms
+        private static long Simulate(long start, double sendBitsPerSecond, double capacityBitsPerSecond, int lostOfEach, double seconds)
+        {
+            var estimator = new BandwidthEstimator(start, 30_000, 10_000_000);
+            var arrivals = new TransportFeedback();
+            var packet = new byte[TransportFeedback.MaxLength];
+            long interval = (long)(8_000_000_000.0 / sendBitsPerSecond);
+            long transmission = (long)(8_000_000_000.0 / capacityBitsPerSecond);
+            long sent = 1_000_000, pathFree = 0, nextFeedback = sent + 50_000;
+            ushort sequence = 0;
+            while (sent < 1_000_000 + seconds * 1_000_000)
+            {
+                estimator.Sent(sequence, 1000, sent);
+                long arrival = Math.Max(sent, pathFree) + transmission;
+                pathFree = arrival;
+                if (lostOfEach == 0 || sequence % lostOfEach != 0)
+                    arrivals.Record(sequence, 1, arrival + 20_000);
+                sequence++;
+                sent += interval;
+                if (sent >= nextFeedback)
+                {
+                    int length;
+                    while ((length = arrivals.Write(packet, 2)) > 0)
+                        estimator.OnFeedback(packet.AsSpan(0, length), nextFeedback);
+                    nextFeedback += 50_000;
+                }
+            }
+            return estimator.Estimate;
+        }
+
+        [TestMethod]
+        public void TheEstimateGrowsOfAClearPath()
+        {
+            long estimate = Simulate(600_000, 4_000_000, 100_000_000, 0, 10);
+            Assert.IsTrue(estimate > 900_000, $"{estimate}");
+        }
+
+        [TestMethod]
+        public void TheEstimateFallsOfAQueue()
+        {
+            // of 4 Mb/s sent on a path of 1: its queue grows
+            long estimate = Simulate(3_000_000, 4_000_000, 1_000_000, 0, 10);
+            Assert.IsTrue(estimate < 1_500_000, $"{estimate}");
+        }
+
+        [TestMethod]
+        public void TheEstimateFallsOfLoss()
+        {
+            long estimate = Simulate(3_000_000, 4_000_000, 100_000_000, 5, 5);
+            Assert.IsTrue(estimate < 2_000_000, $"{estimate}");
+        }
+
+        [TestMethod]
+        public void PacesOfItsRate()
+        {
+            int sent = 0;
+            var done = new ManualResetEventSlim();
+            using var pacer = new Pacer((buffer, length) => true, (sequence, length) => { if (Interlocked.Increment(ref sent) == 200) done.Set(); }, 4_000_000);
+            var stopwatch = Stopwatch.StartNew();
+            // of 1 Mb at 4 Mb/s: a quarter of a second, less the burst its budget allows
+            for (int i = 0; i < 200; i++)
+                pacer.Send(ArrayPool<byte>.Shared.Rent(625), 625, i);
+            Assert.IsTrue(done.Wait(5000));
+            Assert.IsTrue(stopwatch.ElapsedMilliseconds >= 180 && stopwatch.ElapsedMilliseconds < 1000, $"{stopwatch.ElapsedMilliseconds} ms");
+        }
+
+        [TestMethod]
+        public async Task OfTwoConnections()
+        {
+            using var offerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlling) });
+            using var answerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlled) });
+            var video = offerer.AddTrack("video", new RtpFormat { PayloadType = 96, Name = "VP8", ClockRate = 90000 });
+            string answer = await answerer.CreateAnswerAsync(await offerer.CreateOfferAsync());
+            StringAssert.Contains(answer, "a=rtcp-fb:96 transport-cc\r\n");
+            offerer.SetAnswer(answer);
+            await TestPeers.Until(() => offerer.State == PeerConnectionState.Connected && answerer.State == PeerConnectionState.Connected, "both to connect");
+
+            var estimates = new ConcurrentQueue<long>();
+            offerer.BitrateEstimateChanged += (s, estimate) => estimates.Enqueue(estimate);
+            int received = 0;
+            answerer.RtpPacketReceived += (s, e) => Interlocked.Increment(ref received);
+            // of some 900 kb/s, of a frame of 10 packets each 100 ms, for 3 seconds
+            var payload = new byte[1100];
+            for (int frame = 0; frame < 30; frame++)
+            {
+                for (int i = 0; i < 10; i++)
+                    offerer.SendRtp(video, payload, (uint)(frame * 9000), i == 9, 96);
+                await Task.Delay(100);
+            }
+            await TestPeers.Until(() => Volatile.Read(ref received) == 300, "the packets, paced");
+            await TestPeers.Until(() => !estimates.IsEmpty, "the estimate, of the answerer's feedback");
+            Assert.AreNotEqual(600_000, offerer.EstimatedBitrate);
+        }
+
+#if NET
+        [TestMethod]
+        public async Task NoAllocationOfSendingPaced()
+        {
+            using var offerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlling), StartBitrate = 5_000_000 });
+            using var answerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlled) });
+            var video = offerer.AddTrack("video", new RtpFormat { PayloadType = 96, Name = "VP8", ClockRate = 90000 });
+            offerer.SetAnswer(await answerer.CreateAnswerAsync(await offerer.CreateOfferAsync()));
+            await TestPeers.Until(() => offerer.State == PeerConnectionState.Connected && answerer.State == PeerConnectionState.Connected, "both to connect");
+
+            var payload = new byte[1000];
+            void Frames(int count)
+            {
+                for (int frame = 0; frame < count; frame++)
+                {
+                    for (int i = 0; i < 10; i++)
+                        offerer.SendRtp(video, payload, (uint)(frame * 3000), i == 9, 96);
+                    Thread.Sleep(2);
+                }
+            }
+            // of a thread of its own, warmed up first: of what the first packets make once, nothing after
+            long bytes = -1;
+            var thread = new Thread(() =>
+            {
+                Frames(200);
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                Frames(300);
+                bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            });
+            thread.Start();
+            thread.Join();
+            Assert.AreEqual(0, bytes, $"{bytes} bytes of 3000 packets");
+        }
+
+        [TestMethod]
+        public void NoAllocationOfFeedback()
+        {
+            var estimator = new BandwidthEstimator(600_000, 30_000, 10_000_000);
+            var arrivals = new TransportFeedback();
+            var packet = new byte[TransportFeedback.MaxLength];
+            ushort sequence = 0;
+            long now = 1_000_000;
+            void Round()
+            {
+                for (int i = 0; i < 50; i++, sequence++, now += 1000)
+                {
+                    estimator.Sent(sequence, 1000, now);
+                    arrivals.Record(sequence, 1, now + 20_000);
+                }
+                int length = arrivals.Write(packet, 2);
+                estimator.OnFeedback(packet.AsSpan(0, length), now);
+            }
+            for (int i = 0; i < 100; i++)
+                Round();
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 1000; i++)
+                Round();
+            Assert.AreEqual(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        }
+#endif
+    }
+}

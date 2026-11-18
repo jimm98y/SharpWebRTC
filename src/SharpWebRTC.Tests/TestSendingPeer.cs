@@ -66,13 +66,13 @@ namespace SharpWebRTC.Tests
             Assert.IsTrue(m.HasAttribute("rtcp-mux"));
             Assert.IsTrue(m.GetAttributes("candidate").Any(), "its candidates, gathered all");
             Assert.IsTrue(m.HasAttribute("end-of-candidates"));
-            CollectionAssert.AreEquivalent(new[] { "nack", "nack pli", "ccm fir" }, m.GetFormats().Single().Feedback);
+            CollectionAssert.AreEquivalent(new[] { "nack", "nack pli", "ccm fir", "transport-cc" }, m.GetFormats().Single().Feedback);
             StringAssert.Contains(m.GetAttributes("ssrc").First(), video.LocalSsrc + " cname:");
             Assert.IsNotNull(m.GetAttribute("msid"));
             var a = offer.Media[1];
             Assert.AreEqual("opus", a.GetFormats().Single().Name);
             Assert.AreEqual(2, a.GetFormats().Single().Channels);
-            Assert.AreEqual(0, a.GetFormats().Single().Feedback.Count, "of audio, no feedback");
+            CollectionAssert.AreEqual(new[] { "transport-cc" }, a.GetFormats().Single().Feedback, "of audio, transport-wide feedback alone");
             Assert.AreNotEqual(video.LocalSsrc, audio.LocalSsrc);
 
             // a track added while the offer is under way: of the next one
