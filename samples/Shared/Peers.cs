@@ -25,11 +25,24 @@ namespace Samples
             offerer.SetAnswer(await answerer.CreateAnswerAsync(offer));
         }
 
-        /// <summary>Each negotiating again with the other, as it needs to.</summary>
+        /// <summary>Each negotiating again with the other, as it needs to: one at a time.</summary>
         public static void Renegotiate(PeerConnection a, PeerConnection b)
         {
-            a.NegotiationNeeded += async (s, e) => await Negotiate(a, b);
-            b.NegotiationNeeded += async (s, e) => await Negotiate(b, a);
+            var turn = new SemaphoreSlim(1);
+            async Task Take(PeerConnection offerer, PeerConnection answerer)
+            {
+                await turn.WaitAsync();
+                try
+                {
+                    await Negotiate(offerer, answerer);
+                }
+                finally
+                {
+                    turn.Release();
+                }
+            }
+            a.NegotiationNeeded += async (s, e) => await Take(a, b);
+            b.NegotiationNeeded += async (s, e) => await Take(b, a);
         }
 
         /// <summary>Runs on the UI's thread.</summary>
@@ -56,7 +69,11 @@ namespace Samples
                 try
                 {
                     while (true)
-                        Received?.Invoke(reader.ReadString());
+                    {
+                        // read before the handlers are: of those subscribed while it waited too
+                        string message = reader.ReadString();
+                        Received?.Invoke(message);
+                    }
                 }
                 catch (Exception) { Closed?.Invoke(); }
             }) { IsBackground = true }.Start();
@@ -94,10 +111,11 @@ namespace Samples
         }
 
         /// <summary>
-        /// A peer connection negotiated of it: offers sent and answered, as it needs to negotiate, and each message not of
-        /// SDP to <paramref name="other"/>. The second instance offers first.
+        /// A peer connection negotiated of it, attached once its tracks are added: the second instance's offer sent, and an
+        /// offer of either as it needs to negotiate again; each answered, and each message not of SDP to
+        /// <paramref name="other"/>.
         /// </summary>
-        public void Attach(PeerConnection pc, Action<string> other = null)
+        public async void Attach(PeerConnection pc, Action<string> other = null)
         {
             Received += async message =>
             {
@@ -109,9 +127,9 @@ namespace Samples
                     other?.Invoke(message);
             };
             pc.NegotiationNeeded += async (s, e) => Send("offer:" + await pc.CreateOfferAsync());
+            if (!IsFirst)
+                Send("offer:" + await pc.CreateOfferAsync());
         }
-
-        public async Task OfferAsync(PeerConnection pc) => Send("offer:" + await pc.CreateOfferAsync());
 
         public void Dispose() => _client.Dispose();
     }

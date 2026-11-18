@@ -1,0 +1,23 @@
+<Window x:Class="Samples.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="clr-namespace:SharpMediaFoundationInterop.WPF;assembly=SharpMediaFoundationInterop.WPF"
+        Title="Munge SDP parameters" Width="1000" Height="700">
+    <DockPanel>
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+            <Button Content="Create offer" Click="CreateOffer" />
+            <Button Content="Create answer of the offer" Click="CreateAnswer" />
+            <Button Content="Set answer" Click="SetAnswer" />
+        </StackPanel>
+        <UniformGrid Columns="3">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Text="Offer: edit it before it is answered" Margin="4" />
+                <TextBox x:Name="Offer" AcceptsReturn="True" FontFamily="Consolas" FontSize="11" VerticalScrollBarVisibility="Auto" />
+            </DockPanel>
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Text="Answer: edit it before it is set" Margin="4" />
+                <TextBox x:Name="Answer" AcceptsReturn="True" FontFamily="Consolas" FontSize="11" VerticalScrollBarVisibility="Auto" />
+            </DockPanel>
+            <ctrl:MediaControl x:Name="Remote" />
+        </UniformGrid>
+    </DockPanel>
+</Window>

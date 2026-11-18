@@ -32,7 +32,24 @@ namespace Samples
         private void Run(Func<IMediaVideoSource> open, int fps)
         {
             using var device = open();
-            device.Initialize();
+            try
+            {
+                device.Initialize();
+            }
+            catch (Exception)
+            {
+                // of no camera, or one another app holds: the bunny instead
+                var player = new VideoReceiver();
+                player.Frame += (bgra, width, height) =>
+                {
+                    Process?.Invoke(bgra, width, height);
+                    Show(bgra, width * 4, width, height);
+                };
+                var video = new Mp4Video();
+                video.AccessUnit += (au, length, timestamp) => player.Decode(au, length, false, timestamp);
+                _stop.Token.Register(video.Dispose);
+                return;
+            }
             Controls = device as ICameraControl;
             Peers.Ui(() => Opened?.Invoke());
             int width = (int)device.Width, height = (int)device.Height;
@@ -241,7 +258,8 @@ namespace Samples
             Dispose();
             (_width, _height) = (width, height);
             var codec = h265 ? VideoCodec.H265 : VideoCodec.H264;
-            _decoder = MediaCodecs.CreateVideoDecoder(codec, new VideoDecoderOptions { Width = width, Height = height, LowLatency = true });
+            // of the coded size, of 16 pixels each way, the picture its top left
+            _decoder = MediaCodecs.CreateVideoDecoder(codec, new VideoDecoderOptions { Width = (width + 15) & ~15u, Height = (height + 15) & ~15u, LowLatency = true });
             _decoder.Initialize();
             _converter = MediaCodecs.CreateColorConverter(MediaFormats.NV12, MediaFormats.RGB32, new ColorConverterOptions { Width = _decoder.Width, Height = _decoder.Height, TopDown = true });
             _converter.Initialize();

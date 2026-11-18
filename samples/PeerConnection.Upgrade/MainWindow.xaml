@@ -1,0 +1,16 @@
+<Window x:Class="Samples.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="clr-namespace:SharpMediaFoundationInterop.WPF;assembly=SharpMediaFoundationInterop.WPF"
+        Title="Upgrade a call and turn video on" Width="900" Height="440">
+    <DockPanel>
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+            <Button Content="Call" Click="Call" />
+            <Button Content="Upgrade" Click="Upgrade" />
+            <TextBlock x:Name="Status" VerticalAlignment="Center" Margin="8,0" />
+        </StackPanel>
+        <UniformGrid Columns="2">
+            <ctrl:MediaControl x:Name="Remote1" />
+            <ctrl:MediaControl x:Name="Remote2" />
+        </UniformGrid>
+    </DockPanel>
+</Window>
