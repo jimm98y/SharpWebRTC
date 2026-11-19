@@ -45,11 +45,12 @@ namespace SharpWebRTC
         private long _budgetAt;
 
         // as libwebrtc's history: a packet kept of max(1 s, 3 RTT) - a NACK of later is of a frame the peer gave up - its buffer
-        // then let go to the next packet's, so that what a sender keeps is of its rate, not the 768 KB of 512 slots full
+        // then let go to the next packet's, so that what a sender keeps is of its busiest second, not the 768 KB of 512 slots
+        // full. Kept, not left to the GC: of buffers of a second each, a key frame's burst of them died of each gen1 collection
         private readonly long[] _storedAt;
         private readonly long _keepFor;
         private int _evict;
-        private readonly byte[][] _free = new byte[16][];
+        private readonly byte[][] _free;
         private int _freeCount;
 
         public RtpSender(uint ssrc, ushort firstSequence, int history, int retransmissionsPerSecond = 200, uint rtxSsrc = 0, ushort firstRtxSequence = 0, double keepSeconds = 1)
@@ -64,6 +65,7 @@ namespace SharpWebRTC
             _sequences = new ushort[_history.Length];
             _retransmitted = new long[_history.Length];
             _storedAt = new long[_history.Length];
+            _free = new byte[_history.Length][];
             _keepFor = (long)(keepSeconds * Stopwatch.Frequency);
             _budgetPerSecond = Math.Max(0, retransmissionsPerSecond);
             _budget = _budgetPerSecond;
