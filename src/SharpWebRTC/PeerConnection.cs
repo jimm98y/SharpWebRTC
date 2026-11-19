@@ -452,8 +452,43 @@ namespace SharpWebRTC
         public DateTime Arrival { get; private set; }
     }
 
+    /// <summary>
+    /// A certificate of DTLS for any number of connections, as RTCCertificate is: generated once and given to each in
+    /// <see cref="PeerConnectionOptions.Certificate"/>, the cost of its key paid once rather than of each connection. Its
+    /// fingerprint is then of all of them alike, as a browser's are of one origin.
+    /// </summary>
+    public sealed class PeerConnectionCertificate
+    {
+        internal SharpDTLS.TransportCertificate Certificate { get; }
+
+        /// <summary>The SHA-256 fingerprint of it, as <see cref="PeerConnection.LocalFingerprint"/> has it.</summary>
+        public string Fingerprint { get; }
+
+        /// <summary>When it is no longer valid: a connection set up after then is not.</summary>
+        public DateTime Expires { get; }
+
+        private PeerConnectionCertificate(SharpDTLS.TransportCertificate certificate, DateTime expires)
+        {
+            Certificate = certificate;
+            Fingerprint = DtlsCertificateUtils.Fingerprint(certificate.Certificate);
+            Expires = expires;
+        }
+
+        /// <summary>A new one of ECDSA P-256, as each connection makes without one: valid for <paramref name="validity"/>, 30 days by default.</summary>
+        public static PeerConnectionCertificate Generate(TimeSpan? validity = null)
+        {
+            DateTime expires = DateTime.UtcNow + (validity ?? TimeSpan.FromDays(30));
+            return new PeerConnectionCertificate(DtlsCertificateUtils.GenerateECDSACertificate("WebRTC", DateTime.UtcNow.AddDays(-1), expires), expires);
+        }
+    }
+
     public sealed class PeerConnectionOptions
     {
+        /// <summary>
+        /// The certificate of DTLS of the connection, of others too; of none, the default, the connection makes its own.
+        /// </summary>
+        public PeerConnectionCertificate Certificate { get; set; }
+
         /// <summary>The video codecs whose formats an answer takes, of the names of their rtpmap.</summary>
         public static readonly string[] DefaultVideoCodecs = { "H264", "H265", "AV1", "VP9", "VP8" };
 
@@ -630,8 +665,9 @@ namespace SharpWebRTC
         {
             _options = options ?? new PeerConnectionOptions();
             _estimator = new BandwidthEstimator(_options.StartBitrate, _options.MinBitrate, _options.MaxBitrate);
-            _certificate = DtlsCertificateUtils.GenerateECDSACertificate("WebRTC", DateTime.UtcNow.AddDays(-1), DateTime.UtcNow.AddDays(30));
-            LocalFingerprint = DtlsCertificateUtils.Fingerprint(_certificate.Certificate);
+            var certificate = _options.Certificate ?? PeerConnectionCertificate.Generate();
+            _certificate = certificate.Certificate;
+            LocalFingerprint = certificate.Fingerprint;
 
             byte[] random = new byte[16];
             using (var rng = RandomNumberGenerator.Create())

@@ -112,3 +112,9 @@ SharpWebRTC.H26xDepacketizer.Length.get -> int
 SharpWebRTC.H26xPacketizer
 SharpWebRTC.H26xPacketizer.H26xPacketizer(SharpWebRTC.PeerConnection connection, SharpWebRTC.MediaTrack track, bool h265, int maxPayload = 1100) -> void
 SharpWebRTC.H26xPacketizer.Send(System.ReadOnlySpan<byte> accessUnit, uint timestamp, int payloadType) -> bool
+SharpWebRTC.PeerConnectionCertificate
+SharpWebRTC.PeerConnectionCertificate.Expires.get -> System.DateTime
+SharpWebRTC.PeerConnectionCertificate.Fingerprint.get -> string
+static SharpWebRTC.PeerConnectionCertificate.Generate(System.TimeSpan? validity = null) -> SharpWebRTC.PeerConnectionCertificate
+SharpWebRTC.PeerConnectionOptions.Certificate.get -> SharpWebRTC.PeerConnectionCertificate
+SharpWebRTC.PeerConnectionOptions.Certificate.set -> void

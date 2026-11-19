@@ -157,6 +157,28 @@ namespace SharpWebRTC.Tests
         }
 
         [TestMethod]
+        public async Task ConnectionsOfOneCertificate()
+        {
+            // of one certificate, two connections at once: each connects, of its fingerprint
+            var certificate = PeerConnectionCertificate.Generate();
+            var options = new Func<SharpICE.IceRole, PeerConnectionOptions>(role => new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(role), Certificate = certificate });
+            using var a1 = new PeerConnection(options(SharpICE.IceRole.Controlling));
+            using var a2 = new PeerConnection(options(SharpICE.IceRole.Controlling));
+            using var b1 = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlled) });
+            using var b2 = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlled) });
+            Assert.AreEqual(certificate.Fingerprint, a1.LocalFingerprint);
+            Assert.AreEqual(certificate.Fingerprint, a2.LocalFingerprint);
+            Assert.AreNotEqual(a1.LocalFingerprint, b1.LocalFingerprint, "of no certificate given, its own");
+            foreach (var (a, b) in new[] { (a1, b1), (a2, b2) })
+            {
+                a.AddTrack("video", new RtpFormat { PayloadType = 96, Name = "VP8", ClockRate = 90000 });
+                a.SetAnswer(await b.CreateAnswerAsync(await a.CreateOfferAsync()));
+            }
+            await TestPeers.Until(() => a1.State == PeerConnectionState.Connected && a2.State == PeerConnectionState.Connected
+                && b1.State == PeerConnectionState.Connected && b2.State == PeerConnectionState.Connected, "all four to connect");
+        }
+
+        [TestMethod]
         public void SendsTheAudioBeforeTheVideoQueued()
         {
             var order = new ConcurrentQueue<int>();
