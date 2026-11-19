@@ -216,7 +216,9 @@ namespace SharpWebRTC.Tests
         }
 
 #if NET
-        [TestMethod]
+        // alone: of the pacers' threads drained of the other tests' too, the queue's depth - and of it what the array pool
+        // holds - is of their timing
+        [TestMethod, DoNotParallelize]
         public async Task NoAllocationOfSendingPaced()
         {
             using var offerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlling), StartBitrate = 5_000_000 });

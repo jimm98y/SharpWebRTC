@@ -21,6 +21,7 @@
 
 using System;
 using System.Buffers;
+using System.Collections.Generic;
 using System.Threading;
 
 namespace SharpWebRTC
@@ -28,7 +29,8 @@ namespace SharpWebRTC
     /// <summary>
     /// The packets of video sent at a rate - of GCC, 2.5 times the estimate (draft-ietf-rmcat-gcc-02 4) - rather than a frame
     /// of them at once, which would build a queue on the path the estimate is to see. Of a queue empty and a budget left, a
-    /// packet goes at once; else in its order, of a thread of its own. Each packet the pacer is given is its own, of the
+    /// packet goes at once; else in its order, of one of the few threads all the pacers share (<see cref="PacerThread"/>):
+    /// of a thread each, a server of 200 viewers had 200 threads to wait on. Each packet the pacer is given is its own, of the
     /// array pool, returned once sent; of a queue full, what comes goes at once, as a sender too fast for the rate is not to
     /// be held back of seconds. Of no allocation: the queue is a ring of the buffers given.
     /// </summary>
@@ -46,7 +48,11 @@ namespace SharpWebRTC
         private long _budgetAt;
         private long _rate;
         private bool _closed;
-        private readonly Thread _thread;
+        private readonly PacerThread _thread;
+        // of _queue held: whether its thread has it to drain
+        private bool _scheduled;
+        // of its thread's alone: whether it is of the pacers the thread drains
+        internal bool Listed;
 
         /// <param name="send">Sends a packet: of its buffer and length.</param>
         /// <param name="sent">Of a packet sent: its transport-wide sequence number - of -1 of none - and its length.</param>
@@ -56,8 +62,7 @@ namespace SharpWebRTC
             _sent = sent;
             _rate = rate;
             _budgetAt = System.Diagnostics.Stopwatch.GetTimestamp();
-            _thread = new Thread(Run) { IsBackground = true, Name = "Pacer" };
-            _thread.Start();
+            _thread = PacerThread.Next();
         }
 
         /// <summary>The rate of bits each second the packets go at.</summary>
@@ -73,19 +78,26 @@ namespace SharpWebRTC
         /// <summary>A packet of a buffer of the array pool, the pacer's now: sent at once, or once its turn comes.</summary>
         public bool Send(byte[] buffer, int length, int transportSequence)
         {
+            bool wake = false;
             lock (_queue)
             {
                 if (!_closed && (_count > 0 || Refill() <= 0) && _count < MaxQueued)
                 {
                     _queue[(_head + _count) % MaxQueued] = (buffer, length, transportSequence);
-                    // of a queue empty, the thread waits of no end; else of the budget's time, which a packet more does not change
-                    if (_count++ == 0)
-                        Monitor.Pulse(_queue);
-                    return true;
+                    _count++;
+                    // of a queue its thread does not have yet: to it
+                    if (!_scheduled)
+                        wake = _scheduled = true;
+                    buffer = null;
                 }
-                _budget -= length * 8;
+                else
+                    _budget -= length * 8;
             }
-            return Transmit(buffer, length, transportSequence);
+            if (buffer != null)
+                return Transmit(buffer, length, transportSequence);
+            if (wake)
+                _thread.Add(this);
+            return true;
         }
 
         private bool Transmit(byte[] buffer, int length, int transportSequence)
@@ -112,21 +124,24 @@ namespace SharpWebRTC
             return _budget;
         }
 
-        private void Run()
+        /// <summary>
+        /// Of its thread: of the queue, what the budget lets go, sent; the milliseconds to wait for the budget of the next - 1
+        /// to 5 - or -1 of a queue empty, or of the pacer closed, which its thread then has no more.
+        /// </summary>
+        internal int Drain()
         {
             while (true)
             {
                 (byte[] Buffer, int Length, int TransportSequence) item;
                 lock (_queue)
                 {
-                    while (!_closed && (_count == 0 || Refill() <= 0))
+                    if (_closed || _count == 0)
                     {
-                        // of a budget spent, the time to earn back what it is short of, at most 5 ms
-                        int wait = _count == 0 ? Timeout.Infinite : Math.Max(1, Math.Min(5, (int)(-_budget * 1000 / _rate)));
-                        Monitor.Wait(_queue, wait);
+                        _scheduled = false;
+                        return -1;
                     }
-                    if (_closed)
-                        return;
+                    if (Refill() <= 0)
+                        return Math.Max(1, Math.Min(5, (int)(-_budget * 1000 / _rate)));
                     item = _queue[_head];
                     _queue[_head] = default;
                     _head = (_head + 1) % MaxQueued;
@@ -151,7 +166,92 @@ namespace SharpWebRTC
                     _queue[_head] = default;
                     _head = (_head + 1) % MaxQueued;
                 }
-                Monitor.PulseAll(_queue);
+            }
+        }
+    }
+
+    /// <summary>
+    /// A thread of the pacers' - of half the processors, up to 4, each pacer of one of them in turn: of the pacers of a queue,
+    /// what their budgets let go, then a wait of the soonest budget, or of a queue more.
+    /// </summary>
+    internal sealed class PacerThread
+    {
+        private static readonly PacerThread[] Threads = CreateThreads();
+        private static int _next;
+
+        private readonly object _lock = new object();
+        // of Add, of _lock held
+        private readonly List<Pacer> _added = new List<Pacer>();
+        // of the thread's own: the pacers it drains
+        private readonly List<Pacer> _listed = new List<Pacer>();
+
+        private PacerThread()
+        {
+            new Thread(Run) { IsBackground = true, Name = "Pacer" }.Start();
+        }
+
+        private static PacerThread[] CreateThreads()
+        {
+            var threads = new PacerThread[Math.Max(1, Math.Min(4, Environment.ProcessorCount / 2))];
+            for (int i = 0; i < threads.Length; i++)
+                threads[i] = new PacerThread();
+            return threads;
+        }
+
+        public static PacerThread Next() => Threads[(Interlocked.Increment(ref _next) & int.MaxValue) % Threads.Length];
+
+        /// <summary>A pacer of a queue to drain.</summary>
+        public void Add(Pacer pacer)
+        {
+            lock (_lock)
+            {
+                _added.Add(pacer);
+                Monitor.Pulse(_lock);
+            }
+        }
+
+        private void Run()
+        {
+            int wait = Timeout.Infinite;
+            while (true)
+            {
+                lock (_lock)
+                {
+                    if (_added.Count == 0)
+                        Monitor.Wait(_lock, wait);
+                    foreach (var pacer in _added)
+                    {
+                        if (!pacer.Listed)
+                        {
+                            pacer.Listed = true;
+                            _listed.Add(pacer);
+                        }
+                    }
+                    _added.Clear();
+                }
+
+                wait = Timeout.Infinite;
+                for (int i = _listed.Count - 1; i >= 0; i--)
+                {
+                    int next;
+                    try
+                    {
+                        next = _listed[i].Drain();
+                    }
+                    catch (Exception)
+                    {
+                        // of a send that threw: as of a thread of its own, which it ended
+                        next = -1;
+                    }
+                    if (next < 0)
+                    {
+                        _listed[i].Listed = false;
+                        _listed[i] = _listed[_listed.Count - 1];
+                        _listed.RemoveAt(_listed.Count - 1);
+                    }
+                    else if (wait == Timeout.Infinite || next < wait)
+                        wait = next;
+                }
             }
         }
     }
