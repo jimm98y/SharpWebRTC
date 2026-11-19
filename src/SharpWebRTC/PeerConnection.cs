@@ -606,7 +606,9 @@ namespace SharpWebRTC
         private readonly TransportFeedback _arrivals = new TransportFeedback();
         private readonly BandwidthEstimator _estimator;
         private Pacer _pacer;
+        // of the first RTP packet received: of a connection that only sends, nothing of 20 a second to tell of
         private Timer _feedbackTimer;
+        private bool _feedbackStopped;
         private const int FeedbackIntervalMilliseconds = 50;
         private const double PacingFactor = 2.5;
         private volatile bool _closed;
@@ -2098,7 +2100,6 @@ namespace SharpWebRTC
             _dtlsTransport = transport;
 
             _reportTimer = new Timer(_ => SendReports(), null, _options.ReportInterval, _options.ReportInterval);
-            _feedbackTimer = new Timer(_ => SendTransportFeedback(), null, FeedbackIntervalMilliseconds, FeedbackIntervalMilliseconds);
             if (_options.ReorderDelay > TimeSpan.Zero)
                 _reorderTimer = new Timer(_ => TickReorders(), null, 10, 10);
             if (_options.Pacing)
@@ -2241,6 +2242,14 @@ namespace SharpWebRTC
                 }
                 int payloadType = buffer[1] & 0x7F;
                 var demux = _demux;
+                if (_feedbackTimer == null)
+                {
+                    lock (_arrivals)
+                    {
+                        if (_feedbackTimer == null && !_feedbackStopped)
+                            _feedbackTimer = new Timer(_ => SendTransportFeedback(), null, FeedbackIntervalMilliseconds, FeedbackIntervalMilliseconds);
+                    }
+                }
                 // of the transport-wide sequence number, its arrival, told of in the next feedback
                 if (demux.TransportSequenceExtensionId != 0 && RtpHeader.TryFindExtension(buffer.AsSpan(0, length), demux.TransportSequenceExtensionId, out var transport) && transport.Length >= 2)
                     _arrivals.Record(BinaryPrimitives.ReadUInt16BigEndian(transport), BinaryPrimitives.ReadUInt32BigEndian(buffer.AsSpan(8)), TransportFeedback.NowMicroseconds());
@@ -3136,7 +3145,11 @@ namespace SharpWebRTC
             if (_closed)
                 return;
             _reportTimer?.Dispose();
-            _feedbackTimer?.Dispose();
+            lock (_arrivals)
+            {
+                _feedbackStopped = true;
+                _feedbackTimer?.Dispose();
+            }
             _reorderTimer?.Dispose();
             _pacer?.Dispose();
             foreach (var reorder in _reorderList)
