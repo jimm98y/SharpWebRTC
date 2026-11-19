@@ -78,8 +78,9 @@ namespace SharpWebRTC
                 if (!_closed && (_count > 0 || Refill() <= 0) && _count < MaxQueued)
                 {
                     _queue[(_head + _count) % MaxQueued] = (buffer, length, transportSequence);
-                    _count++;
-                    Monitor.Pulse(_queue);
+                    // of a queue empty, the thread waits of no end; else of the budget's time, which a packet more does not change
+                    if (_count++ == 0)
+                        Monitor.Pulse(_queue);
                     return true;
                 }
                 _budget -= length * 8;
