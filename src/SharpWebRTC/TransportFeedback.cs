@@ -42,27 +42,29 @@ namespace SharpWebRTC
         private const long DeltaUnit = 250; // microseconds
         private const long ReferenceUnit = 64000; // microseconds
 
-        // the arrivals, of the unwrapped sequence number of each slot, of microseconds of the Stopwatch
-        private readonly long[] _sequences = new long[RingSize];
-        private readonly long[] _arrivals = new long[RingSize];
+        // the arrivals, of the unwrapped sequence number of each slot, of microseconds of the Stopwatch: of the first packet
+        // recorded, so that a connection that only sends keeps none of their 64 KB
+        private readonly object _lock = new object();
+        private long[] _sequences;
+        private long[] _arrivals;
         private long _highest = -1;
         private long _next = -1;
         private byte _feedbackCount;
         private uint _mediaSsrc;
-
-        public TransportFeedback()
-        {
-            for (int i = 0; i < RingSize; i++)
-                _sequences[i] = -1;
-        }
 
         public static long NowMicroseconds() => (long)(Stopwatch.GetTimestamp() * (1_000_000.0 / Stopwatch.Frequency));
 
         /// <summary>A packet of the peer's arrived, of its transport-wide sequence number and its source.</summary>
         public void Record(ushort sequence, uint ssrc, long arrivalMicroseconds)
         {
-            lock (_sequences)
+            lock (_lock)
             {
+                if (_sequences == null)
+                {
+                    _sequences = new long[RingSize];
+                    _arrivals = new long[RingSize];
+                    _sequences.AsSpan().Fill(-1);
+                }
                 long unwrapped = _highest < 0 ? sequence : _highest + (short)(ushort)(sequence - (ushort)_highest);
                 if (unwrapped < 0)
                     return;
@@ -85,7 +87,7 @@ namespace SharpWebRTC
         {
             Span<byte> symbols = stackalloc byte[MaxPacketsPerFeedback];
             Span<short> values = stackalloc short[MaxPacketsPerFeedback];
-            lock (_sequences)
+            lock (_lock)
             {
                 if (_highest < 0 || _next > _highest)
                     return 0;
