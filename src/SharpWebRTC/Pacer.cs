@@ -219,12 +219,13 @@ namespace SharpWebRTC
                 {
                     if (_added.Count == 0)
                         Monitor.Wait(_lock, wait);
-                    foreach (var pacer in _added)
+                    // by index: no local of the last pacer, which a debug build would keep alive through the wait
+                    for (int i = 0; i < _added.Count; i++)
                     {
-                        if (!pacer.Listed)
+                        if (!_added[i].Listed)
                         {
-                            pacer.Listed = true;
-                            _listed.Add(pacer);
+                            _added[i].Listed = true;
+                            _listed.Add(_added[i]);
                         }
                     }
                     _added.Clear();
