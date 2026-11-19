@@ -1380,6 +1380,15 @@ namespace SharpWebRTC
                         || others.Any(o => o.PayloadType == format.PayloadType && !IsSameCodec(o, format)))
                         throw new ArgumentException($"The payload type {format.PayloadType} is not one of its own.", nameof(formats));
                 }
+                // an RTX payload type this side chose makes way for a format given, while its track is not yet offered
+                foreach (var other in _tracks.Where(t => t.Rtx.Any(r => own.Contains(r.PayloadType))))
+                {
+                    if (other.Mid != null)
+                        throw new ArgumentException($"A payload type of {string.Join(", ", own)} is another track's, of RTX.", nameof(formats));
+                    var taken = new HashSet<int>(others.Select(o => o.PayloadType).Concat(_tracks.SelectMany(t => t.Rtx.Select(r => r.PayloadType))).Concat(own));
+                    other.SetRtx(other.Rtx.Select(r => !own.Contains(r.PayloadType) ? r.Format
+                        : new RtpFormat { PayloadType = Enumerable.Range(96, 32).First(taken.Add), Name = r.Format.Name, ClockRate = r.Format.ClockRate, Parameters = r.Format.Parameters }).ToList());
+                }
 
                 var given = formats.ToList();
                 track = new MediaTrack(kind, null, given, direction, NewSender(), given);

@@ -79,7 +79,7 @@ namespace SharpWebRTC.Tests
             Assert.AreNotEqual(video.LocalSsrc, audio.LocalSsrc);
 
             // a track added while the offer is under way: of the next one
-            var later = offerer.AddTrack("video", new RtpFormat { PayloadType = 97, Name = "VP8", ClockRate = 90000 });
+            var later = offerer.AddTrack("video", new RtpFormat { PayloadType = 98, Name = "VP8", ClockRate = 90000 });
             Assert.IsNull(later.Mid);
             Assert.AreEqual(SignalingState.HaveLocalOffer, offerer.SignalingState);
             await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => offerer.CreateAnswerAsync("v=0"), "of its offer under way, it answers nothing");
@@ -93,6 +93,20 @@ namespace SharpWebRTC.Tests
             offerer.AddTrack("video", H264());
             Assert.ThrowsExactly<ArgumentException>(() => offerer.AddTrack("audio", new RtpFormat { PayloadType = 96, Name = "opus", ClockRate = 48000 }));
             await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => new PeerConnection().CreateOfferAsync(), "of no tracks");
+        }
+
+        [TestMethod]
+        public async Task MovesItsRtxOutOfTheWayOfALaterTrack()
+        {
+            using var offerer = new PeerConnection();
+            offerer.AddTrack("video", H264());
+            // 97 is the video's RTX until the audio takes it, as a camera's 96 and 97 do
+            offerer.AddTrack("audio", new RtpFormat { PayloadType = 97, Name = "opus", ClockRate = 48000, Channels = 2 });
+            var offer = SessionDescription.Parse(await offerer.CreateOfferAsync());
+            Assert.AreEqual("98 apt=96", offer.Media[0].GetAttributes("fmtp").Single(f => f.Contains("apt=")));
+            Assert.AreEqual("opus", offer.Media[1].GetFormats().Single(f => f.PayloadType == 97).Name);
+            // once offered, the RTX stays as it is
+            Assert.ThrowsExactly<ArgumentException>(() => offerer.AddTrack("audio", new RtpFormat { PayloadType = 98, Name = "PCMU", ClockRate = 8000 }));
         }
 
         [TestMethod]
