@@ -430,6 +430,10 @@ namespace SharpWebRTC
         internal readonly List<SenderReport> _senderReports = new List<SenderReport>();
         internal readonly List<(uint Reporter, ReportBlock Block)> _reportBlocks = new List<(uint Reporter, ReportBlock Block)>();
 
+        internal RtcpPacketEventArgs()
+        {
+        }
+
         internal RtcpPacketEventArgs Set(byte[] buffer, int count, DateTime arrival)
         {
             Buffer = buffer;
