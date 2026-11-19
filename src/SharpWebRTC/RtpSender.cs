@@ -44,7 +44,15 @@ namespace SharpWebRTC
         private double _budget;
         private long _budgetAt;
 
-        public RtpSender(uint ssrc, ushort firstSequence, int history, int retransmissionsPerSecond = 200, uint rtxSsrc = 0, ushort firstRtxSequence = 0)
+        // as libwebrtc's history: a packet kept of max(1 s, 3 RTT) - a NACK of later is of a frame the peer gave up - its buffer
+        // then let go to the next packet's, so that what a sender keeps is of its rate, not the 768 KB of 512 slots full
+        private readonly long[] _storedAt;
+        private readonly long _keepFor;
+        private int _evict;
+        private readonly byte[][] _free = new byte[16][];
+        private int _freeCount;
+
+        public RtpSender(uint ssrc, ushort firstSequence, int history, int retransmissionsPerSecond = 200, uint rtxSsrc = 0, ushort firstRtxSequence = 0, double keepSeconds = 1)
         {
             Ssrc = ssrc;
             NextSequence = firstSequence;
@@ -55,6 +63,8 @@ namespace SharpWebRTC
             _lengths = new int[_history.Length];
             _sequences = new ushort[_history.Length];
             _retransmitted = new long[_history.Length];
+            _storedAt = new long[_history.Length];
+            _keepFor = (long)(keepSeconds * Stopwatch.Frequency);
             _budgetPerSecond = Math.Max(0, retransmissionsPerSecond);
             _budget = _budgetPerSecond;
             _budgetAt = Stopwatch.GetTimestamp();
@@ -112,14 +122,35 @@ namespace SharpWebRTC
             if (_history.Length == 0)
                 return;
             int slot = sequence % _history.Length;
+            long now = Stopwatch.GetTimestamp();
             byte[] kept = _history[slot];
             if (kept == null || kept.Length < length)
-                _history[slot] = kept = new byte[Math.Max(length, 1500)];
+            {
+                kept = _freeCount > 0 && _free[_freeCount - 1].Length >= length ? _free[--_freeCount] : new byte[Math.Max(length, 1500)];
+                _history[slot] = kept;
+            }
             Buffer.BlockCopy(packet, 0, kept, 0, length);
             _lengths[slot] = length;
             _sequences[slot] = sequence;
             _retransmitted[slot] = 0;
             _protected[slot] = isProtected;
+            _storedAt[slot] = now;
+
+            // of the oldest on, what is kept of longer than it is to be: the packets are of the slots in the order they went
+            long keepFor = Math.Max(_keepFor, (long)(3 * (RoundTripTime?.TotalSeconds ?? 0) * Stopwatch.Frequency));
+            if (_evict == slot)
+                _evict = (slot + 1) % _history.Length;
+            for (int i = 0; i < _history.Length && _evict != slot; i++, _evict = (_evict + 1) % _history.Length)
+            {
+                byte[] old = _history[_evict];
+                if (old == null)
+                    continue;
+                if (now - _storedAt[_evict] <= keepFor)
+                    break;
+                _history[_evict] = null;
+                if (_freeCount < _free.Length)
+                    _free[_freeCount++] = old;
+            }
         }
 
         /// <summary>

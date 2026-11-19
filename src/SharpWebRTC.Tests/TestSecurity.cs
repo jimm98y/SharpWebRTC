@@ -28,6 +28,25 @@ namespace SharpWebRTC.Tests
         }
 
         [TestMethod]
+        public void APacketIsKeptOfItsTimeAlone()
+        {
+            var sender = new RtpSender(1, 0, 512, keepSeconds: 0.05);
+            byte[] packet = new byte[100];
+            for (ushort sequence = 0; sequence < 10; sequence++)
+                sender.Remember(sequence, packet, packet.Length);
+            Assert.IsTrue(sender.TryGet(9, out byte[] kept, out _));
+            System.Threading.Thread.Sleep(100);
+            sender.Remember(10, packet, packet.Length);
+
+            Assert.IsFalse(sender.TryGet(0, out _, out _), "of longer ago than it is kept for");
+            Assert.IsFalse(sender.TryGet(9, out _, out _));
+            Assert.IsTrue(sender.TryGet(10, out _, out _));
+            sender.Remember(11, packet, packet.Length);
+            Assert.IsTrue(sender.TryGet(11, out byte[] next, out _));
+            Assert.AreSame(kept, next, "of the buffer let go, not one allocated");
+        }
+
+        [TestMethod]
         public void RetransmissionsAreOfABudget()
         {
             var sender = new RtpSender(1, 0, 512, 50);
