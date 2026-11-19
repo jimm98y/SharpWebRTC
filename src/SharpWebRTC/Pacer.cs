@@ -37,6 +37,8 @@ namespace SharpWebRTC
     internal sealed class Pacer : IDisposable
     {
         private const int MaxQueued = 2048;
+        // of audio: a second of 20 ms packets, and more
+        private const int MaxFirst = 64;
         // the budget a pause of the thread may let build: of a timer of 15 ms, a burst of 40 ms at most
         private const double MaxBudgetSeconds = 0.040;
 
@@ -44,6 +46,10 @@ namespace SharpWebRTC
         private readonly Action<int, int> _sent;
         private readonly (byte[] Buffer, int Length, int TransportSequence)[] _queue = new (byte[], int, int)[MaxQueued];
         private int _head, _count;
+        // the audio, sent before the video queued and of no budget to wait for (as libwebrtc's pacer has it): of the thread's
+        //  rather than the sender's, so of a stream of many viewers its sends are of the pacers' threads, not of one
+        private readonly (byte[] Buffer, int Length, int TransportSequence)[] _first = new (byte[], int, int)[MaxFirst];
+        private int _firstHead, _firstCount;
         private double _budget;
         private long _budgetAt;
         private long _rate;
@@ -81,11 +87,38 @@ namespace SharpWebRTC
             bool wake = false;
             lock (_queue)
             {
-                if (!_closed && (_count > 0 || Refill() <= 0) && _count < MaxQueued)
+                if (!_closed && (_count > 0 || _firstCount > 0 || Refill() <= 0) && _count < MaxQueued)
                 {
                     _queue[(_head + _count) % MaxQueued] = (buffer, length, transportSequence);
                     _count++;
                     // of a queue its thread does not have yet: to it
+                    if (!_scheduled)
+                        wake = _scheduled = true;
+                    buffer = null;
+                }
+                else
+                    _budget -= length * 8;
+            }
+            if (buffer != null)
+                return Transmit(buffer, length, transportSequence);
+            if (wake)
+                _thread.Add(this);
+            return true;
+        }
+
+        /// <summary>
+        /// Of a packet of audio: sent of the pacer's thread, before any video queued, of no budget to wait for - its length
+        /// is of the budget still. Of the pacer closed, or of its audio full, at once.
+        /// </summary>
+        public bool SendFirst(byte[] buffer, int length, int transportSequence)
+        {
+            bool wake = false;
+            lock (_queue)
+            {
+                if (!_closed && _firstCount < MaxFirst)
+                {
+                    _first[(_firstHead + _firstCount) % MaxFirst] = (buffer, length, transportSequence);
+                    _firstCount++;
                     if (!_scheduled)
                         wake = _scheduled = true;
                     buffer = null;
@@ -135,17 +168,28 @@ namespace SharpWebRTC
                 (byte[] Buffer, int Length, int TransportSequence) item;
                 lock (_queue)
                 {
-                    if (_closed || _count == 0)
+                    if (_closed || (_count == 0 && _firstCount == 0))
                     {
                         _scheduled = false;
                         return -1;
                     }
-                    if (Refill() <= 0)
-                        return Math.Max(1, Math.Min(5, (int)(-_budget * 1000 / _rate)));
-                    item = _queue[_head];
-                    _queue[_head] = default;
-                    _head = (_head + 1) % MaxQueued;
-                    _count--;
+                    if (_firstCount > 0)
+                    {
+                        Refill();
+                        item = _first[_firstHead];
+                        _first[_firstHead] = default;
+                        _firstHead = (_firstHead + 1) % MaxFirst;
+                        _firstCount--;
+                    }
+                    else
+                    {
+                        if (Refill() <= 0)
+                            return Math.Max(1, Math.Min(5, (int)(-_budget * 1000 / _rate)));
+                        item = _queue[_head];
+                        _queue[_head] = default;
+                        _head = (_head + 1) % MaxQueued;
+                        _count--;
+                    }
                     _budget -= item.Length * 8;
                 }
                 Transmit(item.Buffer, item.Length, item.TransportSequence);
@@ -165,6 +209,12 @@ namespace SharpWebRTC
                     ArrayPool<byte>.Shared.Return(_queue[_head].Buffer);
                     _queue[_head] = default;
                     _head = (_head + 1) % MaxQueued;
+                }
+                for (; _firstCount > 0; _firstCount--)
+                {
+                    ArrayPool<byte>.Shared.Return(_first[_firstHead].Buffer);
+                    _first[_firstHead] = default;
+                    _firstHead = (_firstHead + 1) % MaxFirst;
                 }
             }
         }

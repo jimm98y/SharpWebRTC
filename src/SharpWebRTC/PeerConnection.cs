@@ -2981,6 +2981,12 @@ namespace SharpWebRTC
                         paced = true;
                         return pacer.Send(buffer, protectedLength, transportSequence);
                     }
+                    // of audio, of the pacer's thread too, first: a stream of many viewers sends of the pacers' threads, not of one
+                    if (pacer != null && track.Kind == "audio")
+                    {
+                        paced = true;
+                        return pacer.SendFirst(buffer, protectedLength, transportSequence);
+                    }
                     bool sent = _agent.Send(buffer, 0, protectedLength);
                     if (transportSequence >= 0)
                         _estimator.Sent((ushort)transportSequence, protectedLength, TransportFeedback.NowMicroseconds());

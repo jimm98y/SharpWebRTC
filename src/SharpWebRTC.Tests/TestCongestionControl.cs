@@ -157,6 +157,23 @@ namespace SharpWebRTC.Tests
         }
 
         [TestMethod]
+        public void SendsTheAudioBeforeTheVideoQueued()
+        {
+            var order = new ConcurrentQueue<int>();
+            var done = new ManualResetEventSlim();
+            // of 100 kb/s: the video queued for seconds, the audio sent of the thread at once, in its order
+            using var pacer = new Pacer((buffer, length) => true, (sequence, length) => { order.Enqueue(sequence); if (sequence == 1002) done.Set(); }, 100_000);
+            for (int i = 0; i < 20; i++)
+                pacer.Send(ArrayPool<byte>.Shared.Rent(1000), 1000, i);
+            for (int i = 1000; i < 1003; i++)
+                pacer.SendFirst(ArrayPool<byte>.Shared.Rent(100), 100, i);
+            Assert.IsTrue(done.Wait(1000), "the audio of the queue's thread at once");
+            var sent = order.ToArray();
+            CollectionAssert.AreEqual(new[] { 1000, 1001, 1002 }, sent.Where(s => s >= 1000).ToArray());
+            Assert.IsTrue(sent.Count(s => s < 1000) < 10, $"of the video {sent.Count(s => s < 1000)} sent before the audio");
+        }
+
+        [TestMethod]
         public async Task OfTwoConnections()
         {
             using var offerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlling) });
