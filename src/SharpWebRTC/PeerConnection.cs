@@ -591,6 +591,10 @@ namespace SharpWebRTC
         private IceAgent _agent;
         private IceDatagramTransport _dtls;
         private IDtlsTransport _dtlsTransport;
+        // of no data channels after the handshake: no thread waits on DTLS (DrainDtls)
+        private volatile bool _dtlsIdle;
+        private byte[] _dtlsBuffer;
+        private readonly object _dtlsRead = new object();
         private ISrtpContext _srtp;
         // the connection's own, taken while a packet is handled and given back after: not of each thread, as the agent's
         // receiving loops go from one thread of the pool to another; a second loop at once makes its own
@@ -721,6 +725,13 @@ namespace SharpWebRTC
                 });
                 _channels = new DataChannelTransport(_sctp, _isDtlsClient);
                 _channels.DataChannelReceived += (s, e) => DataChannelReceived?.Invoke(this, e);
+                // of a connection up of no data channels till now, its thread of DTLS again
+                if (_dtlsIdle)
+                {
+                    _dtlsIdle = false;
+                    var transport = _dtlsTransport;
+                    new Thread(() => ReceiveDtls(transport)) { IsBackground = true, Name = "DTLS" }.Start();
+                }
             }
             return _channels;
         }
@@ -2111,16 +2122,30 @@ namespace SharpWebRTC
             SetState(PeerConnectionState.Connected);
             ConnectSctp();
 
-            // what comes of DTLS after the handshake: SCTP of the data channels, retransmissions of its end, and the peer's
-            // close_notify
-            byte[] buffer = new byte[transport.GetReceiveLimit()];
+            // of no data channels, no thread waits on DTLS: what comes of it - retransmissions of its end, the peer's
+            // close_notify - is read as it comes (DrainDtls); of a data channel made later, the thread again
+            _dtlsBuffer = new byte[transport.GetReceiveLimit()];
+            lock (_sync)
+                _dtlsIdle = _sctp == null;
+            if (_dtlsIdle)
+                DrainDtls();
+            else
+                ReceiveDtls(transport);
+        }
+
+        // what comes of DTLS after the handshake: SCTP of the data channels, retransmissions of its end, and the peer's
+        // close_notify
+        private void ReceiveDtls(IDtlsTransport transport)
+        {
+            // of a drain of the receive path under way, after it
+            lock (_dtlsRead) { }
             while (!_closed && State != PeerConnectionState.Closed)
             {
                 try
                 {
-                    int length = transport.Receive(buffer, 0, buffer.Length, 1000);
+                    int length = transport.Receive(_dtlsBuffer, 0, _dtlsBuffer.Length, 1000);
                     if (length > 0)
-                        _sctp?.Receive(buffer, 0, length);
+                        _sctp?.Receive(_dtlsBuffer, 0, length);
                 }
                 catch (Exception ex)
                 {
@@ -2130,6 +2155,29 @@ namespace SharpWebRTC
                         SetState(PeerConnectionState.Closed);
                     }
                     return;
+                }
+            }
+        }
+
+        // of no thread reading DTLS, what was queued of it read on the thread it came of
+        private void DrainDtls()
+        {
+            lock (_dtlsRead)
+            {
+                var transport = _dtlsTransport;
+                if (!_dtlsIdle || transport == null)
+                    return;
+                try
+                {
+                    for (int i = 0; i < 64 && !_closed && transport.Receive(_dtlsBuffer, 0, _dtlsBuffer.Length, 1) >= 0; i++) { }
+                }
+                catch (Exception ex)
+                {
+                    if (!_closed)
+                    {
+                        Trace($"DTLS closed: {ex.Message}");
+                        SetState(PeerConnectionState.Closed);
+                    }
                 }
             }
         }
@@ -2169,6 +2217,8 @@ namespace SharpWebRTC
             if (IceDatagramTransport.IsDtls(first))
             {
                 _dtls?.Enqueue(e.Buffer, e.Offset, e.Count);
+                if (_dtlsIdle)
+                    DrainDtls();
                 return;
             }
             if (first < 128 || first > 191 || e.Count < 12)
