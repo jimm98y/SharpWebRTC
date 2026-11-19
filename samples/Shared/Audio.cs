@@ -1,4 +1,5 @@
 using SharpMediaFoundationInterop;
+using SharpMediaFoundationInterop.Codecs;
 using SharpMediaFoundationInterop.Input;
 using SharpMediaFoundationInterop.Output;
 using SharpWebRTC;
@@ -20,37 +21,6 @@ namespace Samples
                 sum += sample * sample;
             }
             return Math.Sqrt(sum / (pcm.Length / 2));
-        }
-
-        // G.711 of ITU-T: mu-law (PCMU) and A-law (PCMA)
-        public static byte ToMuLaw(short sample)
-        {
-            int sign = sample < 0 ? 0x80 : 0, magnitude = Math.Min(Math.Abs((int)sample), 32635) + 0x84, exponent = 7;
-            for (int mask = 0x4000; (magnitude & mask) == 0 && exponent > 0; mask >>= 1) exponent--;
-            return (byte)~(sign | (exponent << 4) | ((magnitude >> (exponent + 3)) & 0x0F));
-        }
-
-        public static short FromMuLaw(byte value)
-        {
-            value = (byte)~value;
-            int magnitude = ((((value & 0x0F) << 3) + 0x84) << ((value & 0x70) >> 4)) - 0x84;
-            return (short)((value & 0x80) != 0 ? -magnitude : magnitude);
-        }
-
-        public static byte ToALaw(short sample)
-        {
-            int sign = sample >= 0 ? 0x80 : 0, magnitude = Math.Min(Math.Abs((int)sample), 32767) >> 3, exponent = 0;
-            for (int m = magnitude >> 5; m > 0 && exponent < 7; m >>= 1) exponent++;
-            int mantissa = exponent == 0 ? magnitude >> 1 : (magnitude >> exponent) & 0x0F;
-            return (byte)((sign | (exponent << 4) | mantissa) ^ 0x55);
-        }
-
-        public static short FromALaw(byte value)
-        {
-            value ^= 0x55;
-            int exponent = (value & 0x70) >> 4, mantissa = value & 0x0F;
-            int magnitude = exponent == 0 ? (mantissa << 4) + 8 : ((mantissa << 4) + 0x108) << (exponent - 1);
-            return (short)((value & 0x80) != 0 ? magnitude : -magnitude);
         }
     }
 
@@ -175,7 +145,7 @@ namespace Samples
             for (int i = 0; i < _payload.Length; i++)
             {
                 short sample = (short)(pcm[2 * i] | (pcm[2 * i + 1] << 8));
-                _payload[i] = format.Name == "PCMU" ? Pcm.ToMuLaw(sample) : Pcm.ToALaw(sample);
+                _payload[i] = format.Name == "PCMU" ? PcmDecoder.CompressMuLaw(sample) : PcmDecoder.CompressALaw(sample);
             }
             _pc.SendRtp(_track, _payload, _timestamp, false, format.PayloadType);
             _timestamp += Pcm.FrameSamples;
@@ -195,7 +165,7 @@ namespace Samples
                 var pcm = new byte[e.PayloadCount * 2];
                 for (int i = 0; i < e.PayloadCount; i++)
                 {
-                    short sample = mu ? Pcm.FromMuLaw(e.Buffer[e.PayloadOffset + i]) : Pcm.FromALaw(e.Buffer[e.PayloadOffset + i]);
+                    short sample = mu ? PcmDecoder.ExpandMuLaw(e.Buffer[e.PayloadOffset + i]) : PcmDecoder.ExpandALaw(e.Buffer[e.PayloadOffset + i]);
                     pcm[2 * i] = (byte)sample;
                     pcm[2 * i + 1] = (byte)(sample >> 8);
                 }
