@@ -18,10 +18,11 @@ namespace Samples
             var track = pc1.AddTrack("video", MediaDirection.SendOnly, Formats.H264);
             (Source.DataContext, Target.DataContext) = (player, new VideoReceiver(pc2));
             await Peers.Negotiate(pc1, pc2);
+            var packetizer = new H26xPacketizer(pc1, track, h265: false);
             new Mp4Video().AccessUnit += (au, length, timestamp) =>
             {
                 player.Decode(au, length, false, timestamp);
-                H26x.Send(pc1, track, au.AsSpan(0, length), timestamp, track.Formats[0].PayloadType, false);
+                packetizer.Send(au.AsSpan(0, length), timestamp, track.Formats[0].PayloadType);
             };
         }
     }

@@ -164,6 +164,8 @@ namespace Samples
     public sealed class VideoSender
     {
         private readonly MediaTrack _track;
+        private H26xPacketizer _packetizer;
+        private bool _h265;
 
         public VideoSender(PeerConnection pc, MediaTrack track)
         {
@@ -172,7 +174,10 @@ namespace Samples
             Encoder.Encoded += (au, length, timestamp) =>
             {
                 var format = track.Formats.First(f => f.Name == "H264" || f.Name == "H265");
-                H26x.Send(pc, track, au.AsSpan(0, length), timestamp, format.PayloadType, format.Name == "H265");
+                bool h265 = format.Name == "H265";
+                if (_packetizer == null || h265 != _h265)
+                    (_packetizer, _h265) = (new H26xPacketizer(pc, track, h265), h265);
+                _packetizer.Send(au.AsSpan(0, length), timestamp, format.PayloadType);
             };
         }
 
@@ -227,9 +232,9 @@ namespace Samples
             bool h265 = e.Format.Name == "H265";
             if (_depacketizer == null || h265 != _h265)
                 (_depacketizer, _h265) = (new H26xDepacketizer(h265), h265);
-            if (!_depacketizer.Add(e, out int length))
-                return;
-            if (!Decode(_depacketizer.Buffer, length, h265, e.Timestamp))
+            var state = _depacketizer.Add(e);
+            // of a packet lost, or of no SPS yet to decode of, a key frame asked for
+            if (state == AccessUnitState.Lost || (state == AccessUnitState.Complete && !Decode(_depacketizer.Buffer, _depacketizer.Length, h265, e.Timestamp)))
                 _pc.RequestKeyFrame(e.Track);
         }
 

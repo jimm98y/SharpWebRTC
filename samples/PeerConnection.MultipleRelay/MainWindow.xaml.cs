@@ -19,7 +19,8 @@ namespace Samples
             var video = new VideoSender(pc1, pc1.AddTrack("video", MediaDirection.SendOnly, Formats.H264));
             var relay = pc3.AddTrack("video", MediaDirection.SendOnly, Formats.H264);
             var received = new VideoReceiver(pc2);
-            received.Received += (au, length, timestamp) => H26x.Send(pc3, relay, au.AsSpan(0, length), timestamp, relay.Formats[0].PayloadType, false);
+            var packetizer = new H26xPacketizer(pc3, relay, h265: false);
+            received.Received += (au, length, timestamp) => packetizer.Send(au.AsSpan(0, length), timestamp, relay.Formats[0].PayloadType);
             pc4.KeyFrameRequested += (s, track) => video.Encoder.RequestKeyFrame();
             Relayed.DataContext = new VideoReceiver(pc4);
             await Peers.Negotiate(pc1, pc2);
