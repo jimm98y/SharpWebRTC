@@ -98,3 +98,17 @@ SharpWebRTC.PeerConnection.AddTrack(string kind, SharpWebRTC.MediaDirection dire
 SharpWebRTC.PeerConnection.SendRtp(SharpWebRTC.MediaTrack track, string rid, System.ReadOnlySpan<byte> payload, uint timestamp, bool marker, int payloadType) -> bool
 SharpWebRTC.PeerConnection.SendRtp(SharpWebRTC.MediaTrack track, string rid, byte[] payload, int offset, int count, uint timestamp, bool marker, int payloadType) -> bool
 SharpWebRTC.PeerConnection.SetAnswer(string answer, bool provisional) -> void
+const SharpWebRTC.H26xPacketizer.DefaultMaxPayload = 1100 -> int
+SharpWebRTC.AccessUnitState
+SharpWebRTC.AccessUnitState.Complete = 1 -> SharpWebRTC.AccessUnitState
+SharpWebRTC.AccessUnitState.Incomplete = 0 -> SharpWebRTC.AccessUnitState
+SharpWebRTC.AccessUnitState.Lost = 2 -> SharpWebRTC.AccessUnitState
+SharpWebRTC.H26xDepacketizer
+SharpWebRTC.H26xDepacketizer.Add(SharpWebRTC.RtpPacketEventArgs packet) -> SharpWebRTC.AccessUnitState
+SharpWebRTC.H26xDepacketizer.Add(System.ReadOnlySpan<byte> payload, ushort sequenceNumber, uint timestamp, bool marker) -> SharpWebRTC.AccessUnitState
+SharpWebRTC.H26xDepacketizer.Buffer.get -> byte[]
+SharpWebRTC.H26xDepacketizer.H26xDepacketizer(bool h265) -> void
+SharpWebRTC.H26xDepacketizer.Length.get -> int
+SharpWebRTC.H26xPacketizer
+SharpWebRTC.H26xPacketizer.H26xPacketizer(SharpWebRTC.PeerConnection connection, SharpWebRTC.MediaTrack track, bool h265, int maxPayload = 1100) -> void
+SharpWebRTC.H26xPacketizer.Send(System.ReadOnlySpan<byte> accessUnit, uint timestamp, int payloadType) -> bool
