@@ -248,9 +248,11 @@ namespace SharpWebRTC
         private static readonly PacerThread[] Threads = CreateThreads();
         private static int _next;
 
-        private readonly object _lock = new object();
-        // of Add, of _lock held
-        private readonly List<Pacer> _added = new List<Pacer>();
+        // of Add, without a lock: of a lock and a pulse of each, of each packet of audio of every pacer - its pacer drained of
+        //  each 20 ms - 1000 viewers' 50,000 a second waited on the 4 threads' locks. The thread woken of Add only asleep.
+        private readonly System.Collections.Concurrent.ConcurrentQueue<Pacer> _added = new System.Collections.Concurrent.ConcurrentQueue<Pacer>();
+        private readonly AutoResetEvent _wake = new AutoResetEvent(false);
+        private int _sleeping;
         // of the thread's own: the pacers it drains
         private readonly List<Pacer> _listed = new List<Pacer>();
 
@@ -272,11 +274,9 @@ namespace SharpWebRTC
         /// <summary>A pacer of a queue to drain.</summary>
         public void Add(Pacer pacer)
         {
-            lock (_lock)
-            {
-                _added.Add(pacer);
-                Monitor.Pulse(_lock);
-            }
+            _added.Enqueue(pacer);
+            if (Interlocked.Exchange(ref _sleeping, 0) == 1)
+                _wake.Set();
         }
 
         private void Run()
@@ -284,20 +284,24 @@ namespace SharpWebRTC
             int wait = Timeout.Infinite;
             while (true)
             {
-                lock (_lock)
+                if (_added.IsEmpty)
                 {
-                    if (_added.Count == 0)
-                        Monitor.Wait(_lock, wait);
-                    // by index: no local of the last pacer, which a debug build would keep alive through the wait
-                    for (int i = 0; i < _added.Count; i++)
+                    // asleep before the queue is looked at again, as Add queues before it looks: a pacer added meanwhile is
+                    //  seen here, or its Add sees this asleep and wakes it
+                    Volatile.Write(ref _sleeping, 1);
+                    Interlocked.MemoryBarrier();
+                    if (_added.IsEmpty)
+                        _wake.WaitOne(wait);
+                    Volatile.Write(ref _sleeping, 0);
+                }
+                // the local null of the last TryDequeue: no pacer kept alive through the wait, of a debug build
+                while (_added.TryDequeue(out Pacer added))
+                {
+                    if (!added.Listed)
                     {
-                        if (!_added[i].Listed)
-                        {
-                            _added[i].Listed = true;
-                            _listed.Add(_added[i]);
-                        }
+                        added.Listed = true;
+                        _listed.Add(added);
                     }
-                    _added.Clear();
                 }
 
                 wait = Timeout.Infinite;
