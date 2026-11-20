@@ -21,10 +21,39 @@ namespace SharpWebRTC.Tests
             byte[] packet = new byte[200];
             sender.Remember(100, packet, packet.Length);
 
-            Assert.IsTrue(sender.TryRetransmit(100, out _, out int length, out _));
+            Assert.IsTrue(sender.TryRetransmit(100, out _, out int length, out _, out _));
             Assert.AreEqual(200, length);
-            Assert.IsFalse(sender.TryRetransmit(100, out _, out _, out _), "asked of again at once: the first answered alone");
-            Assert.IsFalse(sender.TryRetransmit(101, out _, out _, out _), "of no packet kept");
+            Assert.IsFalse(sender.TryRetransmit(100, out _, out _, out _, out _), "asked of again at once: the first answered alone");
+            Assert.IsFalse(sender.TryRetransmit(101, out _, out _, out _, out _), "of no packet kept");
+        }
+
+        [TestMethod]
+        public void APayloadSentToManyIsKeptOnce()
+        {
+            var senders = Enumerable.Range(0, 4).Select(i => new RtpSender((uint)i, 5, 16)).ToArray();
+            byte[] payload = Enumerable.Range(0, 300).Select(i => (byte)i).ToArray();
+            foreach (var sender in senders.Take(3))
+                sender.Remember(5, 0xE0, 3000, payload);
+            // of other bytes of the same print: a copy of its own, not the others'
+            byte[] other = (byte[])payload.Clone();
+            other[100]++;
+            senders[3].Remember(5, 0xE0, 3000, other);
+
+            var kept = senders.Select(s =>
+            {
+                Assert.IsTrue(s.TryRetransmit(5, out byte[] header, out _, out bool isProtected, out ReadOnlyMemory<byte> p));
+                Assert.IsFalse(isProtected);
+                Assert.AreEqual(0xE0, header[1]);
+                Assert.AreEqual(3000u, System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(4)));
+                Assert.IsTrue(System.Runtime.InteropServices.MemoryMarshal.TryGetArray(p, out ArraySegment<byte> segment));
+                return (p.ToArray(), segment.Array);
+            }).ToArray();
+            CollectionAssert.AreEqual(payload, kept[0].Item1);
+            CollectionAssert.AreEqual(payload, kept[1].Item1);
+            CollectionAssert.AreEqual(other, kept[3].Item1);
+            Assert.AreNotSame(kept[0].Array, kept[1].Array, "the first of its own: of one viewer, no copy shared");
+            Assert.AreSame(kept[1].Array, kept[2].Array, "the second's copy of the others");
+            Assert.AreNotSame(kept[1].Array, kept[3].Array);
         }
 
         [TestMethod]
@@ -78,7 +107,7 @@ namespace SharpWebRTC.Tests
             int sent = 0;
             for (ushort sequence = 0; sequence < 512; sequence++)
             {
-                if (sender.TryRetransmit(sequence, out _, out _, out _))
+                if (sender.TryRetransmit(sequence, out _, out _, out _, out _))
                     sent++;
             }
             Assert.IsTrue(sent >= 50 && sent <= 52, $"of the budget of a second, not of every packet asked of: {sent}");

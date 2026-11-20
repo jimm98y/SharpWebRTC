@@ -2862,7 +2862,7 @@ namespace SharpWebRTC
             // for these
             lock (sender)
             {
-                if (!sender.TryRetransmit(sequence, out byte[] kept, out length, out bool isProtected))
+                if (!sender.TryRetransmit(sequence, out byte[] kept, out length, out bool isProtected, out ReadOnlyMemory<byte> shared))
                     return;
                 if (isProtected)
                 {
@@ -2888,7 +2888,9 @@ namespace SharpWebRTC
                             extensions = layer.RtxExtensions;
                     }
                     int headerLength = RtpHeaderLength + extensions.Length;
-                    int rtxLength = headerLength + 2 + (length - at);
+                    // the payload as it went: of the packet kept, or of one many connections keep
+                    ReadOnlySpan<byte> original = shared.IsEmpty ? kept.AsSpan(at, length - at) : shared.Span;
+                    int rtxLength = headerLength + 2 + original.Length;
                     packet = ArrayPool<byte>.Shared.Rent(srtp.CalculateRequiredSrtpPayloadLength(rtxLength));
                     var header = packet.AsSpan(0, headerLength);
                     header[0] = (byte)(extensions.Length != 0 ? 0x90 : 0x80);
@@ -2900,7 +2902,7 @@ namespace SharpWebRTC
                     if (extensions.Length != 0)
                         extensions.Write(header.Slice(RtpHeaderLength), (ushort)Math.Max(0, transportSequence));
                     BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(headerLength), sequence);
-                    Buffer.BlockCopy(kept, at, packet, headerLength + 2, length - at);
+                    original.CopyTo(packet.AsSpan(headerLength + 2));
                     if (srtp.ProtectRtp(packet, rtxLength, out length) != 0)
                     {
                         ArrayPool<byte>.Shared.Return(packet);
@@ -3000,10 +3002,11 @@ namespace SharpWebRTC
                     if (extensions.Length != 0)
                         extensions.Write(header.Slice(RtpHeaderLength), (ushort)Math.Max(0, transportSequence));
                     payload.CopyTo(buffer.AsSpan(headerLength));
-                    // of RTX negotiated of its format, kept as it is, to be sent again of RTX; else as SRTP protects it
+                    // of RTX negotiated of its format, its payload kept to be sent again of RTX - of one copy of the senders of the
+                    //  thread that send the same; else as SRTP protects it
                     bool rtx = track.RtxOf(payloadType) >= 0;
                     if (rtx)
-                        sender.Remember(sequence, buffer, length, isProtected: false);
+                        sender.Remember(sequence, header[1], timestamp, payload);
                     if (srtp.ProtectRtp(buffer, length, out int protectedLength) != 0)
                         return false;
                     sender.NextSequence = unchecked((ushort)(sequence + 1));

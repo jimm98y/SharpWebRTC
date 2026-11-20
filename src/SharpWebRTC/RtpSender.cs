@@ -20,7 +20,9 @@
 // SOFTWARE.
 
 using System;
+using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace SharpWebRTC
 {
@@ -58,6 +60,17 @@ namespace SharpWebRTC
         private readonly long _trimEvery;
         private long _trimmedAt;
         private int _freeLow;
+        // of a packet of RTX, its payload alone kept - of a buffer of its slot, or of one many senders share - its marker and
+        //  payload type and its timestamp: RTX sends nothing else of it again; of the first such packet
+        private (byte MarkerAndType, uint Timestamp, ReadOnlyMemory<byte> Payload)[] _shared;
+        // of the thread's last payloads: of a server sending a packet of a stream to each of its viewers in turn, the second of
+        //  them makes a copy of it all the others keep - of 1000 viewers, 2 copies rather than 1000 - matched byte of byte, of
+        //  the length and a print of the bytes of the last of no copy shared, that a stream of one viewer makes none
+        [ThreadStatic] private static byte[] t_shared;
+        [ThreadStatic] private static int t_length;
+        [ThreadStatic] private static ulong t_print;
+        // the header of a packet of a payload kept, rebuilt of its retransmission: of the sender's lock
+        private readonly byte[] _header = new byte[12];
 
         public RtpSender(uint ssrc, ushort firstSequence, int history, int retransmissionsPerSecond = 200, uint rtxSsrc = 0, ushort firstRtxSequence = 0, double keepSeconds = 1, double trimSeconds = 5)
         {
@@ -146,9 +159,71 @@ namespace SharpWebRTC
             }
             Buffer.BlockCopy(packet, 0, kept, 0, length);
             _lengths[slot] = length;
+            _protected[slot] = isProtected;
+            if (_shared != null)
+                _shared[slot] = default;
+            Kept(sequence, slot, now);
+        }
+
+        /// <summary>
+        /// A packet of RTX as it went, of what RTX sends again of it: its marker, payload type and timestamp, and its payload - of
+        /// a copy other senders of the thread kept of the same bytes, else of a buffer of its slot.
+        /// </summary>
+        public void Remember(ushort sequence, byte markerAndType, uint timestamp, ReadOnlySpan<byte> payload)
+        {
+            if (_history.Length == 0)
+                return;
+            int slot = sequence % _history.Length;
+            long now = Stopwatch.GetTimestamp();
+            _shared ??= new (byte, uint, ReadOnlyMemory<byte>)[_history.Length];
+            ulong print = payload.Length < 8 ? 0 : MemoryMarshal.Read<ulong>(payload) ^ MemoryMarshal.Read<ulong>(payload.Slice(payload.Length / 2 - 4)) * 31 ^ MemoryMarshal.Read<ulong>(payload.Slice(payload.Length - 8)) * 961;
+            byte[] shared = t_shared;
+            if (shared == null || !payload.SequenceEqual(shared))
+            {
+                shared = null;
+                if (payload.Length >= 8 && payload.Length == t_length && print == t_print)
+                    t_shared = shared = payload.ToArray();
+                t_length = payload.Length;
+                t_print = print;
+            }
+            ReadOnlyMemory<byte> kept;
+            if (shared != null)
+            {
+                byte[] old = _history[slot];
+                if (old != null)
+                {
+                    _history[slot] = null;
+                    if (_freeCount < _free.Length)
+                        _free[_freeCount++] = old;
+                }
+                kept = shared;
+            }
+            else
+            {
+                byte[] own = _history[slot];
+                if (own == null || own.Length < payload.Length)
+                {
+                    own = _freeCount > 0 && _free[_freeCount - 1].Length >= payload.Length ? _free[--_freeCount] : new byte[Math.Max(payload.Length, 1500)];
+                    if (_freeCount < _freeLow)
+                        _freeLow = _freeCount;
+                    _history[slot] = own;
+                }
+                payload.CopyTo(own);
+                kept = new ReadOnlyMemory<byte>(own, 0, payload.Length);
+            }
+            _shared[slot] = (markerAndType, timestamp, kept);
+            _lengths[slot] = _header.Length + payload.Length;
+            _protected[slot] = false;
+            Kept(sequence, slot, now);
+        }
+
+        private bool IsKept(int slot) => _history[slot] != null || (_shared != null && !_shared[slot].Payload.IsEmpty);
+
+        // of a packet kept in the slot: what is kept of longer than it is to be let go, the free buffers trimmed
+        private void Kept(ushort sequence, int slot, long now)
+        {
             _sequences[slot] = sequence;
             _retransmitted[slot] = 0;
-            _protected[slot] = isProtected;
             _storedAt[slot] = now;
 
             // of the oldest on, what is kept of longer than it is to be: the packets are of the slots in the order they went
@@ -157,13 +232,15 @@ namespace SharpWebRTC
                 _evict = (slot + 1) % _history.Length;
             for (int i = 0; i < _history.Length && _evict != slot; i++, _evict = (_evict + 1) % _history.Length)
             {
-                byte[] old = _history[_evict];
-                if (old == null)
+                if (!IsKept(_evict))
                     continue;
                 if (now - _storedAt[_evict] <= keepFor)
                     break;
+                byte[] old = _history[_evict];
                 _history[_evict] = null;
-                if (_freeCount < _free.Length)
+                if (_shared != null)
+                    _shared[_evict] = default;
+                if (old != null && _freeCount < _free.Length)
                     _free[_freeCount++] = old;
             }
 
@@ -181,15 +258,16 @@ namespace SharpWebRTC
         /// sent again of late (a quarter of a second), or past the budget of retransmissions of each second - of a peer that
         /// asks more than a lossy path does, what a NACK of a few bytes would make many times as many sent.
         /// </summary>
-        public bool TryRetransmit(ushort sequence, out byte[] packet, out int length, out bool isProtected)
+        public bool TryRetransmit(ushort sequence, out byte[] packet, out int length, out bool isProtected, out ReadOnlyMemory<byte> payload)
         {
             packet = null;
             length = 0;
             isProtected = true;
+            payload = default;
             if (_history.Length == 0)
                 return false;
             int slot = sequence % _history.Length;
-            if (_history[slot] == null || _sequences[slot] != sequence)
+            if (!IsKept(slot) || _sequences[slot] != sequence)
                 return false;
             long now = Stopwatch.GetTimestamp();
             if (_retransmitted[slot] != 0 && now - _retransmitted[slot] < RetransmitInterval)
@@ -203,6 +281,17 @@ namespace SharpWebRTC
             packet = _history[slot];
             length = _lengths[slot];
             isProtected = _protected[slot];
+            if (_shared != null && !_shared[slot].Payload.IsEmpty)
+            {
+                // of a payload kept: its header rebuilt, of no extensions - RTX sends none of the original's again
+                var shared = _shared[slot];
+                _header[0] = 0x80;
+                _header[1] = shared.MarkerAndType;
+                BinaryPrimitives.WriteUInt32BigEndian(_header.AsSpan(4), shared.Timestamp);
+                packet = _header;
+                length = _header.Length;
+                payload = shared.Payload;
+            }
             return true;
         }
 

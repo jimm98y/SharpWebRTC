@@ -171,5 +171,38 @@ namespace SharpWebRTC.Tests
             for (int i = 0; i < 20; i++)
                 CollectionAssert.AreEqual(Enumerable.Repeat((byte)i, 100).ToArray(), payloads[unchecked((ushort)(first + i))]);
         }
+
+        [TestMethod]
+        public async Task LossesOfRtxOfTheTimestampAndMarkerTheyWentOf()
+        {
+            using var offerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlling) });
+            using var answerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlled) });
+            var video = offerer.AddTrack("video", new RtpFormat { PayloadType = 96, Name = "VP8", ClockRate = 90000 });
+            offerer.SetAnswer(await answerer.CreateAnswerAsync(await offerer.CreateOfferAsync()));
+            await TestPeers.Until(() => offerer.State == PeerConnectionState.Connected && answerer.State == PeerConnectionState.Connected, "both to connect");
+
+            var received = new ConcurrentDictionary<ushort, (byte[] Payload, uint Timestamp, bool Marker)>();
+            answerer.RtpPacketReceived += (s, e) => received[e.SequenceNumber] = (e.Buffer.AsSpan(e.PayloadOffset, e.PayloadCount).ToArray(), e.Timestamp, e.Marker);
+            int sent = 0;
+            ushort first = 0;
+            offerer.DropOutgoing = sequence =>
+            {
+                int index = Interlocked.Increment(ref sent);
+                if (index == 1)
+                    first = sequence;
+                return index == 5 || index == 6;
+            };
+            for (int i = 0; i < 20; i++)
+                Assert.IsTrue(offerer.SendRtp(video, Enumerable.Repeat((byte)i, 100).ToArray(), (uint)(i * 3000), i % 2 == 0, 96));
+            await TestPeers.Until(() => received.Count == 20, "every packet, of the NACK of the lost");
+            Assert.AreEqual(2, offerer._rtxSent);
+            for (int i = 0; i < 20; i++)
+            {
+                var packet = received[unchecked((ushort)(first + i))];
+                CollectionAssert.AreEqual(Enumerable.Repeat((byte)i, 100).ToArray(), packet.Payload);
+                Assert.AreEqual((uint)(i * 3000), packet.Timestamp);
+                Assert.AreEqual(i % 2 == 0, packet.Marker);
+            }
+        }
     }
 }
