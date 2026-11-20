@@ -47,6 +47,27 @@ namespace SharpWebRTC.Tests
         }
 
         [TestMethod]
+        public void TheFreeBuffersAreOfTheRecentNeed()
+        {
+            // of 50 packets of a burst let go, then of one at a time for some periods: what was never taken is let go of them
+            var sender = new RtpSender(1, 0, 512, keepSeconds: 0.05, trimSeconds: 0.2);
+            byte[] packet = new byte[100];
+            ushort sequence = 0;
+            for (; sequence < 50; sequence++)
+                sender.Remember(sequence, packet, packet.Length);
+            System.Threading.Thread.Sleep(100);
+            sender.Remember(sequence++, packet, packet.Length);
+            Assert.IsTrue(sender.FreeBuffers >= 45, $"{sender.FreeBuffers} free of the burst let go");
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            while (stopwatch.ElapsedMilliseconds < 700)
+            {
+                sender.Remember(sequence++, packet, packet.Length);
+                System.Threading.Thread.Sleep(10);
+            }
+            Assert.IsTrue(sender.FreeBuffers < 15, $"{sender.FreeBuffers} free of a packet at a time");
+        }
+
+        [TestMethod]
         public void RetransmissionsAreOfABudget()
         {
             var sender = new RtpSender(1, 0, 512, 50);

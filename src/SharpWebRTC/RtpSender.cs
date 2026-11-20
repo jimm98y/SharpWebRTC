@@ -46,14 +46,20 @@ namespace SharpWebRTC
 
         // as libwebrtc's history: a packet kept of max(1 s, 3 RTT) - a NACK of later is of a frame the peer gave up - its buffer
         // then let go to the next packet's, so that what a sender keeps is of its busiest second, not the 768 KB of 512 slots
-        // full. Kept, not left to the GC: of buffers of a second each, a key frame's burst of them died of each gen1 collection
+        // full. Kept, not left to the GC: of buffers of a second each, a key frame's burst of them died of each gen1 collection.
+        // But not kept for ever: of each period, as many as were never taken in it - the fewest free of it - are let go, so of a
+        // history shrunk (of an RTT fallen, of bursts past) the free are of its recent need, not of its peak - of 400 viewers of
+        // an RTT of seconds, 1.5 MB of each sender held on.
         private readonly long[] _storedAt;
         private readonly long _keepFor;
         private int _evict;
         private readonly byte[][] _free;
         private int _freeCount;
+        private readonly long _trimEvery;
+        private long _trimmedAt;
+        private int _freeLow;
 
-        public RtpSender(uint ssrc, ushort firstSequence, int history, int retransmissionsPerSecond = 200, uint rtxSsrc = 0, ushort firstRtxSequence = 0, double keepSeconds = 1)
+        public RtpSender(uint ssrc, ushort firstSequence, int history, int retransmissionsPerSecond = 200, uint rtxSsrc = 0, ushort firstRtxSequence = 0, double keepSeconds = 1, double trimSeconds = 5)
         {
             Ssrc = ssrc;
             NextSequence = firstSequence;
@@ -67,12 +73,17 @@ namespace SharpWebRTC
             _storedAt = new long[_history.Length];
             _free = new byte[_history.Length][];
             _keepFor = (long)(keepSeconds * Stopwatch.Frequency);
+            _trimEvery = (long)(trimSeconds * Stopwatch.Frequency);
+            _trimmedAt = Stopwatch.GetTimestamp();
             _budgetPerSecond = Math.Max(0, retransmissionsPerSecond);
             _budget = _budgetPerSecond;
             _budgetAt = Stopwatch.GetTimestamp();
         }
 
         public uint Ssrc { get; }
+
+        // the buffers free to take, of the tests
+        internal int FreeBuffers => _freeCount;
 
         public ushort NextSequence { get; set; }
 
@@ -129,6 +140,8 @@ namespace SharpWebRTC
             if (kept == null || kept.Length < length)
             {
                 kept = _freeCount > 0 && _free[_freeCount - 1].Length >= length ? _free[--_freeCount] : new byte[Math.Max(length, 1500)];
+                if (_freeCount < _freeLow)
+                    _freeLow = _freeCount;
                 _history[slot] = kept;
             }
             Buffer.BlockCopy(packet, 0, kept, 0, length);
@@ -152,6 +165,14 @@ namespace SharpWebRTC
                 _history[_evict] = null;
                 if (_freeCount < _free.Length)
                     _free[_freeCount++] = old;
+            }
+
+            if (now - _trimmedAt >= _trimEvery)
+            {
+                for (int i = Math.Min(_freeLow, _freeCount); i > 0; i--)
+                    _free[--_freeCount] = null;
+                _freeLow = _freeCount;
+                _trimmedAt = now;
             }
         }
 
