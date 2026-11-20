@@ -46,6 +46,11 @@ namespace SharpWebRTC
         //  packets, of an estimate fallen low 2.4 MB of each viewer
         private const double MaxQueueSeconds = 2.0;
 
+        // the buffers of its packets, of no lock: rented of the threads that send, returned of its own. Of ArrayPool<byte>.Shared
+        //  alone, of a stream of 1000 viewers more were queued than its caches of each core hold, and most were new arrays
+        private const int BufferSize = 2048, MaxSpare = 32;
+        private readonly byte[][] _spare = new byte[MaxSpare][];
+
         private readonly Func<byte[], int, bool> _send;
         private readonly Action<int, int> _sent;
         private readonly (byte[] Buffer, int Length, int TransportSequence)[] _queue = new (byte[], int, int)[MaxQueued];
@@ -144,6 +149,37 @@ namespace SharpWebRTC
             return true;
         }
 
+        /// <summary>A buffer of a packet to be sent of it, of its own spare ones first.</summary>
+        public byte[] Rent(int length)
+        {
+            if (length > BufferSize)
+                return ArrayPool<byte>.Shared.Rent(length);
+            for (int i = 0; i < MaxSpare; i++)
+            {
+                if (Volatile.Read(ref _spare[i]) != null)
+                {
+                    byte[] spare = Interlocked.Exchange(ref _spare[i], null);
+                    if (spare != null)
+                        return spare;
+                }
+            }
+            return ArrayPool<byte>.Shared.Rent(BufferSize);
+        }
+
+        /// <summary>A buffer back, to its spare ones while there is room.</summary>
+        public void Return(byte[] buffer)
+        {
+            if (buffer.Length == BufferSize)
+            {
+                for (int i = 0; i < MaxSpare; i++)
+                {
+                    if (Volatile.Read(ref _spare[i]) == null && Interlocked.CompareExchange(ref _spare[i], buffer, null) == null)
+                        return;
+                }
+            }
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+
         private bool Transmit(byte[] buffer, int length, int transportSequence)
         {
             try
@@ -154,7 +190,7 @@ namespace SharpWebRTC
             }
             finally
             {
-                ArrayPool<byte>.Shared.Return(buffer);
+                Return(buffer);
             }
         }
 
@@ -225,13 +261,13 @@ namespace SharpWebRTC
                 _queuedBits = 0;
                 for (; _count > 0; _count--)
                 {
-                    ArrayPool<byte>.Shared.Return(_queue[_head].Buffer);
+                    Return(_queue[_head].Buffer);
                     _queue[_head] = default;
                     _head = (_head + 1) % MaxQueued;
                 }
                 for (; _firstCount > 0; _firstCount--)
                 {
-                    ArrayPool<byte>.Shared.Return(_first[_firstHead].Buffer);
+                    Return(_first[_firstHead].Buffer);
                     _first[_firstHead] = default;
                     _firstHead = (_firstHead + 1) % MaxFirst;
                 }

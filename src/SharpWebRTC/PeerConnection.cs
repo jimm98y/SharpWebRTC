@@ -2980,7 +2980,9 @@ namespace SharpWebRTC
 
             int headerLength = RtpHeaderLength + extensions.Length;
             int length = headerLength + payload.Length;
-            byte[] buffer = ArrayPool<byte>.Shared.Rent(srtp.CalculateRequiredSrtpPayloadLength(length));
+            var pacer = _pacer;
+            int size = srtp.CalculateRequiredSrtpPayloadLength(length);
+            byte[] buffer = pacer != null ? pacer.Rent(size) : ArrayPool<byte>.Shared.Rent(size);
             bool paced = false;
             try
             {
@@ -3013,7 +3015,6 @@ namespace SharpWebRTC
                     if (DropOutgoing?.Invoke(sequence) == true)
                         return true;
                     // of video of the transport-wide sequence number, paced: the buffer the pacer's from now
-                    var pacer = _pacer;
                     if (pacer != null && transportSequence >= 0 && track.Kind == "video")
                     {
                         paced = true;
@@ -3034,7 +3035,12 @@ namespace SharpWebRTC
             finally
             {
                 if (!paced)
-                    ArrayPool<byte>.Shared.Return(buffer);
+                {
+                    if (pacer != null)
+                        pacer.Return(buffer);
+                    else
+                        ArrayPool<byte>.Shared.Return(buffer);
+                }
             }
         }
 
