@@ -323,7 +323,7 @@ namespace SharpWebRTC
     }
 
     /// <summary>
-    /// A thread of the pacers' - of half the processors, up to 4, each pacer of one of them in turn: of the pacers of a queue,
+    /// A thread of the pacers' - one of each processor, each pacer of one of them in turn: of the pacers of a queue,
     /// what their budgets let go, then a wait of the soonest budget, or of a queue more.
     /// </summary>
     internal sealed class PacerThread
@@ -346,7 +346,9 @@ namespace SharpWebRTC
 
         private static PacerThread[] CreateThreads()
         {
-            var threads = new PacerThread[Math.Max(1, Math.Min(4, Environment.ProcessorCount / 2))];
+            // one of each core: of 4, of 1500 viewers of a stream each sent 32,000 packets a second and fell behind, their pacers
+            //  holding 100 packets of each viewer
+            var threads = new PacerThread[Math.Max(1, Environment.ProcessorCount)];
             for (int i = 0; i < threads.Length; i++)
                 threads[i] = new PacerThread();
             return threads;
