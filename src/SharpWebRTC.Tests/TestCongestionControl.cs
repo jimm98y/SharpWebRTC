@@ -179,6 +179,20 @@ namespace SharpWebRTC.Tests
         }
 
         [TestMethod]
+        public void SendsALongQueueInTwoSeconds()
+        {
+            // of 4 Mb at 100 kb/s, 40 s of the rate: sent faster, in the 2 s of a queue at most
+            int sent = 0;
+            var done = new ManualResetEventSlim();
+            using var pacer = new Pacer((buffer, length) => true, (sequence, length) => { if (Interlocked.Increment(ref sent) == 500) done.Set(); }, 100_000);
+            var stopwatch = Stopwatch.StartNew();
+            for (int i = 0; i < 500; i++)
+                pacer.Send(ArrayPool<byte>.Shared.Rent(1000), 1000, i);
+            Assert.IsTrue(done.Wait(5000), $"{sent} sent");
+            Assert.IsTrue(stopwatch.ElapsedMilliseconds < 3000, $"{stopwatch.ElapsedMilliseconds} ms");
+        }
+
+        [TestMethod]
         public void SendsTheAudioBeforeTheVideoQueued()
         {
             var order = new ConcurrentQueue<int>();

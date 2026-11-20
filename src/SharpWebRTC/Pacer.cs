@@ -41,6 +41,10 @@ namespace SharpWebRTC
         private const int MaxFirst = 64;
         // the budget a pause of the thread may let build: of a timer of 15 ms, a burst of 40 ms at most
         private const double MaxBudgetSeconds = 0.040;
+        // no packet queued longer than this (libwebrtc's pacer's 2 s): of a queue the rate would not send in time, the rate
+        //  that sends it by the deadline of its oldest packet - a queue holds some 2 s of the bitrate at most, not its 2048
+        //  packets, of an estimate fallen low 2.4 MB of each viewer
+        private const double MaxQueueSeconds = 2.0;
 
         private readonly Func<byte[], int, bool> _send;
         private readonly Action<int, int> _sent;
@@ -53,6 +57,11 @@ namespace SharpWebRTC
         private double _budget;
         private long _budgetAt;
         private long _rate;
+        // the bits of _queue, when each of its packets was queued, and the rate of the budget last refilled: the estimate's,
+        //  or of a queue to send by its oldest's deadline more
+        private long _queuedBits;
+        private readonly long[] _queuedAt = new long[MaxQueued];
+        private long _effectiveRate = 1;
         private bool _closed;
         private readonly PacerThread _thread;
         // of _queue held: whether its thread has it to drain
@@ -90,7 +99,9 @@ namespace SharpWebRTC
                 if (!_closed && (_count > 0 || _firstCount > 0 || Refill() <= 0) && _count < MaxQueued)
                 {
                     _queue[(_head + _count) % MaxQueued] = (buffer, length, transportSequence);
+                    _queuedAt[(_head + _count) % MaxQueued] = System.Diagnostics.Stopwatch.GetTimestamp();
                     _count++;
+                    _queuedBits += length * 8;
                     // of a queue its thread does not have yet: to it
                     if (!_scheduled)
                         wake = _scheduled = true;
@@ -153,7 +164,13 @@ namespace SharpWebRTC
             long now = System.Diagnostics.Stopwatch.GetTimestamp();
             double seconds = (now - _budgetAt) / (double)System.Diagnostics.Stopwatch.Frequency;
             _budgetAt = now;
-            _budget = Math.Min(_rate * MaxBudgetSeconds, _budget + _rate * seconds);
+            _effectiveRate = _rate;
+            if (_count > 0)
+            {
+                double left = Math.Max(0.010, MaxQueueSeconds - (now - _queuedAt[_head]) / (double)System.Diagnostics.Stopwatch.Frequency);
+                _effectiveRate = Math.Max(_rate, (long)(_queuedBits / left));
+            }
+            _budget = Math.Min(_effectiveRate * MaxBudgetSeconds, _budget + _effectiveRate * seconds);
             return _budget;
         }
 
@@ -184,11 +201,12 @@ namespace SharpWebRTC
                     else
                     {
                         if (Refill() <= 0)
-                            return Math.Max(1, Math.Min(5, (int)(-_budget * 1000 / _rate)));
+                            return Math.Max(1, Math.Min(5, (int)(-_budget * 1000 / _effectiveRate)));
                         item = _queue[_head];
                         _queue[_head] = default;
                         _head = (_head + 1) % MaxQueued;
                         _count--;
+                        _queuedBits -= item.Length * 8;
                     }
                     _budget -= item.Length * 8;
                 }
@@ -204,6 +222,7 @@ namespace SharpWebRTC
                 if (_closed)
                     return;
                 _closed = true;
+                _queuedBits = 0;
                 for (; _count > 0; _count--)
                 {
                     ArrayPool<byte>.Shared.Return(_queue[_head].Buffer);
