@@ -157,6 +157,17 @@ namespace SharpWebRTC.Tests
         }
 
         [TestMethod]
+        public void KeepsAKeyFramesBuffersSpare()
+        {
+            using var pacer = new Pacer((buffer, length) => true, (sequence, length) => { }, 4_000_000);
+            var buffers = Enumerable.Range(0, 100).Select(_ => pacer.Rent(1200)).ToArray();
+            foreach (var buffer in buffers)
+                pacer.Return(buffer);
+            var again = Enumerable.Range(0, 100).Select(_ => pacer.Rent(1200)).ToArray();
+            CollectionAssert.AreEquivalent(buffers, again);
+        }
+
+        [TestMethod]
         public async Task ConnectionsOfOneCertificate()
         {
             // of one certificate, two connections at once: each connects, of its fingerprint
