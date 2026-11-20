@@ -541,6 +541,14 @@ namespace SharpWebRTC
         public bool Pacing { get; set; } = true;
 
         /// <summary>
+        /// Of a source of a rate of its own - a camera's stream forwarded, of no encoder to follow the estimate - the packets of
+        /// video paced no slower than they come (of the pacing's 2.5 times), rather than held for an estimate below it, which of
+        /// such a source only delays them, up to 2 s. False by default: of an encoder that follows the estimate, a fall of it is
+        /// kept to at once rather than once the encoder follows.
+        /// </summary>
+        public bool PaceAtSourceRate { get; set; }
+
+        /// <summary>
         /// Of more than zero, the packets of each source received are handed up in the order of their sequence numbers: one
         /// after a gap held until the gap is filled - of the retransmission a NACK asks for - or for this long at most, when
         /// the gap is given up on; one older than what was handed up, or one twice, dropped. Of zero, the default, each as it
@@ -2154,7 +2162,7 @@ namespace SharpWebRTC
                 {
                     if (sequence >= 0)
                         _estimator.Sent((ushort)sequence, length, TransportFeedback.NowMicroseconds());
-                }, (long)(_estimator.Estimate * PacingFactor));
+                }, (long)(_estimator.Estimate * PacingFactor), _options.PaceAtSourceRate ? PacingFactor : 0);
             SetState(PeerConnectionState.Connected);
             ConnectSctp();
 

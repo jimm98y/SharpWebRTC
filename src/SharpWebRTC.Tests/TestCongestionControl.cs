@@ -157,6 +157,25 @@ namespace SharpWebRTC.Tests
         }
 
         [TestMethod]
+        public void OfASourceOfItsOwnRateNoSlowerThanItComes()
+        {
+            // of an estimate of 50 kb/s and video of 1 Mb/s: of the floor, a queue of a few packets; of none, of dozens
+            int Queued(double sourceFactor)
+            {
+                using var pacer = new Pacer((buffer, length) => true, (sequence, length) => { }, 50_000, sourceFactor);
+                for (int i = 0; i < 100; i++)
+                {
+                    pacer.Send(pacer.Rent(1250), 1250, i);
+                    Thread.Sleep(10);
+                }
+                return pacer.Queued;
+            }
+            int floored = Queued(2.5), estimated = Queued(0);
+            Assert.IsTrue(floored < 20, $"{floored}");
+            Assert.IsTrue(estimated > 30, $"{estimated}");
+        }
+
+        [TestMethod]
         public void KeepsAKeyFramesBuffersSpare()
         {
             using var pacer = new Pacer((buffer, length) => true, (sequence, length) => { }, 4_000_000);

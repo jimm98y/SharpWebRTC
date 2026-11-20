@@ -70,6 +70,10 @@ namespace SharpWebRTC
         private long _queuedBits;
         private readonly long[] _queuedAt = new long[MaxQueued];
         private long _effectiveRate = 1;
+        // of a floor of the rate the video comes at (of more than 0): the factor of it, and the rate of the last two half
+        //  seconds - of a camera forwarded, of no encoder to follow the estimate, the estimate's rate below it only delayed it
+        private readonly double _sourceFactor;
+        private long _sourceBits, _sourceAt = System.Diagnostics.Stopwatch.GetTimestamp(), _sourceRate, _lastSourceRate;
         private bool _closed;
         private readonly PacerThread _thread;
         // of _queue held: whether its thread has it to drain
@@ -79,11 +83,13 @@ namespace SharpWebRTC
 
         /// <param name="send">Sends a packet: of its buffer and length.</param>
         /// <param name="sent">Of a packet sent: its transport-wide sequence number - of -1 of none - and its length.</param>
-        public Pacer(Func<byte[], int, bool> send, Action<int, int> sent, long rate)
+        /// <param name="sourceFactor">Of more than 0, the least rate: of this many times the rate the video comes at.</param>
+        public Pacer(Func<byte[], int, bool> send, Action<int, int> sent, long rate, double sourceFactor = 0)
         {
             _send = send;
             _sent = sent;
             _rate = rate;
+            _sourceFactor = sourceFactor;
             _budgetAt = System.Diagnostics.Stopwatch.GetTimestamp();
             _thread = PacerThread.Next();
         }
@@ -104,6 +110,18 @@ namespace SharpWebRTC
             bool wake = false;
             lock (_queue)
             {
+                if (_sourceFactor > 0)
+                {
+                    _sourceBits += length * 8;
+                    long now = System.Diagnostics.Stopwatch.GetTimestamp();
+                    if (now - _sourceAt >= System.Diagnostics.Stopwatch.Frequency / 2)
+                    {
+                        _lastSourceRate = _sourceRate;
+                        _sourceRate = _sourceBits * System.Diagnostics.Stopwatch.Frequency / (now - _sourceAt);
+                        _sourceBits = 0;
+                        _sourceAt = now;
+                    }
+                }
                 if (!_closed && (_count > 0 || _firstCount > 0 || Refill() <= 0) && _count < MaxQueued)
                 {
                     _queue[(_head + _count) % MaxQueued] = (buffer, length, transportSequence);
@@ -229,11 +247,11 @@ namespace SharpWebRTC
             long now = System.Diagnostics.Stopwatch.GetTimestamp();
             double seconds = (now - _budgetAt) / (double)System.Diagnostics.Stopwatch.Frequency;
             _budgetAt = now;
-            _effectiveRate = _rate;
+            _effectiveRate = Math.Max(_rate, (long)(Math.Max(_sourceRate, _lastSourceRate) * _sourceFactor));
             if (_count > 0)
             {
                 double left = Math.Max(0.010, MaxQueueSeconds - (now - _queuedAt[_head]) / (double)System.Diagnostics.Stopwatch.Frequency);
-                _effectiveRate = Math.Max(_rate, (long)(_queuedBits / left));
+                _effectiveRate = Math.Max(_effectiveRate, (long)(_queuedBits / left));
             }
             _budget = Math.Min(_effectiveRate * MaxBudgetSeconds, _budget + _effectiveRate * seconds);
             return _budget;
