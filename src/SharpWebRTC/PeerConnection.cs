@@ -3006,7 +3006,9 @@ namespace SharpWebRTC
                         return false;
                     sender.NextSequence = unchecked((ushort)(sequence + 1));
                     sender.Sent(timestamp, payload.Length, format.ClockRate);
-                    if (!rtx)
+                    // of no NACK negotiated of its format - of audio, as a rule: Opus has its FEC - none can ask for it again, so it
+                    //  is not kept: of each viewer of a server, a history of seconds of audio for nothing
+                    if (!rtx && format.Feedback.Contains("nack"))
                         sender.Remember(sequence, buffer, protectedLength);
                     if (DropOutgoing?.Invoke(sequence) == true)
                         return true;
