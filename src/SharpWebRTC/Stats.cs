@@ -42,6 +42,9 @@ namespace SharpWebRTC
         /// <summary>What the path to the peer takes, of bits each second: <see cref="PeerConnection.EstimatedBitrate"/>.</summary>
         public long EstimatedBitrate { get; internal set; }
 
+        /// <summary>The packets of video its pacer holds, waiting for the rate: of a queue that grows, more sent than the path takes.</summary>
+        public int PacedPackets { get; internal set; }
+
         /// <summary>The round trip, of the peer's last report of a track that sends; null of none.</summary>
         public TimeSpan? RoundTripTime { get; internal set; }
 

@@ -80,6 +80,7 @@ SharpWebRTC.PeerConnection.GetStats() -> SharpWebRTC.PeerConnectionStats
 SharpWebRTC.PeerConnectionStats
 SharpWebRTC.PeerConnectionStats.DataChannels.get -> System.Collections.Generic.IReadOnlyList<SharpWebRTC.DataChannelStats>
 SharpWebRTC.PeerConnectionStats.EstimatedBitrate.get -> long
+SharpWebRTC.PeerConnectionStats.PacedPackets.get -> int
 SharpWebRTC.PeerConnectionStats.Inbound.get -> System.Collections.Generic.IReadOnlyList<SharpWebRTC.InboundRtpStats>
 SharpWebRTC.PeerConnectionStats.LocalCandidate.get -> string
 SharpWebRTC.PeerConnectionStats.Outbound.get -> System.Collections.Generic.IReadOnlyList<SharpWebRTC.OutboundRtpStats>

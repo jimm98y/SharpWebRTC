@@ -2567,6 +2567,7 @@ namespace SharpWebRTC
                 Timestamp = DateTime.UtcNow,
                 State = State,
                 EstimatedBitrate = EstimatedBitrate,
+                PacedPackets = _pacer?.Queued ?? 0,
             };
             var pair = _agent?.SelectedPair;
             stats.LocalCandidate = pair?.Local?.ToString();

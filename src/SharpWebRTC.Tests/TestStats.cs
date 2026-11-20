@@ -35,6 +35,7 @@ namespace SharpWebRTC.Tests
             // of a report each way since: the round trip, and what the reports tell of
             await TestPeers.Until(() => offerer.GetStats().RoundTripTime.HasValue && answerer.GetStats().Inbound.Any(i => i.Jitter >= TimeSpan.Zero && i.PacketsReceived == 20), "a report each way");
             var receiving = answerer.GetStats();
+            Assert.AreEqual(0, offerer.GetStats().PacedPackets, "of every packet sent, none held");
             var inbound = receiving.Inbound.Single(i => i.Ssrc == video.LocalSsrc);
             Assert.AreEqual(answerer.Tracks.Single(t => t.Kind == "video"), inbound.Track);
             Assert.AreEqual(20, inbound.PacketsReceived);
