@@ -80,6 +80,8 @@ namespace SharpWebRTC
         private bool _scheduled;
         // of its thread's alone: whether it is of the pacers the thread drains
         internal bool Listed;
+        // of its thread's alone: when it is next to be drained, of Stopwatch ticks - of 0, at once
+        internal long DueAt;
 
         /// <param name="send">Sends a packet: of its buffer and length.</param>
         /// <param name="sent">Of a packet sent: its transport-wide sequence number - of -1 of none - and its length.</param>
@@ -382,6 +384,8 @@ namespace SharpWebRTC
                 // the local null of the last TryDequeue: no pacer kept alive through the wait, of a debug build
                 while (_added.TryDequeue(out Pacer added))
                 {
+                    // of a packet to an empty queue: drained at once
+                    added.DueAt = 0;
                     if (!added.Listed)
                     {
                         added.Listed = true;
@@ -389,9 +393,21 @@ namespace SharpWebRTC
                     }
                 }
 
+                // of each pacer, not yet due, its time waited for rather than drained: of a drain of all of each wake-up, of
+                //  1000 viewers each thread locked its 125 pacers of each millisecond, a fifth of the proxy's CPU, and the
+                //  audio sent to a pacer being drained waited on its lock
                 wait = Timeout.Infinite;
+                long now = System.Diagnostics.Stopwatch.GetTimestamp();
                 for (int i = _listed.Count - 1; i >= 0; i--)
                 {
+                    long due = _listed[i].DueAt;
+                    if (due > now)
+                    {
+                        int until = (int)Math.Max(1, (due - now) * 1000 / System.Diagnostics.Stopwatch.Frequency);
+                        if (wait == Timeout.Infinite || until < wait)
+                            wait = until;
+                        continue;
+                    }
                     int next;
                     try
                     {
@@ -408,8 +424,12 @@ namespace SharpWebRTC
                         _listed[i] = _listed[_listed.Count - 1];
                         _listed.RemoveAt(_listed.Count - 1);
                     }
-                    else if (wait == Timeout.Infinite || next < wait)
-                        wait = next;
+                    else
+                    {
+                        _listed[i].DueAt = now + next * System.Diagnostics.Stopwatch.Frequency / 1000;
+                        if (wait == Timeout.Infinite || next < wait)
+                            wait = next;
+                    }
                 }
             }
         }
