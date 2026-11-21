@@ -10,7 +10,7 @@ library:
   RS0016, until it is listed - an addition breaks no one - and a listed one that is gone fails the
   build with RS0017.
 - **Package validation.** The package being built is checked for its target frameworks agreeing
-  with one another: what netstandard2.0 offers, net481, net8.0 and net10.0 have to offer too. Once
+  with one another: what netstandard2.0 offers, net481, net10.0 and net11.0 have to offer too. Once
   the library has a release, it is compared with that release as well, and every binary or source
   breaking change fails the build with a CP error: a member added to an interface or an abstract
   class among them, which breaks whoever implements it.
