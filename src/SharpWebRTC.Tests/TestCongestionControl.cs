@@ -240,6 +240,37 @@ namespace SharpWebRTC.Tests
         }
 
         [TestMethod]
+        public void SendsThePacketsQueuedOfOneLengthOfOneCall()
+        {
+            // 50 of 1000 bytes, then 10 of 500, each of its index: each sent once, in its order, of single sends and of batches
+            //  of one length alone
+            var bytes = new ConcurrentQueue<int>();
+            var sequences = new ConcurrentQueue<int>();
+            int batches = 0;
+            var done = new ManualResetEventSlim();
+            using var pacer = new Pacer((buffer, length) => { bytes.Enqueue(buffer[0]); return true; },
+                (sequence, length) => { sequences.Enqueue(sequence); if (sequence == 59) done.Set(); }, 2_000_000, 0,
+                (buffer, length, segment) =>
+                {
+                    Interlocked.Increment(ref batches);
+                    Assert.AreEqual(0, length % segment, "a batch of one length");
+                    for (int at = 0; at < length; at += segment)
+                        bytes.Enqueue(buffer[at]);
+                    return true;
+                });
+            for (int i = 0; i < 60; i++)
+            {
+                byte[] packet = ArrayPool<byte>.Shared.Rent(1000);
+                packet[0] = (byte)i;
+                pacer.Send(packet, i < 50 ? 1000 : 500, i);
+            }
+            Assert.IsTrue(done.Wait(5000), $"{sequences.Count} sent");
+            CollectionAssert.AreEqual(Enumerable.Range(0, 60).ToArray(), bytes.ToArray());
+            CollectionAssert.AreEqual(Enumerable.Range(0, 60).ToArray(), sequences.ToArray());
+            Assert.IsTrue(batches > 0, "none batched");
+        }
+
+        [TestMethod]
         public async Task OfTwoConnections()
         {
             using var offerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlling) });
