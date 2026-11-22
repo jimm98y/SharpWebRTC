@@ -2162,8 +2162,7 @@ namespace SharpWebRTC
                 {
                     if (sequence >= 0)
                         _estimator.Sent((ushort)sequence, length, TransportFeedback.NowMicroseconds());
-                }, (long)(_estimator.Estimate * PacingFactor), _options.PaceAtSourceRate ? PacingFactor : 0,
-                    (buffer, length, segment) => _agent.SendSegments(buffer, 0, length, segment));
+                }, (long)(_estimator.Estimate * PacingFactor), _options.PaceAtSourceRate ? PacingFactor : 0);
             SetState(PeerConnectionState.Connected);
             ConnectSctp();
 

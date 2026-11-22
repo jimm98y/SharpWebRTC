@@ -55,13 +55,6 @@ namespace SharpWebRTC
         private long _trimmedAt = System.Diagnostics.Stopwatch.GetTimestamp();
 
         private readonly Func<byte[], int, bool> _send;
-        // of the packets of one length queued, sent of one call (a buffer, its length, the length of each): of a send of each,
-        //  of the system's call each, most of what the pacers' threads did - of no system of segmentation, of a send of each
-        private readonly Func<byte[], int, int, bool> _sendSegments;
-        private const int MaxBatch = 32, MaxBatchBytes = 60000;
-        // of its thread's alone, of Drain: the packets taken after the first, and the buffer of a batch, of each thread
-        private readonly (byte[] Buffer, int Length, int TransportSequence)[] _batch = new (byte[], int, int)[MaxBatch - 1];
-        [ThreadStatic] private static byte[] t_batchBuffer;
         private readonly Action<int, int> _sent;
         private readonly (byte[] Buffer, int Length, int TransportSequence)[] _queue = new (byte[], int, int)[MaxQueued];
         private int _head, _count;
@@ -93,12 +86,9 @@ namespace SharpWebRTC
         /// <param name="send">Sends a packet: of its buffer and length.</param>
         /// <param name="sent">Of a packet sent: its transport-wide sequence number - of -1 of none - and its length.</param>
         /// <param name="sourceFactor">Of more than 0, the least rate: of this many times the rate the video comes at.</param>
-        /// <param name="sendSegments">Of more than one packet of one length queued: sends them of one call - a buffer of them back to
-        /// back, its length, and the length of each. Of null, a send of each.</param>
-        public Pacer(Func<byte[], int, bool> send, Action<int, int> sent, long rate, double sourceFactor = 0, Func<byte[], int, int, bool> sendSegments = null)
+        public Pacer(Func<byte[], int, bool> send, Action<int, int> sent, long rate, double sourceFactor = 0)
         {
             _send = send;
-            _sendSegments = sendSegments;
             _sent = sent;
             _rate = rate;
             _sourceFactor = sourceFactor;
@@ -278,7 +268,6 @@ namespace SharpWebRTC
             while (true)
             {
                 (byte[] Buffer, int Length, int TransportSequence) item;
-                int batched = 0;
                 lock (_queue)
                 {
                     if (_closed || (_count == 0 && _firstCount == 0))
@@ -303,56 +292,10 @@ namespace SharpWebRTC
                         _head = (_head + 1) % MaxQueued;
                         _count--;
                         _queuedBits -= item.Length * 8;
-
-                        // of a send of segments, the packets after it of its length, each of the budget as the first
-                        if (_sendSegments != null)
-                        {
-                            _budget -= item.Length * 8;
-                            while (batched < MaxBatch - 1 && _count > 0 && _queue[_head].Length == item.Length
-                                && (batched + 2) * item.Length <= MaxBatchBytes && Refill() > 0)
-                            {
-                                _batch[batched++] = _queue[_head];
-                                _queue[_head] = default;
-                                _head = (_head + 1) % MaxQueued;
-                                _count--;
-                                _queuedBits -= item.Length * 8;
-                                _budget -= item.Length * 8;
-                            }
-                            _budget += item.Length * 8;
-                        }
                     }
                     _budget -= item.Length * 8;
                 }
-                if (batched == 0)
-                    Transmit(item.Buffer, item.Length, item.TransportSequence);
-                else
-                    TransmitBatch(item, batched);
-            }
-        }
-
-        // the first packet and the batched after it, of one buffer, of one call of _sendSegments
-        private void TransmitBatch((byte[] Buffer, int Length, int TransportSequence) first, int batched)
-        {
-            byte[] buffer = t_batchBuffer ??= new byte[MaxBatchBytes];
-            int length = first.Length;
-            try
-            {
-                Buffer.BlockCopy(first.Buffer, 0, buffer, 0, length);
-                for (int i = 0; i < batched; i++)
-                    Buffer.BlockCopy(_batch[i].Buffer, 0, buffer, (i + 1) * length, length);
-                _sendSegments(buffer, (batched + 1) * length, length);
-                _sent(first.TransportSequence, length);
-                for (int i = 0; i < batched; i++)
-                    _sent(_batch[i].TransportSequence, length);
-            }
-            finally
-            {
-                Return(first.Buffer);
-                for (int i = 0; i < batched; i++)
-                {
-                    Return(_batch[i].Buffer);
-                    _batch[i] = default;
-                }
+                Transmit(item.Buffer, item.Length, item.TransportSequence);
             }
         }
 
