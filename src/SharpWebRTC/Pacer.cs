@@ -58,8 +58,8 @@ namespace SharpWebRTC
         private readonly Action<int, int> _sent;
         private readonly (byte[] Buffer, int Length, int TransportSequence)[] _queue = new (byte[], int, int)[MaxQueued];
         private int _head, _count;
-        // the audio, sent before the video queued and of no budget to wait for (as libwebrtc's pacer has it): of the thread's
-        //  rather than the sender's, so of a stream of many viewers its sends are of the pacers' threads, not of one
+        // the audio, sent before the video queued and of no budget to wait for (as libwebrtc's pacer has it): of video
+        //  queued, of the thread's, in its order; else of the sender's
         private readonly (byte[] Buffer, int Length, int TransportSequence)[] _first = new (byte[], int, int)[MaxFirst];
         private int _firstHead, _firstCount;
         private double _budget;
@@ -154,7 +154,9 @@ namespace SharpWebRTC
             bool wake = false;
             lock (_queue)
             {
-                if (!_closed && _firstCount < MaxFirst)
+                // of nothing queued, sent of the sender's thread: of the pacer's thread woken of each packet of audio, a
+                //  twentieth of the proxy's CPU
+                if (!_closed && _firstCount < MaxFirst && (_count > 0 || _firstCount > 0 || _scheduled))
                 {
                     _first[(_firstHead + _firstCount) % MaxFirst] = (buffer, length, transportSequence);
                     _firstCount++;
