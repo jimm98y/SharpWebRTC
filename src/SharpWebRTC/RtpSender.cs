@@ -57,6 +57,8 @@ namespace SharpWebRTC
         private int _evict;
         private readonly byte[][] _free;
         private int _freeCount;
+        // of the buffers free none used of so long let go: of 5 s, of a stream's bitrate of the seconds after, of 1000 viewers
+        //  4 MB/s made again, living past the young generation, of a gen1 of 700 MB garbage
         private readonly long _trimEvery;
         private long _trimmedAt;
         private int _freeLow;
@@ -72,7 +74,7 @@ namespace SharpWebRTC
         // the header of a packet of a payload kept, rebuilt of its retransmission: of the sender's lock
         private readonly byte[] _header = new byte[12];
 
-        public RtpSender(uint ssrc, ushort firstSequence, int history, int retransmissionsPerSecond = 200, uint rtxSsrc = 0, ushort firstRtxSequence = 0, double keepSeconds = 1, double trimSeconds = 5)
+        public RtpSender(uint ssrc, ushort firstSequence, int history, int retransmissionsPerSecond = 200, uint rtxSsrc = 0, ushort firstRtxSequence = 0, double keepSeconds = 1, double trimSeconds = 30)
         {
             Ssrc = ssrc;
             NextSequence = firstSequence;
