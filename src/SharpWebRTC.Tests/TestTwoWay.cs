@@ -46,6 +46,24 @@ namespace SharpWebRTC.Tests
         private static RtpFormat Opus(int payloadType) => new RtpFormat { PayloadType = payloadType, Name = "opus", ClockRate = 48000, Channels = 2 };
 
         [TestMethod]
+        public async Task KeepsTheClientHelloComeBeforeThePairWasSelected()
+        {
+            var trace = new ConcurrentQueue<string>();
+            using var offerer = Create(SharpICE.IceRole.Controlling, trace, "offerer");
+            using var answerer = Create(SharpICE.IceRole.Controlled, trace, "answerer");
+            offerer.AddTrack("video", MediaDirection.SendRecv, H264(96));
+            string answer = await answerer.CreateAnswerAsync(await offerer.CreateOfferAsync());
+            var started = DateTime.UtcNow;
+            // the answerer's check answered, its ClientHello sent, before the offerer has the answer: of it dropped, a second
+            //  more of its retransmission
+            await Until(() => trace.Any(l => l.StartsWith("answerer: DTLS handshake")), "the answerer's DTLS\r\n" + string.Join("\r\n", trace));
+            await Task.Delay(100);
+            offerer.SetAnswer(answer);
+            await Until(() => offerer.State == PeerConnectionState.Connected && answerer.State == PeerConnectionState.Connected, "both to connect\r\n" + string.Join("\r\n", trace));
+            Assert.IsTrue(DateTime.UtcNow - started < TimeSpan.FromMilliseconds(900), $"connected of {(DateTime.UtcNow - started).TotalMilliseconds:F0} ms\r\n" + string.Join("\r\n", trace));
+        }
+
+        [TestMethod]
         public async Task SendsAndReceivesBothWays()
         {
             var trace = new ConcurrentQueue<string>();

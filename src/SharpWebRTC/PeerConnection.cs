@@ -633,6 +633,8 @@ namespace SharpWebRTC
 
         private IceAgent _agent;
         private IceDatagramTransport _dtls;
+        // of the peer's first flight, come before the pair was selected here: up to two handshake datagrams, for the DTLS of it
+        private List<byte[]> _earlyDtls;
         private IDtlsTransport _dtlsTransport;
         // of no data channels after the handshake: no thread waits on DTLS (DrainDtls)
         private volatile bool _dtlsIdle;
@@ -2113,6 +2115,9 @@ namespace SharpWebRTC
                 if (_dtlsThread != null || _closed)
                     return;
                 _dtls = new IceDatagramTransport(_agent);
+                foreach (byte[] datagram in _earlyDtls ?? new List<byte[]>())
+                    _dtls.Enqueue(datagram, 0, datagram.Length);
+                _earlyDtls = null;
                 _dtlsThread = new Thread(RunDtls) { IsBackground = true, Name = "DTLS" };
             }
             _dtlsThread.Start();
@@ -2260,6 +2265,20 @@ namespace SharpWebRTC
             byte first = e.Buffer[e.Offset];
             if (IceDatagramTransport.IsDtls(first))
             {
+                // the peer's ClientHello, of the path its check validated, before this side selected it: kept, as lost it is sent
+                //  again only a second later; of a handshake record alone, two at most, of the agent's authenticated peer alone
+                if (_dtls == null && first == 22 && e.Count <= 1472)
+                {
+                    lock (_sync)
+                    {
+                        if (_dtls == null)
+                        {
+                            if (!_closed && (_earlyDtls ??= new List<byte[]>(2)).Count < 2)
+                                _earlyDtls.Add(e.Buffer.AsSpan(e.Offset, e.Count).ToArray());
+                            return;
+                        }
+                    }
+                }
                 _dtls?.Enqueue(e.Buffer, e.Offset, e.Count);
                 if (_dtlsIdle)
                     DrainDtls();
@@ -3292,6 +3311,7 @@ namespace SharpWebRTC
             {
             }
             _dtls?.Close();
+            _earlyDtls = null;
             _agent?.Close();
             // its keys' native resources, of no packet in protection then
             (_srtp as IDisposable)?.Dispose();
