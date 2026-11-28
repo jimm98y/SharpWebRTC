@@ -48,7 +48,8 @@ namespace SharpWebRTC
 
         // the buffers of its packets, of no lock: rented of the threads that send, returned of its own. Of ArrayPool<byte>.Shared
         //  alone, of a stream of 1000 viewers more were queued than its caches of each core hold, and most were new arrays.
-        //  As many as a key frame's burst queues; of each 5 s, those never taken in it (the fewest spare of it) let go.
+        //  As many as a key frame's burst queues; of each 30 s, those never taken in it (the fewest spare of it) let go - of 5 s,
+        //  of a bitrate higher of the seconds after, of 1000 viewers 1.6 MB/s of them made again, living past the young generation
         private const int BufferSize = 2048, MaxSpare = 128;
         private readonly byte[][] _spare = new byte[MaxSpare][];
         private int _spareCount, _spareLow;
@@ -214,7 +215,7 @@ namespace SharpWebRTC
             if (buffer != null)
                 ArrayPool<byte>.Shared.Return(buffer);
             long now = System.Diagnostics.Stopwatch.GetTimestamp();
-            if (now - _trimmedAt >= 5 * System.Diagnostics.Stopwatch.Frequency)
+            if (now - _trimmedAt >= 30 * System.Diagnostics.Stopwatch.Frequency)
             {
                 _trimmedAt = now;
                 for (int i = MaxSpare - 1, trim = _spareLow; i >= 0 && trim > 0; i--)
