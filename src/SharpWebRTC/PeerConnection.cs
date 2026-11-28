@@ -698,6 +698,14 @@ namespace SharpWebRTC
         /// </summary>
         public long EstimatedBitrate => _estimator.Estimate;
 
+        /// <summary>The round trip of the peer's last report of a source sent, null of none yet: as of <see cref="GetStats"/>, of no stats made.</summary>
+        public TimeSpan? RoundTripTime { get { long ticks = Interlocked.Read(ref _roundTripTicks); return ticks > 0 ? TimeSpan.FromTicks(ticks) : (TimeSpan?)null; } }
+
+        private long _roundTripTicks;
+
+        /// <summary>The packets of video the pacer holds: as of <see cref="GetStats"/>, of no stats made.</summary>
+        public int PacedPackets => _pacer?.Queued ?? 0;
+
         /// <summary>
         /// The estimate changed, of 5% or more: of bits each second, raised on the thread of the feedback. Of a peer's REMB
         /// (draft-alvestrand-rmcat-remb-03), the estimate is held below what it asks for - and of a peer of no transport-wide
@@ -2575,7 +2583,10 @@ namespace SharpWebRTC
                     {
                         uint rtt = unchecked(now - block.LastSenderReport - block.DelaySinceLastSenderReport);
                         if (rtt < 65536 * 60)
+                        {
                             sender.RoundTripTime = TimeSpan.FromSeconds(rtt / 65536.0);
+                            Interlocked.Exchange(ref _roundTripTicks, Math.Max(1, sender.RoundTripTime.Value.Ticks));
+                        }
                     }
                 }
             }
@@ -2594,7 +2605,7 @@ namespace SharpWebRTC
                 Timestamp = DateTime.UtcNow,
                 State = State,
                 EstimatedBitrate = EstimatedBitrate,
-                PacedPackets = _pacer?.Queued ?? 0,
+                PacedPackets = PacedPackets,
             };
             var pair = _agent?.SelectedPair;
             stats.LocalCandidate = pair?.Local?.ToString();

@@ -52,6 +52,7 @@ namespace SharpWebRTC.Tests
             Assert.IsTrue(outbound.NacksReceived >= 1);
             Assert.IsTrue(outbound.RoundTripTime.Value < TimeSpan.FromSeconds(1));
             Assert.AreEqual(sending.EstimatedBitrate, offerer.EstimatedBitrate);
+            Assert.IsTrue(offerer.RoundTripTime.Value < TimeSpan.FromSeconds(1) && offerer.PacedPackets == 0, "of no stats made too");
             var channel = sending.DataChannels.Single();
             Assert.AreEqual(("chat", 1L, 5L), (channel.Label, channel.MessagesSent, channel.BytesSent));
         }

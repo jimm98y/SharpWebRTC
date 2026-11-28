@@ -26,6 +26,8 @@ SharpWebRTC.RtpPacketEventArgs.PayloadCount.get -> int
 SharpWebRTC.RtpPacketEventArgs.PayloadOffset.get -> int
 SharpWebRTC.PeerConnection.BitrateEstimateChanged -> System.EventHandler<long>
 SharpWebRTC.PeerConnection.EstimatedBitrate.get -> long
+SharpWebRTC.PeerConnection.PacedPackets.get -> int
+SharpWebRTC.PeerConnection.RoundTripTime.get -> System.TimeSpan?
 SharpWebRTC.PeerConnectionOptions.MaxBitrate.get -> long
 SharpWebRTC.PeerConnectionOptions.MaxBitrate.set -> void
 SharpWebRTC.PeerConnectionOptions.MinBitrate.get -> long
