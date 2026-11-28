@@ -63,6 +63,34 @@ namespace SharpWebRTC.Tests
             Assert.IsTrue(DateTime.UtcNow - started < TimeSpan.FromMilliseconds(900), $"connected of {(DateTime.UtcNow - started).TotalMilliseconds:F0} ms\r\n" + string.Join("\r\n", trace));
         }
 
+        private sealed class StatelessAnswers : SharpDTLS.TlsInspector
+        {
+            public int Count;
+            // what a server answers before any connection: a HelloVerifyRequest or HelloRetryRequest
+            public override byte[] OnHandshakeSending(SharpDTLS.TlsConnectionBase connection, bool isClient, int messageSeq, byte[] message)
+            {
+                if (connection == null && !isClient) System.Threading.Interlocked.Increment(ref Count);
+                return message;
+            }
+        }
+
+        [TestMethod, DoNotParallelize]
+        public async Task SendsNoCookieOfTheAddressIceProved()
+        {
+            var answers = new StatelessAnswers();
+            SharpDTLS.TlsInspector.Current = answers;
+            try
+            {
+                var trace = new ConcurrentQueue<string>();
+                using var offerer = Create(SharpICE.IceRole.Controlling, trace, "offerer");
+                using var answerer = Create(SharpICE.IceRole.Controlled, trace, "answerer");
+                offerer.AddTrack("video", MediaDirection.SendRecv, H264(96));
+                await Connect(offerer, answerer, trace);
+                Assert.AreEqual(0, answers.Count, "no HelloVerifyRequest or HelloRetryRequest");
+            }
+            finally { SharpDTLS.TlsInspector.Current = null; }
+        }
+
         [TestMethod]
         public async Task SendsAndReceivesBothWays()
         {

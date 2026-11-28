@@ -59,5 +59,12 @@ namespace SharpWebRTC
         }
 
         protected override ushort[] GetSupportedProtectionProfiles() => WebRtcProtectionProfiles.Get();
+
+        // no cookie round trip: ICE's checks of the password of the signaling proved the peer's address (RFC 9147 5.1)
+        protected override void ConfigureServer(SharpDTLS.DtlsServer server)
+        {
+            base.ConfigureServer(server);
+            server.RequireCookie = false;
+        }
     }
 }
