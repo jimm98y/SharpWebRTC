@@ -22,6 +22,7 @@
 using Org.BouncyCastle.Tls;
 using SharpICE;
 using System;
+using System.Buffers;
 using System.Collections.Concurrent;
 
 namespace SharpWebRTC
@@ -40,7 +41,9 @@ namespace SharpWebRTC
         private const int MaxQueued = 64;
 
         private readonly IceAgent _agent;
-        private readonly BlockingCollection<byte[]> _received = new BlockingCollection<byte[]>(MaxQueued);
+        // of buffers of ArrayPool<byte>.Shared, back to it as they are read: an array of each was of every datagram received,
+        // of a data channel's a hundred thousand a second. Of ciphertext, so not cleared.
+        private readonly BlockingCollection<(byte[] Buffer, int Length)> _received = new BlockingCollection<(byte[], int)>(MaxQueued);
         private volatile bool _closed;
 
         public IceDatagramTransport(IceAgent agent)
@@ -56,17 +59,20 @@ namespace SharpWebRTC
         {
             if (_closed)
                 return;
-            byte[] datagram = new byte[count];
+            byte[] datagram = ArrayPool<byte>.Shared.Rent(Math.Max(count, 1));
             Buffer.BlockCopy(buffer, offset, datagram, 0, count);
             // of a handshake that is not read, what is queued no further: DTLS retransmits what it misses
+            bool queued = false;
             try
             {
-                _received.TryAdd(datagram);
+                queued = _received.TryAdd((datagram, count));
             }
             catch (InvalidOperationException)
             {
                 // closed as it came
             }
+            if (!queued)
+                ArrayPool<byte>.Shared.Return(datagram);
         }
 
         public int GetReceiveLimit() => MaxReceived;
@@ -81,10 +87,11 @@ namespace SharpWebRTC
                 throw new TlsTimeoutException("The transport is closed.");
             try
             {
-                if (!_received.TryTake(out byte[] datagram, waitMillis))
+                if (!_received.TryTake(out var datagram, waitMillis))
                     return -1;
                 int count = Math.Min(datagram.Length, buffer.Length);
-                datagram.AsSpan(0, count).CopyTo(buffer);
+                datagram.Buffer.AsSpan(0, count).CopyTo(buffer);
+                ArrayPool<byte>.Shared.Return(datagram.Buffer);
                 return count;
             }
             catch (ObjectDisposedException)
@@ -103,8 +110,18 @@ namespace SharpWebRTC
 
         public void Send(ReadOnlySpan<byte> buffer)
         {
-            byte[] bytes = buffer.ToArray();
-            Send(bytes, 0, bytes.Length);
+            // the agent's send is of an array: of one of the pool's, back to it at once - the agent keeps no reference, and
+            // copies what it must queue (a relayed send waiting on its permission). Of ciphertext, so not cleared.
+            byte[] bytes = ArrayPool<byte>.Shared.Rent(Math.Max(buffer.Length, 1));
+            try
+            {
+                buffer.CopyTo(bytes);
+                Send(bytes, 0, buffer.Length);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(bytes);
+            }
         }
 
         public void Close()
