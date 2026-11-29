@@ -46,11 +46,12 @@ namespace SharpWebRTC
         //  packets, of an estimate fallen low 2.4 MB of each viewer
         private const double MaxQueueSeconds = 2.0;
 
-        // the buffers of its packets, of no lock: rented of the threads that send, returned of its own. Of ArrayPool<byte>.Shared
-        //  alone, of a stream of 1000 viewers more were queued than its caches of each core hold, and most were new arrays.
-        //  As many as a key frame's burst queues; of each 30 s, those never taken in it (the fewest spare of it) let go - of 5 s,
-        //  of a bitrate higher of the seconds after, of 1000 viewers 1.6 MB/s of them made again, living past the young generation
-        private const int BufferSize = 2048, MaxSpare = 128;
+        // the buffers of its packets, a stack of its own lock: rented of the threads that send, returned of its own. Of
+        //  ArrayPool<byte>.Shared alone, of a stream of 1000 viewers more were queued than its caches of each core hold, and
+        //  most were new arrays. As many as the queue holds: of 128, a 4K key frame of 1.5 MB, 1280 packets, made the rest new,
+        //  of 128 viewers 75 MB/s, a gen1 of 1.5 GB. Of each 2 minutes, those never taken in it (the fewest spare of it) let
+        //  go - of 30 s, of a key frame as large once a minute, all made again of each
+        private const int BufferSize = 2048, MaxSpare = MaxQueued + MaxFirst, TrimSeconds = 120;
         private readonly byte[][] _spare = new byte[MaxSpare][];
         private int _spareCount, _spareLow;
         private long _trimmedAt = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -180,18 +181,15 @@ namespace SharpWebRTC
         {
             if (length > BufferSize)
                 return ArrayPool<byte>.Shared.Rent(length);
-            for (int i = 0; i < MaxSpare; i++)
+            lock (_spare)
             {
-                if (Volatile.Read(ref _spare[i]) != null)
+                if (_spareCount > 0)
                 {
-                    byte[] spare = Interlocked.Exchange(ref _spare[i], null);
-                    if (spare != null)
-                    {
-                        int count = Interlocked.Decrement(ref _spareCount);
-                        if (count < _spareLow)
-                            _spareLow = count;
-                        return spare;
-                    }
+                    byte[] spare = _spare[--_spareCount];
+                    _spare[_spareCount] = null;
+                    if (_spareCount < _spareLow)
+                        _spareLow = _spareCount;
+                    return spare;
                 }
             }
             return ArrayPool<byte>.Shared.Rent(BufferSize);
@@ -200,36 +198,24 @@ namespace SharpWebRTC
         /// <summary>A buffer back, to its spare ones while there is room.</summary>
         public void Return(byte[] buffer)
         {
-            if (buffer.Length == BufferSize)
+            lock (_spare)
             {
-                for (int i = 0; i < MaxSpare; i++)
+                if (buffer.Length == BufferSize && _spareCount < MaxSpare)
                 {
-                    if (Volatile.Read(ref _spare[i]) == null && Interlocked.CompareExchange(ref _spare[i], buffer, null) == null)
-                    {
-                        Interlocked.Increment(ref _spareCount);
-                        buffer = null;
-                        break;
-                    }
+                    _spare[_spareCount++] = buffer;
+                    buffer = null;
+                }
+                long now = System.Diagnostics.Stopwatch.GetTimestamp();
+                if (now - _trimmedAt >= TrimSeconds * System.Diagnostics.Stopwatch.Frequency)
+                {
+                    _trimmedAt = now;
+                    for (int trim = Math.Min(_spareLow, _spareCount); trim > 0; trim--)
+                        _spare[--_spareCount] = null;
+                    _spareLow = _spareCount;
                 }
             }
             if (buffer != null)
                 ArrayPool<byte>.Shared.Return(buffer);
-            long now = System.Diagnostics.Stopwatch.GetTimestamp();
-            if (now - _trimmedAt >= 30 * System.Diagnostics.Stopwatch.Frequency)
-            {
-                _trimmedAt = now;
-                for (int i = MaxSpare - 1, trim = _spareLow; i >= 0 && trim > 0; i--)
-                {
-                    byte[] spare = Interlocked.Exchange(ref _spare[i], null);
-                    if (spare != null)
-                    {
-                        trim--;
-                        Interlocked.Decrement(ref _spareCount);
-                        ArrayPool<byte>.Shared.Return(spare);
-                    }
-                }
-                _spareLow = Volatile.Read(ref _spareCount);
-            }
         }
 
         private bool Transmit(byte[] buffer, int length, int transportSequence)
