@@ -636,10 +636,12 @@ namespace SharpWebRTC
         // of the peer's first flight, come before the pair was selected here: up to two handshake datagrams, for the DTLS of it
         private List<byte[]> _earlyDtls;
         private IDtlsTransport _dtlsTransport;
-        // of no data channels after the handshake: no thread waits on DTLS (DrainDtls)
-        private volatile bool _dtlsIdle;
+        // of the handshake done: what comes of DTLS read as it comes, on the thread it comes of (DrainDtls), not of a thread
+        // waiting on each connection
+        private volatile bool _dtlsUp;
         private byte[] _dtlsBuffer;
-        private readonly object _dtlsRead = new object();
+        // of DrainDtls: the calls made of it, of one reading at a time and none missed
+        private int _dtlsDrains;
         private ISrtpContext _srtp;
         // the connection's own, taken while a packet is handled and given back after: not of each thread, as the agent's
         // receiving loops go from one thread of the pool to another; a second loop at once makes its own
@@ -779,13 +781,6 @@ namespace SharpWebRTC
                 });
                 _channels = new DataChannelTransport(_sctp, _isDtlsClient);
                 _channels.DataChannelReceived += (s, e) => DataChannelReceived?.Invoke(this, e);
-                // of a connection up of no data channels till now, its thread of DTLS again
-                if (_dtlsIdle)
-                {
-                    _dtlsIdle = false;
-                    var transport = _dtlsTransport;
-                    new Thread(() => ReceiveDtls(transport)) { IsBackground = true, Name = "DTLS" }.Start();
-                }
             }
             return _channels;
         }
@@ -2179,63 +2174,48 @@ namespace SharpWebRTC
             SetState(PeerConnectionState.Connected);
             ConnectSctp();
 
-            // of no data channels, no thread waits on DTLS: what comes of it - retransmissions of its end, the peer's
-            // close_notify - is read as it comes (DrainDtls); of a data channel made later, the thread again
+            // no thread waits on DTLS after the handshake: what comes of it - SCTP of the data channels, retransmissions of its
+            // end, the peer's close_notify - is read as it comes (DrainDtls), and what came during the handshake's last steps
+            // now. A thread of each connection was of 2000 threads of 1000 connections of data channels, each woken of every
+            // packet: of most of the kernel's time of each message. SharpDTLS retransmits of a timer of its own, of no read.
             _dtlsBuffer = new byte[transport.GetReceiveLimit()];
-            lock (_sync)
-                _dtlsIdle = _sctp == null;
-            if (_dtlsIdle)
-                DrainDtls();
-            else
-                ReceiveDtls(transport);
+            _dtlsUp = true;
+            DrainDtls();
         }
 
-        // what comes of DTLS after the handshake: SCTP of the data channels, retransmissions of its end, and the peer's
-        // close_notify
-        private void ReceiveDtls(IDtlsTransport transport)
-        {
-            // of a drain of the receive path under way, after it
-            lock (_dtlsRead) { }
-            while (!_closed && State != PeerConnectionState.Closed)
-            {
-                try
-                {
-                    int length = transport.Receive(_dtlsBuffer, 0, _dtlsBuffer.Length, 1000);
-                    if (length > 0)
-                        _sctp?.Receive(_dtlsBuffer, 0, length);
-                }
-                catch (Exception ex)
-                {
-                    if (!_closed)
-                    {
-                        Trace($"DTLS closed: {ex.Message}");
-                        SetState(PeerConnectionState.Closed);
-                    }
-                    return;
-                }
-            }
-        }
-
-        // of no thread reading DTLS, what was queued of it read on the thread it came of
+        // What DTLS has queued, read on the thread it came of, of a wait of none: of one call at a time, the others' datagrams
+        // read of the one reading - none waits on it, and none is missed, as it reads again of each call made while it read.
+        // Of SCTP of one thread at a time so, as of the thread of DTLS before.
         private void DrainDtls()
         {
-            lock (_dtlsRead)
+            if (Interlocked.Increment(ref _dtlsDrains) != 1)
+                return;
+            while (true)
             {
+                int calls = Volatile.Read(ref _dtlsDrains);
                 var transport = _dtlsTransport;
-                if (!_dtlsIdle || transport == null)
-                    return;
-                try
+                if (_dtlsUp && transport != null && !_closed)
                 {
-                    for (int i = 0; i < 64 && !_closed && transport.Receive(_dtlsBuffer, 0, _dtlsBuffer.Length, 1) >= 0; i++) { }
-                }
-                catch (Exception ex)
-                {
-                    if (!_closed)
+                    try
                     {
-                        Trace($"DTLS closed: {ex.Message}");
-                        SetState(PeerConnectionState.Closed);
+                        int length;
+                        while (!_closed && (length = transport.Receive(_dtlsBuffer, 0, _dtlsBuffer.Length, 0)) >= 0)
+                        {
+                            if (length > 0)
+                                _sctp?.Receive(_dtlsBuffer, 0, length);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        if (!_closed)
+                        {
+                            Trace($"DTLS closed: {ex.Message}");
+                            SetState(PeerConnectionState.Closed);
+                        }
                     }
                 }
+                if (Interlocked.CompareExchange(ref _dtlsDrains, 0, calls) == calls)
+                    return;
             }
         }
 
@@ -2288,7 +2268,7 @@ namespace SharpWebRTC
                     }
                 }
                 _dtls?.Enqueue(e.Buffer, e.Offset, e.Count);
-                if (_dtlsIdle)
+                if (_dtlsUp)
                     DrainDtls();
                 return;
             }
