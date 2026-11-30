@@ -68,5 +68,26 @@ connection.AddRemoteCandidate(candidate);
 connection.SendRtp(video, payload, timestamp, marker, 102);
 ```
 
+## WHIP and WHEP
+SharpWHIP has the HTTP signalling of WHIP (RFC 9725, publishing) and WHEP (playing): the offer POSTed as `application/sdp`, the answer and the session's `Location` of the 201, candidates PATCHed as `application/trickle-ice-sdpfrag`, and the session DELETEd at the end.
+
+A client that plays:
+```cs
+using var whep = new WhepClient(new Uri("https://server/whep/camera1"));
+var connection = new PeerConnection();
+connection.AddTrack("video", MediaDirection.RecvOnly, new RtpFormat { PayloadType = 102, Name = "H264", ClockRate = 90000, Parameters = "packetization-mode=1;profile-level-id=42e01f" });
+await whep.ConnectAsync(connection);
+// of a path that drops: new ICE credentials of both, PATCHed of If-Match "*", the session and its DTLS kept
+await whep.RestartIceAsync(connection);
+// ...
+await whep.DisconnectAsync();
+```
+
+An endpoint, of any HTTP server: the server routes the endpoint's URL to `Resource` and a session's URL to `Session`, and sends the response `HandleAsync` gives. An `IHttpSignalingHandler` makes the sessions, of `CreateAnswerAsync` of the offer, and of an ICE restart, answers the client's previous offer of its new credentials (`TrickleIceFragment.ApplyTo`):
+```cs
+var endpoint = new WhepEndpoint();
+var response = await endpoint.HandleAsync(new HttpSignalingRequest { Method = "POST", ContentType = contentType, Body = body, Resource = "camera1" }, handler);
+```
+
 ## Samples
 WPF apps of the scenarios of [webrtc.github.io/samples](https://webrtc.github.io/samples/), one of each, in [samples](samples/README.md).

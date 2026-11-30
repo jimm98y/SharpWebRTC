@@ -1,0 +1,23 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>netstandard2.0;net472;net10.0;net11.0</TargetFrameworks>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <Description>WHIP (RFC 9725) and WHEP, the WebRTC-HTTP ingestion and egress protocols, in C#: clients and server endpoints of any HTTP server, of their HTTP signalling - the offer and answer, trickle ICE and the session's end.</Description>
+    <PackageTags>whip;whep;webrtc;signalling;trickle-ice;netstandard20;net10;net11</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net472'">
+    <Reference Include="System.Net.Http" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="SharpWebRTC.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SharpWebRTC\SharpWebRTC.csproj" />
+  </ItemGroup>
+
+</Project>

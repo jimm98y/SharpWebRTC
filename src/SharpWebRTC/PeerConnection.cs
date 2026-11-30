@@ -1316,7 +1316,7 @@ namespace SharpWebRTC
         {
             var formats = track.LocalFormats == null
                 ? offered.Where(f => IsCodec(f) && _options.AcceptFormat(media.Kind, f)).ToList()
-                : offered.Where(f => IsCodec(f) && track.LocalFormats.Any(local => IsSameCodec(local, f))).ToList();
+                : offered.Where(f => IsCodec(f) && track.LocalFormats.Any(local => IsSameCodec(local, f))).OrderBy(f => Preference(track.LocalFormats, f)).ToList();
             if (formats.Count == 0)
                 return null;
             var answered = Intersect(track.Direction, direction);
@@ -1327,6 +1327,26 @@ namespace SharpWebRTC
 
         // of the name, the clock rate and the channels; of H.264, of the packetization mode too (RFC 6184 8.1), which is
         // another payload format
+        // Of H264, the offer's formats of the profile of a local one first, in the local ones' order (a stable sort): the track
+        //  sends of the first format answered, and of a browser's Constrained Baseline first in its offer, a camera's High
+        //  profile was sent as Constrained Baseline. Of another codec, the offer's order.
+        private static int Preference(IReadOnlyList<RtpFormat> local, RtpFormat offered)
+        {
+            if (!IsNamed(offered, "H264"))
+                return 0;
+            string profile = H264Profile(offered);
+            for (int i = 0; i < local.Count; i++)
+            {
+                if (IsNamed(local[i], "H264") && H264Profile(local[i]) == profile)
+                    return i;
+            }
+            return local.Count;
+        }
+
+        // the profile_idc of "profile-level-id"; of none, Baseline's (RFC 6184 8.1: of none, 420010)
+        private static string H264Profile(RtpFormat format)
+            => format.GetParameters().TryGetValue("profile-level-id", out string id) && id != null && id.Length >= 2 ? id.Substring(0, 2).ToLowerInvariant() : "42";
+
         private static bool IsSameCodec(RtpFormat local, RtpFormat offered)
         {
             if (!string.Equals(local.Name, offered.Name, StringComparison.OrdinalIgnoreCase) || local.ClockRate != offered.ClockRate || local.Channels != offered.Channels)
