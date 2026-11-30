@@ -56,6 +56,12 @@ namespace SharpWHIP
         /// <summary>Of a token, sent of each request as "Authorization: Bearer &lt;token&gt;" (RFC 9725 4.5).</summary>
         public string BearerToken { get; set; }
 
+        /// <summary>
+        /// Of no <see cref="BearerToken"/>, the Authorization of each request of another scheme: of a server of HTTP Basic
+        /// authentication, "Basic" of the user and password.
+        /// </summary>
+        public AuthenticationHeaderValue Authorization { get; set; }
+
         /// <summary>The session's URL, of the response to the offer; null before it, and after <see cref="DisconnectAsync"/>.</summary>
         public Uri SessionUrl { get; private set; }
 
@@ -208,6 +214,8 @@ namespace SharpWHIP
             }
             if (BearerToken != null)
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", BearerToken);
+            else if (Authorization != null)
+                request.Headers.Authorization = Authorization;
             return request;
         }
 

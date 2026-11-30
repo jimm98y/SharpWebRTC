@@ -1,8 +1,8 @@
 # Public API
 
-What SharpWebRTC exposes is written down, and a removal from it does not build until it is written
-down too, an addition warns until it is. Two checks do this, both on every `dotnet build` of the
-library:
+What SharpWebRTC and SharpWHIP expose is written down, and a removal from it does not build until it is
+written down too, an addition warns until it is. Two checks do this, both on every `dotnet build` of
+either library:
 
 - **The API files.** `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` next to the project list
   its public types and members. They are the same on all four target frameworks. Shipped is the API
@@ -22,6 +22,7 @@ command line:
 
 ```
 dotnet format analyzers src/SharpWebRTC/SharpWebRTC.csproj --diagnostics RS0016 --severity warn
+dotnet format analyzers src/SharpWHIP/SharpWHIP.csproj --diagnostics RS0016 --severity warn
 ```
 
 The new lines land in `PublicAPI.Unshipped.txt`.
