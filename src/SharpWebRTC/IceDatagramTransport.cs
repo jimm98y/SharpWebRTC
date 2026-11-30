@@ -108,20 +108,13 @@ namespace SharpWebRTC
                 _agent.Send(buf, off, len);
         }
 
+        // of the span where it is: the agent sends of UDP of no copy, and copies what it must of a relay or of TCP
         public void Send(ReadOnlySpan<byte> buffer)
         {
-            // the agent's send is of an array: of one of the pool's, back to it at once - the agent keeps no reference, and
-            // copies what it must queue (a relayed send waiting on its permission). Of ciphertext, so not cleared.
-            byte[] bytes = ArrayPool<byte>.Shared.Rent(Math.Max(buffer.Length, 1));
-            try
-            {
-                buffer.CopyTo(bytes);
-                Send(bytes, 0, buffer.Length);
-            }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(bytes);
-            }
+            if (buffer.Length > GetSendLimit())
+                throw new TlsFatalAlert(AlertDescription.internal_error);
+            if (!_closed)
+                _agent.Send(buffer);
         }
 
         public void Close()
