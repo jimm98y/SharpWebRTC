@@ -120,6 +120,171 @@ namespace SharpWebRTC.Tests
             return estimator.Estimate;
         }
 
+        // a path of a capacity, its packets of 1000 bytes sent of a rate for so long, told of each 50 ms: of an estimator kept
+        // from one rate to the next, as of a probe
+        private sealed class SimulatedPath
+        {
+            public readonly BandwidthEstimator Estimator = new BandwidthEstimator(600_000, 30_000, 10_000_000);
+            private readonly TransportFeedback _arrivals = new TransportFeedback();
+            private readonly byte[] _packet = new byte[TransportFeedback.MaxLength];
+            private readonly double _capacity;
+            public long Now = 1_000_000;
+            // of each so many packets one lost; of 0, none
+            public int LostOfEach;
+            private long _pathFree, _nextFeedback = 1_050_000;
+            private ushort _sequence;
+
+            public SimulatedPath(double capacityBitsPerSecond) => _capacity = capacityBitsPerSecond;
+
+            public void Send(double bitsPerSecond, double seconds)
+            {
+                long interval = (long)(8_000_000_000.0 / bitsPerSecond), transmission = (long)(8_000_000_000.0 / _capacity);
+                long end = Now + (long)(seconds * 1_000_000);
+                while (Now < end)
+                {
+                    Estimator.Sent(_sequence, 1000, Now);
+                    long arrival = Math.Max(Now, _pathFree) + transmission;
+                    _pathFree = arrival;
+                    if (LostOfEach == 0 || _sequence % LostOfEach != 0)
+                        _arrivals.Record(_sequence, 1, arrival + 20_000);
+                    _sequence++;
+                    Now += interval;
+                    while (Now >= _nextFeedback)
+                    {
+                        int length;
+                        while ((length = _arrivals.Write(_packet, 2)) > 0)
+                            Estimator.OnFeedback(_packet.AsSpan(0, length), _nextFeedback);
+                        _nextFeedback += 50_000;
+                    }
+                }
+            }
+        }
+
+        [TestMethod]
+        public void AProbeOfAClearPathRaisesTheEstimateAndItIsKept()
+        {
+            // of a camera's 500 kb/s: of growth alone, held to half again of it
+            var path = new SimulatedPath(100_000_000);
+            path.Send(500_000, 10);
+            Assert.IsTrue(path.Estimator.Estimate < 1_000_000, $"{path.Estimator.Estimate}");
+            // topped up to 4 Mb/s for a second: the estimate of it at once, and kept of the 500 kb/s after
+            path.Estimator.BeginProbe(path.Now);
+            path.Send(4_000_000, 1);
+            path.Estimator.ProbeSent(path.Now);
+            path.Send(500_000, 0.3);
+            long rate = path.Estimator.EndProbe(4_000_000);
+            Assert.IsTrue(rate > 3_500_000, $"{rate}");
+            Assert.IsTrue(path.Estimator.Estimate > 3_500_000, $"{path.Estimator.Estimate}");
+            path.Send(500_000, 10);
+            Assert.IsTrue(path.Estimator.Estimate > 3_500_000, $"{path.Estimator.Estimate} after 10 s of 500 kb/s");
+        }
+
+        [TestMethod]
+        public void OfLossesTheEstimateIsNotGrownBackOfASenderOfLess()
+        {
+            // probed to 4 Mb/s, then of a third of 4 Mb/s lost: cut; then of 500 kb/s of no loss - a stream switched down to -
+            //  no more than half again of it, not back to 4 of 5% each 300 ms
+            var path = new SimulatedPath(100_000_000);
+            path.Send(500_000, 5);
+            path.Estimator.BeginProbe(path.Now);
+            path.Send(4_000_000, 1);
+            path.Estimator.ProbeSent(path.Now);
+            path.Send(500_000, 0.3);
+            path.Estimator.EndProbe(4_000_000);
+            path.LostOfEach = 3;
+            path.Send(4_000_000, 2);
+            long cut = path.Estimator.Estimate;
+            Assert.IsTrue(cut < 3_000_000, $"{cut} of the losses");
+            path.LostOfEach = 0;
+            path.Send(500_000, 10);
+            Assert.IsTrue(path.Estimator.Estimate < 1_500_000, $"{path.Estimator.Estimate} after 10 s of 500 kb/s, of {cut} after the losses");
+        }
+
+        [TestMethod]
+        public void AProbeOfANarrowPathRaisesNothing()
+        {
+            // of a path of 1.5 Mb/s, a probe of 4 builds a queue: nothing of it taken
+            var path = new SimulatedPath(1_500_000);
+            path.Send(500_000, 10);
+            long before = path.Estimator.Estimate;
+            path.Estimator.BeginProbe(path.Now);
+            path.Send(4_000_000, 1);
+            path.Estimator.ProbeSent(path.Now);
+            path.Send(500_000, 0.3);
+            Assert.AreEqual(0, path.Estimator.EndProbe(4_000_000));
+            Assert.IsTrue(path.Estimator.Estimate <= Math.Max(before, 1_500_000), $"{path.Estimator.Estimate}");
+        }
+
+        [TestMethod]
+        public async Task ProbesOfCopiesOfItsVideo()
+        {
+            using var offerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlling), PaceAtSourceRate = true });
+            using var answerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlled) });
+            var video = offerer.AddTrack("video", new RtpFormat { PayloadType = 96, Name = "VP8", ClockRate = 90000 });
+            offerer.SetAnswer(await answerer.CreateAnswerAsync(await offerer.CreateOfferAsync()));
+            await TestPeers.Until(() => offerer.State == PeerConnectionState.Connected && answerer.State == PeerConnectionState.Connected, "both to connect");
+
+            // of some 450 kb/s, a frame of 5 packets each 100 ms, while it probes for 3 Mb/s
+            using var stop = new CancellationTokenSource();
+            var sending = Task.Run(async () =>
+            {
+                var payload = new byte[1100];
+                for (uint frame = 0; !stop.IsCancellationRequested; frame++)
+                {
+                    for (int i = 0; i < 5; i++)
+                        offerer.SendRtp(video, payload, frame * 9000, i == 4, 96);
+                    await Task.Delay(100);
+                }
+            });
+            await Task.Delay(500);
+            long rate = await offerer.ProbeAsync(3_000_000, TimeSpan.FromSeconds(1));
+            stop.Cancel();
+            await sending;
+            Assert.IsTrue(offerer._probesSent > 100, $"{offerer._probesSent} probes");
+            Assert.IsTrue(rate > 2_000_000, $"{rate}");
+            Assert.IsTrue(offerer.EstimatedBitrate > 2_000_000, $"{offerer.EstimatedBitrate}");
+        }
+
+        [TestMethod]
+        public async Task OfNoTransportFeedbackNoneNegotiated()
+        {
+            // of either side not of it: neither the feedback nor the extension, and no packet of it
+            foreach (var (offers, answers) in new[] { (false, true), (true, false) })
+            {
+                using var offerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlling), TransportFeedback = offers });
+                using var answerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlled), TransportFeedback = answers });
+                var video = offerer.AddTrack("video", new RtpFormat { PayloadType = 96, Name = "VP8", ClockRate = 90000 });
+                string offer = await offerer.CreateOfferAsync();
+                Assert.AreEqual(offers, offer.Contains("transport-cc"), offer);
+                Assert.AreEqual(offers, offer.Contains("transport-wide-cc"), offer);
+                string answer = await answerer.CreateAnswerAsync(offer);
+                Assert.IsFalse(answer.Contains("transport-cc"), answer);
+                Assert.IsFalse(answer.Contains("transport-wide-cc"), answer);
+                offerer.SetAnswer(answer);
+                await TestPeers.Until(() => offerer.State == PeerConnectionState.Connected && answerer.State == PeerConnectionState.Connected, "both to connect");
+
+                int feedbacks = 0;
+                // of each packet of the compound one, of an empty receiver report first
+                offerer.RtcpPacketReceived += (s, e) =>
+                {
+                    for (int at = e.Offset; at + 4 <= e.Offset + e.Count; at += 4 + 4 * System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(e.Buffer.AsSpan(at + 2)))
+                    {
+                        if (e.Buffer[at + 1] == 205 && (e.Buffer[at] & 0x1F) == 15)
+                            Interlocked.Increment(ref feedbacks);
+                    }
+                };
+                var payload = new byte[1100];
+                for (uint frame = 0; frame < 10; frame++)
+                {
+                    offerer.SendRtp(video, payload, frame * 9000, true, 96);
+                    await Task.Delay(50);
+                }
+                await Task.Delay(300);
+                Assert.AreEqual(0, feedbacks, "transport-wide feedback");
+                Assert.AreEqual(0, await offerer.ProbeAsync(3_000_000, TimeSpan.FromMilliseconds(300)), "a probe of no feedback");
+            }
+        }
+
         [TestMethod]
         public void TheEstimateGrowsOfAClearPath()
         {

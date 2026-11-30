@@ -87,27 +87,29 @@ namespace SharpWebRTC
         /// Of a media description negotiated - the peer's offer, or its answer - the track's mid, and of simulcast the layer's
         /// RID, what its packets carry: those of the one-byte form (IDs 1 to 14), of a mid and RID of 1 to 16 bytes.
         /// </summary>
-        public static RtpExtensions Of(MediaDescription media, string mid, string rid = null, bool repaired = false)
+        public static RtpExtensions Of(MediaDescription media, string mid, string rid = null, bool repaired = false, bool transportSequence = true)
         {
             byte[] midValue = Encoding.ASCII.GetBytes(mid ?? "");
             int midId = midValue.Length > 0 && midValue.Length <= 16 ? OneByte(media, Mid) : 0;
             // of the retransmissions of a layer, its RID as the repaired RID
             byte[] ridValue = Encoding.ASCII.GetBytes(rid ?? "");
             int ridId = ridValue.Length > 0 && ridValue.Length <= 16 ? OneByte(media, repaired ? RepairedRid : Rid) : 0;
-            int transportSequenceId = OneByte(media, TransportSequence);
+            // of transport-wide feedback not negotiated by this side (PeerConnectionOptions.TransportFeedback), none, though
+            // the peer's offer has it
+            int transportSequenceId = transportSequence ? OneByte(media, TransportSequence) : 0;
             int absSendTimeId = OneByte(media, AbsSendTime);
             return midId == 0 && transportSequenceId == 0 && absSendTimeId == 0 && ridId == 0
                 ? None : new RtpExtensions(midId, midValue, transportSequenceId, absSendTimeId, ridId, ridValue);
         }
 
         /// <summary>Of a media description of the peer's, the supported extensions it has, of its IDs (RFC 8285 6).</summary>
-        public static List<(int Id, string Uri)> Answered(MediaDescription media)
+        public static List<(int Id, string Uri)> Answered(MediaDescription media, bool transportSequence = true)
         {
             var answered = new List<(int, string)>();
             foreach (var (uri, _, kind) in Supported)
             {
                 int id = RtpDemux.ExtensionId(media, uri);
-                if (id != 0 && (kind == null || kind == media.Kind))
+                if (id != 0 && (kind == null || kind == media.Kind) && (transportSequence || uri != TransportSequence))
                     answered.Add((id, uri));
             }
             return answered;
@@ -117,11 +119,13 @@ namespace SharpWebRTC
         /// Of each extension supported of the kind, the ID negotiated of it, else its own, of none negotiated of another nor
         /// offered of another.
         /// </summary>
-        public static List<(int Id, string Uri)> Offered(IReadOnlyDictionary<string, int> negotiated, string kind)
+        public static List<(int Id, string Uri)> Offered(IReadOnlyDictionary<string, int> negotiated, string kind, bool transportSequence = true)
         {
             var offered = new List<(int, string)>();
             foreach (var (uri, id, of) in Supported)
             {
+                if (!transportSequence && uri == TransportSequence)
+                    continue;
                 int own;
                 if (!negotiated.TryGetValue(uri, out own))
                 {

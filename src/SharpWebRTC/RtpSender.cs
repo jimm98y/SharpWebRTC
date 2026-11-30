@@ -261,6 +261,16 @@ namespace SharpWebRTC
         /// asks more than a lossy path does, what a NACK of a few bytes would make many times as many sent.
         /// </summary>
         public bool TryRetransmit(ushort sequence, out byte[] packet, out int length, out bool isProtected, out ReadOnlyMemory<byte> payload)
+            => TryTake(sequence, false, out packet, out length, out isProtected, out payload);
+
+        /// <summary>
+        /// The packet of the sequence number to send again as a probe of the path, of RTX: as <see cref="TryRetransmit"/>, of
+        /// no budget nor interval - nothing asked for it, and the peer drops it as a packet it has.
+        /// </summary>
+        public bool TryProbe(ushort sequence, out byte[] packet, out int length, out bool isProtected, out ReadOnlyMemory<byte> payload)
+            => TryTake(sequence, true, out packet, out length, out isProtected, out payload);
+
+        private bool TryTake(ushort sequence, bool probe, out byte[] packet, out int length, out bool isProtected, out ReadOnlyMemory<byte> payload)
         {
             packet = null;
             length = 0;
@@ -271,15 +281,18 @@ namespace SharpWebRTC
             int slot = sequence % _history.Length;
             if (!IsKept(slot) || _sequences[slot] != sequence)
                 return false;
-            long now = Stopwatch.GetTimestamp();
-            if (_retransmitted[slot] != 0 && now - _retransmitted[slot] < RetransmitInterval)
-                return false;
-            _budget = Math.Min(_budgetPerSecond, _budget + (now - _budgetAt) * (double)_budgetPerSecond / Stopwatch.Frequency);
-            _budgetAt = now;
-            if (_budget < 1)
-                return false;
-            _budget--;
-            _retransmitted[slot] = now;
+            if (!probe)
+            {
+                long now = Stopwatch.GetTimestamp();
+                if (_retransmitted[slot] != 0 && now - _retransmitted[slot] < RetransmitInterval)
+                    return false;
+                _budget = Math.Min(_budgetPerSecond, _budget + (now - _budgetAt) * (double)_budgetPerSecond / Stopwatch.Frequency);
+                _budgetAt = now;
+                if (_budget < 1)
+                    return false;
+                _budget--;
+                _retransmitted[slot] = now;
+            }
             packet = _history[slot];
             length = _lengths[slot];
             isProtected = _protected[slot];

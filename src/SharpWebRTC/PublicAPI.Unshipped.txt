@@ -124,3 +124,6 @@ static SharpWebRTC.PeerConnectionCertificate.Generate(System.TimeSpan? validity 
 SharpWebRTC.PeerConnectionOptions.Certificate.get -> SharpWebRTC.PeerConnectionCertificate
 SharpWebRTC.PeerConnectionOptions.Certificate.set -> void
 SharpWebRTC.IceDatagramTransport.WaitForDatagramAsync(int waitMillis) -> System.Threading.Tasks.Task<bool>
+SharpWebRTC.PeerConnection.ProbeAsync(long bitrate, System.TimeSpan duration, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long>
+SharpWebRTC.PeerConnectionOptions.TransportFeedback.get -> bool
+SharpWebRTC.PeerConnectionOptions.TransportFeedback.set -> void

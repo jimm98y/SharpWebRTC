@@ -549,6 +549,15 @@ namespace SharpWebRTC
         public bool PaceAtSourceRate { get; set; }
 
         /// <summary>
+        /// Whether transport-wide congestion control is negotiated - its header extension and "transport-cc" feedback
+        /// (draft-holmer-rmcat-transport-wide-cc-extensions-01) - of what <see cref="PeerConnection.EstimatedBitrate"/> is
+        /// estimated of. True by default. Of false, neither offered nor answered: of a sender of nothing to adapt - one
+        /// stream forwarded - the peer's feedback of 20 packets a second, and the 4 bytes of each packet sent, for nothing.
+        /// The estimate is then of the peer's REMB alone, of abs-send-time, if it sends any.
+        /// </summary>
+        public bool TransportFeedback { get; set; } = true;
+
+        /// <summary>
         /// Of more than zero, the packets of each source received are handed up in the order of their sequence numbers: one
         /// after a gap held until the gap is filled - of the retransmission a NACK asks for - or for this long at most, when
         /// the gap is given up on; one older than what was handed up, or one twice, dropped. Of zero, the default, each as it
@@ -847,9 +856,10 @@ namespace SharpWebRTC
         // packets carry; of _sync held
         private void Negotiated(MediaTrack track, MediaDescription media)
         {
-            foreach (var (id, uri) in RtpExtensions.Answered(media))
+            bool transportSequence = _options.TransportFeedback;
+            foreach (var (id, uri) in RtpExtensions.Answered(media, transportSequence))
                 _extensionIds[uri] = id;
-            track.Extensions = RtpExtensions.Of(media, track.Mid);
+            track.Extensions = RtpExtensions.Of(media, track.Mid, transportSequence: transportSequence);
             // of simulcast sent: the layers the peer's description takes (RFC 8853 5.3), of "a=simulcast:recv"; of none, the
             // first alone, as one stream
             if (track.SendLayers.Length > 0)
@@ -858,8 +868,8 @@ namespace SharpWebRTC
                 for (int i = 0; i < track.SendLayers.Length; i++)
                 {
                     var layer = track.SendLayers[i];
-                    layer.Extensions = RtpExtensions.Of(media, track.Mid, taken.Count > 0 ? layer.Rid : null);
-                    layer.RtxExtensions = RtpExtensions.Of(media, track.Mid, taken.Count > 0 ? layer.Rid : null, repaired: true);
+                    layer.Extensions = RtpExtensions.Of(media, track.Mid, taken.Count > 0 ? layer.Rid : null, transportSequence: transportSequence);
+                    layer.RtxExtensions = RtpExtensions.Of(media, track.Mid, taken.Count > 0 ? layer.Rid : null, repaired: true, transportSequence: transportSequence);
                     layer.Active = taken.Count > 0 ? taken.Contains(layer.Rid) : i == 0;
                 }
             }
@@ -1903,11 +1913,12 @@ namespace SharpWebRTC
                     Fec = track.Fec,
                     Rtx = track.Rtx.Select(r => r.Format).ToList(),
                     Feedback = format => track.LocalFormats != null && track.LocalFormats.Contains(format)
-                        ? (format.Feedback.Count > 0 || track.Kind != "video" ? (IEnumerable<string>)format.Feedback : new[] { "nack", "nack pli", "ccm fir", "goog-remb" }).Union(new[] { "transport-cc" })
+                        ? (format.Feedback.Count > 0 || track.Kind != "video" ? (IEnumerable<string>)format.Feedback : new[] { "nack", "nack pli", "ccm fir", "goog-remb" })
+                            .Union(_options.TransportFeedback ? new[] { "transport-cc" } : Array.Empty<string>()).Where(type => _options.TransportFeedback || type != "transport-cc")
                         : AnswerFeedback(format, direction),
                     Setup = "actpass",
                     Direction = direction,
-                    Extensions = RtpExtensions.Offered(_extensionIds, track.Kind),
+                    Extensions = RtpExtensions.Offered(_extensionIds, track.Kind, _options.TransportFeedback),
                     SendRids = Sends(direction) && track.SendLayers.Length > 0 ? track.SendLayers.Select(l => l.Rid).ToList() : null,
                     Track = track,
                 };
@@ -1938,7 +1949,7 @@ namespace SharpWebRTC
                     Direction = a.Direction,
                     ReducedSize = media.HasAttribute("rtcp-rsize"),
                     // of the offer's header extensions, those supported, of the offer's IDs (RFC 8285 6)
-                    Extensions = RtpExtensions.Answered(media),
+                    Extensions = RtpExtensions.Answered(media, _options.TransportFeedback),
                     Track = a.Track,
                 }
                 : new MediaSection
@@ -1953,10 +1964,11 @@ namespace SharpWebRTC
 
         // of the offer's feedback of a format, what this side does: of one that receives, the PLI it sends; of one that sends,
         // the NACK, PLI and FIR it answers
-        private static IEnumerable<string> AnswerFeedback(RtpFormat format, MediaDirection direction)
+        private IEnumerable<string> AnswerFeedback(RtpFormat format, MediaDirection direction)
         {
             return format.Feedback.Where(type =>
-                type == "nack pli" || type == "transport-cc" ? Receives(direction) || Sends(direction)
+                type == "transport-cc" ? _options.TransportFeedback && (Receives(direction) || Sends(direction))
+                : type == "nack pli" ? Receives(direction) || Sends(direction)
                 : type == "nack" ? Receives(direction) || Sends(direction)
                 : (type == "ccm fir" || type == "goog-remb") && Sends(direction)).ToList();
         }
@@ -2383,7 +2395,7 @@ namespace SharpWebRTC
                     }
                 }
                 // of the transport-wide sequence number, its arrival, told of in the next feedback
-                if (demux.TransportSequenceExtensionId != 0 && RtpHeader.TryFindExtension(buffer.AsSpan(0, length), demux.TransportSequenceExtensionId, out var transport) && transport.Length >= 2)
+                if (demux.TransportSequenceExtensionId != 0 && _options.TransportFeedback && RtpHeader.TryFindExtension(buffer.AsSpan(0, length), demux.TransportSequenceExtensionId, out var transport) && transport.Length >= 2)
                     _arrivals.Record(BinaryPrimitives.ReadUInt16BigEndian(transport), BinaryPrimitives.ReadUInt32BigEndian(buffer.AsSpan(8)), TransportFeedback.NowMicroseconds());
                 var track = demux.Route(buffer.AsSpan(0, length));
                 // of a track stopped, nothing more, though the peer is yet to be told
@@ -2900,11 +2912,14 @@ namespace SharpWebRTC
         // the sequence numbers of one NACK packet acted on at most
         private const int MaxNackedPerPacket = 64;
 
-        private void Retransmit(MediaTrack track, RtpSender sender, ushort sequence)
+        private void Retransmit(MediaTrack track, RtpSender sender, ushort sequence) => Retransmit(track, sender, sequence, false);
+
+        // of a probe: of RTX alone, its own transport-wide sequence number of it, of no budget; the bytes sent, 0 of none
+        private int Retransmit(MediaTrack track, RtpSender sender, ushort sequence, bool probe)
         {
             var srtp = _srtp;
             if (srtp == null)
-                return;
+                return 0;
             byte[] packet;
             int length;
             int transportSequence = -1;
@@ -2912,8 +2927,14 @@ namespace SharpWebRTC
             // for these
             lock (sender)
             {
-                if (!sender.TryRetransmit(sequence, out byte[] kept, out length, out bool isProtected, out ReadOnlyMemory<byte> shared))
-                    return;
+                byte[] kept;
+                bool isProtected;
+                ReadOnlyMemory<byte> shared;
+                if (!(probe ? sender.TryProbe(sequence, out kept, out length, out isProtected, out shared) : sender.TryRetransmit(sequence, out kept, out length, out isProtected, out shared)))
+                    return 0;
+                // a packet as it went, of its transport-wide sequence number and SRTP index of then: no probe
+                if (isProtected && probe)
+                    return 0;
                 if (isProtected)
                 {
                     // as it went
@@ -2926,7 +2947,7 @@ namespace SharpWebRTC
                     // number and the original payload; of a transport-wide sequence number of its own
                     int rtxPayloadType = track.RtxOf(kept[1] & 0x7F);
                     if (rtxPayloadType < 0)
-                        return;
+                        return 0;
                     int at = 12 + 4 * (kept[0] & 0x0F);
                     if ((kept[0] & 0x10) != 0)
                         at += 4 + 4 * BinaryPrimitives.ReadUInt16BigEndian(kept.AsSpan(at + 2));
@@ -2956,22 +2977,139 @@ namespace SharpWebRTC
                     if (srtp.ProtectRtp(packet, rtxLength, out length) != 0)
                     {
                         ArrayPool<byte>.Shared.Return(packet);
-                        return;
+                        return 0;
                     }
                     sender.NextRtxSequence = unchecked((ushort)(sender.NextRtxSequence + 1));
-                    Interlocked.Increment(ref _rtxSent);
+                    if (!probe)
+                        Interlocked.Increment(ref _rtxSent);
                 }
             }
             try
             {
                 _agent.Send(packet, 0, length);
-                Interlocked.Increment(ref sender.Retransmitted);
+                if (probe)
+                    Interlocked.Increment(ref _probesSent);
+                else
+                    Interlocked.Increment(ref sender.Retransmitted);
                 if (transportSequence >= 0)
                     _estimator.Sent((ushort)transportSequence, length, TransportFeedback.NowMicroseconds());
+                return length;
             }
             finally
             {
                 ArrayPool<byte>.Shared.Return(packet);
+            }
+        }
+
+        // of the tests: the packets sent of probes
+        internal int _probesSent;
+
+        // 1 while a probe runs: one at a time
+        private int _probing;
+
+        // how often a probe tops what is sent up to its rate: of Windows, its timers' 15.6 ms whatever is asked
+        private const int ProbeTickMilliseconds = 5;
+
+        /// <summary>
+        /// Probes whether the path takes <paramref name="bitrate"/>, of bits each second: for <paramref name="duration"/>, what
+        /// a track of video sends is topped up to it of copies of its recent packets of RTX - which the peer drops, as packets
+        /// it has, as browsers' probes are - then, once the peer's transport-wide feedback of them has come, of a rate that
+        /// arrived of no queue building and of no more than 2% lost, <see cref="EstimatedBitrate"/> rises to it at once
+        /// (raising <see cref="BitrateEstimateChanged"/>), rather than of 8% a second, and is kept, as of a sender that sends
+        /// less than it may: of a source of a rate of its own - a camera's stream - what tells it can send a better one. The
+        /// rate the path was found to take, of bits each second; 0 of none: of overuse or losses, of a probe running already,
+        /// of no transport-wide feedback nor RTX negotiated of a track of video that sends, or of nothing of it sent of late to
+        /// copy.
+        /// </summary>
+        public async Task<long> ProbeAsync(long bitrate, TimeSpan duration, CancellationToken cancellationToken = default)
+        {
+            if (bitrate <= 0 || duration <= TimeSpan.Zero || _closed || _srtp == null)
+                return 0;
+            MediaTrack track = null;
+            lock (_sync)
+            {
+                foreach (var t in _tracks)
+                {
+                    if (t.Kind == "video" && t.IsSending && t.Sender != null && t.Rtx.Length > 0 && t.Extensions.TransportSequenceId != 0)
+                    {
+                        track = t;
+                        break;
+                    }
+                }
+            }
+            if (track == null || Interlocked.CompareExchange(ref _probing, 1, 0) != 0)
+                return 0;
+            try
+            {
+                var sender = track.Sender;
+                long start = System.Diagnostics.Stopwatch.GetTimestamp();
+                long sentBytes = 0;
+                uint mediaOctets;
+                lock (sender)
+                    mediaOctets = sender.OctetCount;
+                _estimator.BeginProbe(TransportFeedback.NowMicroseconds());
+                // of the last packets sent, the newest first, round and round: of the 64 last, as a key frame's are many
+                int back = 0;
+                while (!_closed)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    double elapsed = (double)(System.Diagnostics.Stopwatch.GetTimestamp() - start) / System.Diagnostics.Stopwatch.Frequency;
+                    if (elapsed >= duration.TotalSeconds)
+                        break;
+                    // what is due of the rate, less what the media sent of it (its payloads; their headers are a few percent) and
+                    //  what the probe did
+                    long media;
+                    ushort next;
+                    lock (sender)
+                    {
+                        media = unchecked((uint)(sender.OctetCount - mediaOctets));
+                        next = sender.NextSequence;
+                    }
+                    long due = (long)(bitrate * elapsed / 8) - media - sentBytes;
+                    int misses = 0;
+                    while (due > 0 && misses < 64)
+                    {
+                        int sent = Retransmit(track, sender, unchecked((ushort)(next - 1 - back)), true);
+                        back = (back + 1) % 64;
+                        if (sent == 0)
+                        {
+                            misses++;
+                            continue;
+                        }
+                        misses = 0;
+                        sentBytes += sent;
+                        due -= sent;
+                    }
+                    if (misses >= 64 && sentBytes == 0 && elapsed > 0.5)
+                        break; // nothing of late to copy
+                    await Task.Delay(ProbeTickMilliseconds, cancellationToken).ConfigureAwait(false);
+                }
+                _estimator.ProbeSent(TransportFeedback.NowMicroseconds());
+                // of nothing copied - of no video of late - no probe: what arrived of the rest tells nothing of the rate
+                if (sentBytes == 0)
+                {
+                    _estimator.EndProbe(0);
+                    Trace("Probe: nothing of the video of late to copy.");
+                    return 0;
+                }
+                // the feedback of the last of them: of the peer's 50 ms of feedback, and of a round trip
+                await Task.Delay(TimeSpan.FromMilliseconds(150) + TimeSpan.FromTicks(Math.Min(TimeSpan.TicksPerSecond, Interlocked.Read(ref _roundTripTicks)) * 3 / 2), cancellationToken).ConfigureAwait(false);
+                long rate = _estimator.EndProbe(bitrate);
+                if (_options.Trace != null)
+                    Trace($"Probe of {bitrate / 1000} kbit/s: {sentBytes} bytes of copies sent, {unchecked((uint)(sender.OctetCount - mediaOctets))} of media; the path took {rate / 1000} kbit/s, the estimate {_estimator.Estimate / 1000} kbit/s.");
+                if (_estimator.Changed)
+                    EstimateChanged();
+                return rate;
+            }
+            catch
+            {
+                // of a cancellation: ended, of nothing taken of it
+                _estimator.EndProbe(0);
+                throw;
+            }
+            finally
+            {
+                Volatile.Write(ref _probing, 0);
             }
         }
 
@@ -3067,8 +3205,10 @@ namespace SharpWebRTC
                         sender.Remember(sequence, buffer, protectedLength);
                     if (DropOutgoing?.Invoke(sequence) == true)
                         return true;
-                    // of video of the transport-wide sequence number, paced: the buffer the pacer's from now
-                    if (pacer != null && transportSequence >= 0 && track.Kind == "video")
+                    // of video of the transport-wide sequence number, paced: the buffer the pacer's from now; of a source of a
+                    //  rate of its own, of none negotiated too, of the pacer's threads at its rate - of a server of many viewers,
+                    //  the sends of each packet to each of them not of the thread of the stream, which fell behind of them
+                    if (pacer != null && track.Kind == "video" && (transportSequence >= 0 || _options.PaceAtSourceRate))
                     {
                         paced = true;
                         return pacer.Send(buffer, protectedLength, transportSequence);
