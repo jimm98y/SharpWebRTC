@@ -651,7 +651,8 @@ namespace SharpWebRTC
         private bool _isDtlsClient;
         private string _remoteFingerprintAlgorithm;
         private string _remoteFingerprint;
-        private Thread _dtlsThread;
+        // of the handshake begun: once, of the pair selected
+        private bool _dtlsStarted;
         private Timer _reportTimer;
         // of congestion control: the peer's packets' arrivals told of, the estimate of the peer's feedback, the pace of video
         private readonly TransportFeedback _arrivals = new TransportFeedback();
@@ -2115,18 +2116,37 @@ namespace SharpWebRTC
         {
             lock (_sync)
             {
-                if (_dtlsThread != null || _closed)
+                if (_dtlsStarted || _closed)
                     return;
+                _dtlsStarted = true;
                 _dtls = new IceDatagramTransport(_agent);
                 foreach (byte[] datagram in _earlyDtls ?? new List<byte[]>())
                     _dtls.Enqueue(datagram, 0, datagram.Length);
                 _earlyDtls = null;
-                _dtlsThread = new Thread(RunDtls) { IsBackground = true, Name = "DTLS" };
             }
-            _dtlsThread.Start();
+            _ = RunDtlsAsync();
         }
 
-        private void RunDtls()
+        // Of no thread of its own: the handshake awaits its datagrams (DoHandshakeAsync of IDatagramArrival), each read on the
+        // thread it came of and the rest of the pool's - of a thread of each connection's handshake, 1000 connections set up
+        // started 2000 threads, a twentieth of their CPU.
+        private async Task RunDtlsAsync()
+        {
+            try
+            {
+                await RunDtls().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                if (!_closed)
+                {
+                    Trace($"DTLS failed: {ex.Message}");
+                    SetState(PeerConnectionState.Failed);
+                }
+            }
+        }
+
+        private async Task RunDtls()
         {
             IDtlsSrtpPeer peer;
             if (_isDtlsClient)
@@ -2143,7 +2163,18 @@ namespace SharpWebRTC
             };
 
             Trace($"DTLS handshake as the {(_isDtlsClient ? "client" : "server")}");
-            IDtlsTransport transport = peer.DoHandshake(out string error, _dtls);
+            IDtlsTransport transport = null;
+            string error = null;
+            try
+            {
+                transport = peer is DtlsClient client
+                    ? await client.DoHandshakeAsync(_dtls).ConfigureAwait(false)
+                    : await ((DtlsServer)peer).DoHandshakeAsync(_dtls).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+            }
             if (transport == null)
             {
                 if (!_closed)

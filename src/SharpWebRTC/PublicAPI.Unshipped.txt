@@ -123,3 +123,4 @@ SharpWebRTC.PeerConnectionCertificate.Fingerprint.get -> string
 static SharpWebRTC.PeerConnectionCertificate.Generate(System.TimeSpan? validity = null) -> SharpWebRTC.PeerConnectionCertificate
 SharpWebRTC.PeerConnectionOptions.Certificate.get -> SharpWebRTC.PeerConnectionCertificate
 SharpWebRTC.PeerConnectionOptions.Certificate.set -> void
+SharpWebRTC.IceDatagramTransport.WaitForDatagramAsync(int waitMillis) -> System.Threading.Tasks.Task<bool>

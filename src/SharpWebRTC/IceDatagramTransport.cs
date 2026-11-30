@@ -24,6 +24,8 @@ using SharpICE;
 using System;
 using System.Buffers;
 using System.Collections.Concurrent;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace SharpWebRTC
 {
@@ -31,7 +33,7 @@ namespace SharpWebRTC
     /// The datagrams of DTLS (RFC 7983: of a first byte of 20 to 63) on an ICE agent's selected pair, for the DTLS handshake
     /// and what comes of it after: what the agent receives of them is queued here, and what DTLS sends goes on the pair.
     /// </summary>
-    public sealed class IceDatagramTransport : DatagramTransport
+    public sealed class IceDatagramTransport : DatagramTransport, SharpSRTP.DTLS.IDatagramArrival
     {
         // RFC 8261 5: what fits a path of an MTU of 1280 bytes of IPv6, of its headers and UDP's taken off
         public const int Mtu = 1200;
@@ -73,6 +75,33 @@ namespace SharpWebRTC
             }
             if (!queued)
                 ArrayPool<byte>.Shared.Return(datagram);
+            else if (Volatile.Read(ref _waiter) != null)
+                Interlocked.Exchange(ref _waiter, null)?.TrySetResult(true);
+        }
+
+        // of a handshake awaiting a datagram: its task, completed of the next queued; null of none waiting, as after the
+        // handshake, so a datagram costs nothing of it then
+        private TaskCompletionSource<bool> _waiter;
+
+        /// <summary>Of a handshake of no thread of its own (DoHandshakeAsync): completes as a datagram is queued, or after the wait.</summary>
+        public Task<bool> WaitForDatagramAsync(int waitMillis)
+        {
+            if (_closed || _received.Count > 0)
+                return Task.FromResult(!_closed);
+            // its continuation of the pool's, not of the agent's thread that queued the datagram
+            var waiter = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Volatile.Write(ref _waiter, waiter);
+            // of one queued between the look and the waiter set
+            if (_received.Count > 0 || _closed)
+                waiter.TrySetResult(!_closed);
+            return WaitAsync(waiter, waitMillis);
+        }
+
+        private async Task<bool> WaitAsync(TaskCompletionSource<bool> waiter, int waitMillis)
+        {
+            using var timeout = new CancellationTokenSource(waitMillis);
+            using (timeout.Token.Register(() => waiter.TrySetResult(false)))
+                return await waiter.Task.ConfigureAwait(false);
         }
 
         public int GetReceiveLimit() => MaxReceived;
@@ -121,6 +150,7 @@ namespace SharpWebRTC
         {
             _closed = true;
             _received.CompleteAdding();
+            Interlocked.Exchange(ref _waiter, null)?.TrySetResult(false);
         }
     }
 }
