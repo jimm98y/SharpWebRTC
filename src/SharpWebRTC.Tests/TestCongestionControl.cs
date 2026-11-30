@@ -159,14 +159,18 @@ namespace SharpWebRTC.Tests
         [TestMethod]
         public void OfASourceOfItsOwnRateNoSlowerThanItComes()
         {
-            // of an estimate of 50 kb/s and video of 1 Mb/s: of the floor, a queue of a few packets; of none, of dozens
+            // of an estimate of 50 kb/s and video of 1 Mb/s: of the floor, a queue of a few packets; of none, of dozens. Each
+            //  packet of its time of a clock, not of a sleep after each: of the timer's 15.6 ms of Windows (of no process asking
+            //  it finer) a sleep of 10 ms is of 16, the video of 625 kb/s, and the queue of none of some 23 packets
             int Queued(double sourceFactor)
             {
                 using var pacer = new Pacer((buffer, length) => true, (sequence, length) => { }, 50_000, sourceFactor);
+                var clock = Stopwatch.StartNew();
                 for (int i = 0; i < 100; i++)
                 {
+                    while (clock.ElapsedMilliseconds < i * 10)
+                        Thread.Sleep(1);
                     pacer.Send(pacer.Rent(1250), 1250, i);
-                    Thread.Sleep(10);
                 }
                 return pacer.Queued;
             }
@@ -320,18 +324,24 @@ namespace SharpWebRTC.Tests
                     Thread.Sleep(2);
                 }
             }
-            // of a thread of its own, warmed up first: of what the first packets make once, nothing after
-            long bytes = -1;
+            // of a thread of its own, warmed up first: of what the first packets make once, nothing after. Of a round now and
+            //  then some 40-56 bytes are counted of the thread of no allocation of ours - none traced of it, every allocation
+            //  traced, nor of a GC - so of up to 5 rounds, one of none: an allocation of each packet, or of each few, is of
+            //  every round
+            var rounds = new List<long>();
             var thread = new Thread(() =>
             {
                 Frames(200);
-                long before = GC.GetAllocatedBytesForCurrentThread();
-                Frames(300);
-                bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+                for (int round = 0; round < 5 && (rounds.Count == 0 || rounds[rounds.Count - 1] != 0); round++)
+                {
+                    long before = GC.GetAllocatedBytesForCurrentThread();
+                    Frames(300);
+                    rounds.Add(GC.GetAllocatedBytesForCurrentThread() - before);
+                }
             });
             thread.Start();
             thread.Join();
-            Assert.AreEqual(0, bytes, $"{bytes} bytes of 3000 packets");
+            Assert.AreEqual(0, rounds[rounds.Count - 1], $"bytes of each 3000 packets: {string.Join(", ", rounds)}");
         }
 
         [TestMethod]
