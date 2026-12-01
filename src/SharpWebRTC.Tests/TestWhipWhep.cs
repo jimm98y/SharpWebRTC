@@ -96,6 +96,9 @@ namespace SharpWebRTC.Tests
             private readonly IHttpSignalingHandler _handler;
             public readonly List<HttpRequestMessage> Requests = new List<HttpRequestMessage>();
 
+            /// <summary>Whether its 201 leaves out the Location, as go2rtc's WHEP does.</summary>
+            public bool NoLocation { get; set; }
+
             public Server(HttpSignalingEndpoint endpoint, IHttpSignalingHandler handler)
             {
                 _endpoint = endpoint;
@@ -124,6 +127,8 @@ namespace SharpWebRTC.Tests
                 }
                 foreach (var header in result.Headers)
                 {
+                    if (NoLocation && header.Key == "Location")
+                        continue;
                     if (!response.Headers.TryAddWithoutValidation(header.Key, header.Value))
                         (response.Content ??= new ByteArrayContent(new byte[0])).Headers.TryAddWithoutValidation(header.Key, header.Value);
                 }
@@ -279,6 +284,27 @@ namespace SharpWebRTC.Tests
                 + "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:1\r\na=ice-ufrag:new\r\na=ice-pwd:newpassword\r\na=rtpmap:96 VP8/90000\r\na=candidate:2 1 udp 2 198.51.100.2 2 typ host\r\n",
                 restart.ApplyTo(offer));
             Assert.ThrowsExactly<FormatException>(() => TrickleIceFragment.Parse(new string('a', TrickleIceFragment.MaxLength + 1)));
+        }
+
+        [TestMethod]
+        public async Task PlaysOfAServerOfNoLocation()
+        {
+            // go2rtc's WHEP answers 201 of no Location: the answer plays, of a session that can be neither trickled to nor ended
+            var sessions = new Sessions();
+            using var http = new HttpClient(new Server(new WhepEndpoint(), sessions) { NoLocation = true });
+            using var client = new WhepClient(new Uri("http://localhost/whep/cam"), http);
+            using var viewer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(IceRole.Controlling) });
+            viewer.AddTrack("video", MediaDirection.RecvOnly, H264(102, "42e01f"));
+
+            await client.ConnectAsync(viewer);
+            Assert.IsNull(client.SessionUrl);
+            var sender = sessions.Connections["1"];
+            await Until(() => viewer.State == PeerConnectionState.Connected && sender.State == PeerConnectionState.Connected, "both to connect");
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => client.TrickleAsync(new TrickleIceFragment()));
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => client.RestartIceAsync(viewer));
+            // nothing to DELETE
+            await client.DisconnectAsync();
+            sender.Close();
         }
 
         [TestMethod]

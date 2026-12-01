@@ -62,7 +62,11 @@ namespace SharpWHIP
         /// </summary>
         public AuthenticationHeaderValue Authorization { get; set; }
 
-        /// <summary>The session's URL, of the response to the offer; null before it, and after <see cref="DisconnectAsync"/>.</summary>
+        /// <summary>
+        /// The session's URL, of the response to the offer; null before it, and after <see cref="DisconnectAsync"/>. Null too
+        /// of a server whose 201 has no Location, as go2rtc's: its answer is taken, but its session can be neither trickled to,
+        /// restarted nor ended.
+        /// </summary>
         public Uri SessionUrl { get; private set; }
 
         /// <summary>The ETag of the response to the offer, sent as If-Match of each PATCH; null of none.</summary>
@@ -88,8 +92,9 @@ namespace SharpWHIP
                 string body = await ReadAsync(response).ConfigureAwait(false);
                 if ((int)response.StatusCode != 201 && (int)response.StatusCode != 200)
                     throw Error(response, body);
-                var location = response.Headers.Location ?? throw new HttpSignalingException((int)response.StatusCode, "The response to the offer has no Location.");
-                SessionUrl = location.IsAbsoluteUri ? location : new Uri(response.RequestMessage?.RequestUri ?? Endpoint, location);
+                // RFC 9725 4.2 has a Location of every session; of a server that gives none, its answer still plays
+                var location = response.Headers.Location;
+                SessionUrl = location == null ? null : location.IsAbsoluteUri ? location : new Uri(response.RequestMessage?.RequestUri ?? Endpoint, location);
                 ETag = response.Headers.ETag?.ToString();
                 StunServers.Clear();
                 TurnServers.Clear();
