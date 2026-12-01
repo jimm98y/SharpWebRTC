@@ -21,6 +21,8 @@ SharpWHIP.HttpSignalingEndpoint.HandleAsync(SharpWHIP.HttpSignalingRequest reque
 SharpWHIP.HttpSignalingEndpoint.HttpSignalingEndpoint() -> void
 SharpWHIP.HttpSignalingEndpoint.StunServers.get -> System.Collections.Generic.List<string>
 SharpWHIP.HttpSignalingEndpoint.TurnServers.get -> System.Collections.Generic.List<SharpICE.IceTurnServer>
+SharpWHIP.HttpSignalingEndpoint.TurnServersOf.get -> System.Func<System.Collections.Generic.IEnumerable<SharpICE.IceTurnServer>>
+SharpWHIP.HttpSignalingEndpoint.TurnServersOf.set -> void
 SharpWHIP.HttpSignalingException
 SharpWHIP.HttpSignalingException.HttpSignalingException(int statusCode, string message, System.TimeSpan? retryAfter = null) -> void
 SharpWHIP.HttpSignalingException.RetryAfter.get -> System.TimeSpan?

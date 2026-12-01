@@ -96,6 +96,9 @@ namespace SharpWebRTC.Tests
             private readonly IHttpSignalingHandler _handler;
             public readonly List<HttpRequestMessage> Requests = new List<HttpRequestMessage>();
 
+            /// <summary>Whether its 201 leaves out the Location, as go2rtc's WHEP does.</summary>
+            public bool NoLocation { get; set; }
+
             public Server(HttpSignalingEndpoint endpoint, IHttpSignalingHandler handler)
             {
                 _endpoint = endpoint;
@@ -124,6 +127,8 @@ namespace SharpWebRTC.Tests
                 }
                 foreach (var header in result.Headers)
                 {
+                    if (NoLocation && header.Key == "Location")
+                        continue;
                     if (!response.Headers.TryAddWithoutValidation(header.Key, header.Value))
                         (response.Content ??= new ByteArrayContent(new byte[0])).Headers.TryAddWithoutValidation(header.Key, header.Value);
                 }
@@ -242,6 +247,44 @@ namespace SharpWebRTC.Tests
         }
 
         [TestMethod]
+        public async Task TellsOfIceServersOfCredentialsOfEachResponse()
+        {
+            var sessions = new Sessions();
+            int made = 0;
+            var whep = new WhepEndpoint
+            {
+                TurnServersOf = () => new[] { new IceTurnServer { Uri = "turn:gateway.example:3478?transport=udp", Username = "u" + ++made, Password = "p" + made } },
+            };
+            whep.StunServers.Add("stun:stun.example.com:3478");
+            using var receiving = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(IceRole.Controlling) });
+            receiving.AddTrack("video", MediaDirection.RecvOnly, H264(102, "42e01f"));
+            string offer = await receiving.CreateOfferAsync();
+
+            List<IceTurnServer> TurnServersOf(HttpSignalingResponse response)
+            {
+                var turn = new List<IceTurnServer>();
+                var stun = new List<string>();
+                IceServerLinks.Parse(response.Headers.Where(h => h.Key == "Link").Select(h => h.Value), stun, turn);
+                CollectionAssert.AreEqual(new[] { "stun:stun.example.com:3478" }, stun);
+                return turn;
+            }
+
+            // of the endpoint's OPTIONS, before an offer is made: of credentials of their own
+            var options = await whep.HandleAsync(new HttpSignalingRequest { Method = "OPTIONS", Resource = "cam" }, sessions);
+            Assert.AreEqual("u1", TurnServersOf(options).Single().Username);
+            Assert.AreEqual("p1", TurnServersOf(options).Single().Password);
+            // of a session's, none: it is of the endpoint's
+            var ofSession = await whep.HandleAsync(new HttpSignalingRequest { Method = "OPTIONS", Session = "1" }, sessions);
+            Assert.IsFalse(ofSession.Headers.Any(h => h.Key == "Link"));
+
+            // of the 201, new ones
+            var created = await whep.HandleAsync(new HttpSignalingRequest { Method = "POST", ContentType = "application/sdp", Body = offer, Resource = "cam" }, sessions);
+            Assert.AreEqual(201, created.StatusCode);
+            Assert.AreEqual("u2", TurnServersOf(created).Single().Username);
+            Assert.AreEqual(2, made);
+        }
+
+        [TestMethod]
         public void ParsesAndWritesFragmentsOfTrickleIce()
         {
             string browser = "a=ice-ufrag:EsAw\r\na=ice-pwd:P2uYro0UCOQ4zxjKXaWCBui1\r\na=group:BUNDLE 0 1\r\n"
@@ -279,6 +322,27 @@ namespace SharpWebRTC.Tests
                 + "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:1\r\na=ice-ufrag:new\r\na=ice-pwd:newpassword\r\na=rtpmap:96 VP8/90000\r\na=candidate:2 1 udp 2 198.51.100.2 2 typ host\r\n",
                 restart.ApplyTo(offer));
             Assert.ThrowsExactly<FormatException>(() => TrickleIceFragment.Parse(new string('a', TrickleIceFragment.MaxLength + 1)));
+        }
+
+        [TestMethod]
+        public async Task PlaysOfAServerOfNoLocation()
+        {
+            // go2rtc's WHEP answers 201 of no Location: the answer plays, of a session that can be neither trickled to nor ended
+            var sessions = new Sessions();
+            using var http = new HttpClient(new Server(new WhepEndpoint(), sessions) { NoLocation = true });
+            using var client = new WhepClient(new Uri("http://localhost/whep/cam"), http);
+            using var viewer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(IceRole.Controlling) });
+            viewer.AddTrack("video", MediaDirection.RecvOnly, H264(102, "42e01f"));
+
+            await client.ConnectAsync(viewer);
+            Assert.IsNull(client.SessionUrl);
+            var sender = sessions.Connections["1"];
+            await Until(() => viewer.State == PeerConnectionState.Connected && sender.State == PeerConnectionState.Connected, "both to connect");
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => client.TrickleAsync(new TrickleIceFragment()));
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => client.RestartIceAsync(viewer));
+            // nothing to DELETE
+            await client.DisconnectAsync();
+            sender.Close();
         }
 
         [TestMethod]

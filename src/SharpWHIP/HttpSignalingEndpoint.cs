@@ -45,6 +45,21 @@ namespace SharpWHIP
         public List<IceTurnServer> TurnServers { get; } = new List<IceTurnServer>();
 
         /// <summary>
+        /// Of each response that tells of ICE servers, TURN servers of credentials made for it - of a TURN server of short-lived
+        /// ones (<c>SharpTURN.TurnRestCredentials</c>) - told of after <see cref="TurnServers"/>; of null, none.
+        /// </summary>
+        public Func<IEnumerable<IceTurnServer>> TurnServersOf { get; set; }
+
+        // the Link headers of the ICE servers: of a 201, and of the endpoint's OPTIONS, that a client knows them before it
+        //  gathers its candidates of the offer it is to send
+        private void AddIceServerLinks(HttpSignalingResponse response)
+        {
+            var turnServers = TurnServersOf != null ? TurnServers.Concat(TurnServersOf() ?? Enumerable.Empty<IceTurnServer>()) : TurnServers;
+            foreach (string link in IceServerLinks.Format(StunServers, turnServers))
+                response.Headers.Add(new KeyValuePair<string, string>("Link", link));
+        }
+
+        /// <summary>
         /// Of an offer, why it is not one this endpoint takes - of WHIP, one that sends nothing; of WHEP, one that receives
         /// nothing - or null of one it takes.
         /// </summary>
@@ -64,7 +79,10 @@ namespace SharpWHIP
                 switch (method)
                 {
                     case "OPTIONS":
-                        return Options(ofSession);
+                        var options = Options(ofSession);
+                        if (!ofSession)
+                            AddIceServerLinks(options);
+                        return options;
                     case "POST" when !ofSession:
                         return await PostAsync(request, handler, cancellationToken).ConfigureAwait(false);
                     case "PATCH" when ofSession:
@@ -130,8 +148,7 @@ namespace SharpWHIP
             string ufrag = IceUfrag(session.Answer);
             if (ufrag != null)
                 response.Headers.Add(new KeyValuePair<string, string>("ETag", ETagOf(ufrag)));
-            foreach (string link in IceServerLinks.Format(StunServers, TurnServers))
-                response.Headers.Add(new KeyValuePair<string, string>("Link", link));
+            AddIceServerLinks(response);
             return response;
         }
 
