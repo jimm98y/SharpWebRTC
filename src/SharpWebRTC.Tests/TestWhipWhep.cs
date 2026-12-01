@@ -247,6 +247,44 @@ namespace SharpWebRTC.Tests
         }
 
         [TestMethod]
+        public async Task TellsOfIceServersOfCredentialsOfEachResponse()
+        {
+            var sessions = new Sessions();
+            int made = 0;
+            var whep = new WhepEndpoint
+            {
+                TurnServersOf = () => new[] { new IceTurnServer { Uri = "turn:gateway.example:3478?transport=udp", Username = "u" + ++made, Password = "p" + made } },
+            };
+            whep.StunServers.Add("stun:stun.example.com:3478");
+            using var receiving = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(IceRole.Controlling) });
+            receiving.AddTrack("video", MediaDirection.RecvOnly, H264(102, "42e01f"));
+            string offer = await receiving.CreateOfferAsync();
+
+            List<IceTurnServer> TurnServersOf(HttpSignalingResponse response)
+            {
+                var turn = new List<IceTurnServer>();
+                var stun = new List<string>();
+                IceServerLinks.Parse(response.Headers.Where(h => h.Key == "Link").Select(h => h.Value), stun, turn);
+                CollectionAssert.AreEqual(new[] { "stun:stun.example.com:3478" }, stun);
+                return turn;
+            }
+
+            // of the endpoint's OPTIONS, before an offer is made: of credentials of their own
+            var options = await whep.HandleAsync(new HttpSignalingRequest { Method = "OPTIONS", Resource = "cam" }, sessions);
+            Assert.AreEqual("u1", TurnServersOf(options).Single().Username);
+            Assert.AreEqual("p1", TurnServersOf(options).Single().Password);
+            // of a session's, none: it is of the endpoint's
+            var ofSession = await whep.HandleAsync(new HttpSignalingRequest { Method = "OPTIONS", Session = "1" }, sessions);
+            Assert.IsFalse(ofSession.Headers.Any(h => h.Key == "Link"));
+
+            // of the 201, new ones
+            var created = await whep.HandleAsync(new HttpSignalingRequest { Method = "POST", ContentType = "application/sdp", Body = offer, Resource = "cam" }, sessions);
+            Assert.AreEqual(201, created.StatusCode);
+            Assert.AreEqual("u2", TurnServersOf(created).Single().Username);
+            Assert.AreEqual(2, made);
+        }
+
+        [TestMethod]
         public void ParsesAndWritesFragmentsOfTrickleIce()
         {
             string browser = "a=ice-ufrag:EsAw\r\na=ice-pwd:P2uYro0UCOQ4zxjKXaWCBui1\r\na=group:BUNDLE 0 1\r\n"
