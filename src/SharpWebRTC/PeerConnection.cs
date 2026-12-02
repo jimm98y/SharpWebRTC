@@ -2229,7 +2229,7 @@ namespace SharpWebRTC
             if (_options.ReorderDelay > TimeSpan.Zero)
                 _reorderTimer = new Timer(_ => TickReorders(), null, 10, 10);
             if (_options.Pacing)
-                _pacer = new Pacer((packet, length) => _agent.Send(packet, 0, length), (sequence, length) =>
+                _pacer = new Pacer((packet, length) => _agent.SendInPlace(packet, SendRoom, length), (sequence, length) =>
                 {
                     if (sequence >= 0)
                         _estimator.Sent((ushort)sequence, length, TransportFeedback.NowMicroseconds());
@@ -2958,8 +2958,8 @@ namespace SharpWebRTC
                 if (isProtected)
                 {
                     // as it went
-                    packet = ArrayPool<byte>.Shared.Rent(length);
-                    Buffer.BlockCopy(kept, 0, packet, 0, length);
+                    packet = ArrayPool<byte>.Shared.Rent(SendRoom + length + IceAgent.SendTail);
+                    Buffer.BlockCopy(kept, 0, packet, SendRoom, length);
                 }
                 else
                 {
@@ -2982,8 +2982,8 @@ namespace SharpWebRTC
                     // the payload as it went: of the packet kept, or of one many connections keep
                     ReadOnlySpan<byte> original = shared.IsEmpty ? kept.AsSpan(at, length - at) : shared.Span;
                     int rtxLength = headerLength + 2 + original.Length;
-                    packet = ArrayPool<byte>.Shared.Rent(srtp.CalculateRequiredSrtpPayloadLength(rtxLength));
-                    var header = packet.AsSpan(0, headerLength);
+                    packet = ArrayPool<byte>.Shared.Rent(SendRoom + srtp.CalculateRequiredSrtpPayloadLength(rtxLength) + IceAgent.SendTail);
+                    var header = packet.AsSpan(SendRoom, headerLength);
                     header[0] = (byte)(extensions.Length != 0 ? 0x90 : 0x80);
                     header[1] = (byte)((kept[1] & 0x80) | rtxPayloadType);
                     BinaryPrimitives.WriteUInt16BigEndian(header.Slice(2), sender.NextRtxSequence);
@@ -2992,9 +2992,9 @@ namespace SharpWebRTC
                     transportSequence = extensions.TransportSequenceId != 0 ? NextTransportSequence() : -1;
                     if (extensions.Length != 0)
                         extensions.Write(header.Slice(RtpHeaderLength), (ushort)Math.Max(0, transportSequence));
-                    BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(headerLength), sequence);
-                    original.CopyTo(packet.AsSpan(headerLength + 2));
-                    if (srtp.ProtectRtp(packet, rtxLength, out length) != 0)
+                    BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(SendRoom + headerLength), sequence);
+                    original.CopyTo(packet.AsSpan(SendRoom + headerLength + 2));
+                    if (ProtectRtpInRoom(srtp, packet, rtxLength, out length) != 0)
                     {
                         ArrayPool<byte>.Shared.Return(packet);
                         return 0;
@@ -3006,7 +3006,7 @@ namespace SharpWebRTC
             }
             try
             {
-                _agent.Send(packet, 0, length);
+                _agent.SendInPlace(packet, SendRoom, length);
                 if (probe)
                     Interlocked.Increment(ref _probesSent);
                 else
@@ -3142,6 +3142,27 @@ namespace SharpWebRTC
 
         private const int RtpHeaderLength = 12;
 
+        // the bytes before each packet of SRTP and SRTCP sent: of a relay of a TURN server of the process, its header written
+        //  there and the packet sent where it is (IceAgent.SendInPlace), of no copy of it. Of .NET 8 and later, SRTP protects
+        //  a packet where it is, of spans; before, SharpSRTP's arrays are of their start, of no room - the relay's of a copy
+#if NET8_0_OR_GREATER
+        private const int SendRoom = IceAgent.SendRoom;
+
+        private static int ProtectRtpInRoom(ISrtpContext srtp, byte[] buffer, int length, out int protectedLength)
+            => srtp.ProtectRtp(new ReadOnlySpan<byte>(buffer, SendRoom, length), buffer.AsSpan(SendRoom), out protectedLength);
+
+        private static int ProtectRtcpInRoom(ISrtpContext srtp, byte[] buffer, int length, out int protectedLength)
+            => srtp.ProtectRtcp(new ReadOnlySpan<byte>(buffer, SendRoom, length), buffer.AsSpan(SendRoom), out protectedLength);
+#else
+        private const int SendRoom = 0;
+
+        private static int ProtectRtpInRoom(ISrtpContext srtp, byte[] buffer, int length, out int protectedLength)
+            => srtp.ProtectRtp(buffer, length, out protectedLength);
+
+        private static int ProtectRtcpInRoom(ISrtpContext srtp, byte[] buffer, int length, out int protectedLength)
+            => srtp.ProtectRtcp(buffer, length, out protectedLength);
+#endif
+
         /// <summary>
         /// Sends a payload of a track: of an RTP header of its source, of its next sequence number, the timestamp, marker and
         /// payload type given - one of the formats the answer took - protected by SRTP into a buffer of a pool. False of none
@@ -3191,7 +3212,7 @@ namespace SharpWebRTC
             int headerLength = RtpHeaderLength + extensions.Length;
             int length = headerLength + payload.Length;
             var pacer = _pacer;
-            int size = srtp.CalculateRequiredSrtpPayloadLength(length);
+            int size = SendRoom + srtp.CalculateRequiredSrtpPayloadLength(length) + IceAgent.SendTail;
             byte[] buffer = pacer != null ? pacer.Rent(size) : ArrayPool<byte>.Shared.Rent(size);
             bool paced = false;
             try
@@ -3200,7 +3221,7 @@ namespace SharpWebRTC
                 lock (sender)
                 {
                     ushort sequence = sender.NextSequence;
-                    var header = buffer.AsSpan(0, headerLength);
+                    var header = buffer.AsSpan(SendRoom, headerLength);
                     header[0] = (byte)(extensions.Length != 0 ? 0x90 : 0x80);
                     header[1] = (byte)((marker ? 0x80 : 0) | (payloadType & 0x7F));
                     BinaryPrimitives.WriteUInt16BigEndian(header.Slice(2), sequence);
@@ -3209,20 +3230,20 @@ namespace SharpWebRTC
                     int transportSequence = extensions.TransportSequenceId != 0 ? NextTransportSequence() : -1;
                     if (extensions.Length != 0)
                         extensions.Write(header.Slice(RtpHeaderLength), (ushort)Math.Max(0, transportSequence));
-                    payload.CopyTo(buffer.AsSpan(headerLength));
+                    payload.CopyTo(buffer.AsSpan(SendRoom + headerLength));
                     // of RTX negotiated of its format, its payload kept to be sent again of RTX - of one copy of the senders of the
                     //  thread that send the same; else as SRTP protects it
                     bool rtx = track.RtxOf(payloadType) >= 0;
                     if (rtx)
                         sender.Remember(sequence, header[1], timestamp, payload);
-                    if (srtp.ProtectRtp(buffer, length, out int protectedLength) != 0)
+                    if (ProtectRtpInRoom(srtp, buffer, length, out int protectedLength) != 0)
                         return false;
                     sender.NextSequence = unchecked((ushort)(sequence + 1));
                     sender.Sent(timestamp, payload.Length, format.ClockRate);
                     // of no NACK negotiated of its format - of audio, as a rule: Opus has its FEC - none can ask for it again, so it
                     //  is not kept: of each viewer of a server, a history of seconds of audio for nothing
                     if (!rtx && format.Feedback.Contains("nack"))
-                        sender.Remember(sequence, buffer, protectedLength);
+                        sender.Remember(sequence, buffer, protectedLength, true, SendRoom);
                     if (DropOutgoing?.Invoke(sequence) == true)
                         return true;
                     // of video of the transport-wide sequence number, paced: the buffer the pacer's from now; of a source of a
@@ -3239,7 +3260,7 @@ namespace SharpWebRTC
                         paced = true;
                         return pacer.SendFirst(buffer, protectedLength, transportSequence);
                     }
-                    bool sent = _agent.Send(buffer, 0, protectedLength);
+                    bool sent = _agent.SendInPlace(buffer, SendRoom, protectedLength);
                     if (transportSequence >= 0)
                         _estimator.Sent((ushort)transportSequence, protectedLength, TransportFeedback.NowMicroseconds());
                     return sent;
@@ -3277,13 +3298,13 @@ namespace SharpWebRTC
             var srtp = _srtp;
             if (srtp == null || _closed)
                 return false;
-            byte[] buffer = ArrayPool<byte>.Shared.Rent(srtp.CalculateRequiredSrtcpPayloadLength(packet.Length));
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(SendRoom + srtp.CalculateRequiredSrtcpPayloadLength(packet.Length) + IceAgent.SendTail);
             try
             {
-                packet.CopyTo(buffer);
-                if (srtp.ProtectRtcp(buffer, packet.Length, out int length) != 0)
+                packet.CopyTo(buffer.AsSpan(SendRoom));
+                if (ProtectRtcpInRoom(srtp, buffer, packet.Length, out int length) != 0)
                     return false;
-                return _agent.Send(buffer, 0, length);
+                return _agent.SendInPlace(buffer, SendRoom, length);
             }
             finally
             {
