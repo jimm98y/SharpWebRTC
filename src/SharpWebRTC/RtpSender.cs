@@ -145,7 +145,7 @@ namespace SharpWebRTC
         /// A packet as it went: kept in the slot of its sequence number, of a buffer each slot keeps; as SRTP protected it, or
         /// as it was before, to be sent again of RTX.
         /// </summary>
-        public void Remember(ushort sequence, byte[] packet, int length, bool isProtected = true)
+        public void Remember(ushort sequence, byte[] packet, int length, bool isProtected = true, int offset = 0)
         {
             if (_history.Length == 0)
                 return;
@@ -159,7 +159,7 @@ namespace SharpWebRTC
                     _freeLow = _freeCount;
                 _history[slot] = kept;
             }
-            Buffer.BlockCopy(packet, 0, kept, 0, length);
+            Buffer.BlockCopy(packet, offset, kept, 0, length);
             _lengths[slot] = length;
             _protected[slot] = isProtected;
             if (_shared != null)
