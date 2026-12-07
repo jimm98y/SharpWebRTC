@@ -14,7 +14,7 @@ namespace Samples
         private async void Start()
         {
             var player = new VideoReceiver();
-            new Mp4Video().AccessUnit += (au, length, timestamp) => player.Decode(au, length, false, timestamp);
+            new Mp4Video().AccessUnit += (au, length, timestamp) => player.Decode(au, length, "H264", timestamp);
             var motion = await Call(Motion, 30);
             var detail = await Call(Detail, 5);
             long frames = 0;

@@ -17,7 +17,7 @@ namespace Samples
             bool decrypt = true;
             Decrypt.Click += (s, a) => decrypt = Decrypt.IsChecked == true;
             video.Encoder.Transform = (au, length) => Xor(au, length, key);
-            video.Encoder.Encoded += (au, length, timestamp) => middlebox.Decode(au.AsSpan(0, length).ToArray(), length, false, timestamp);
+            video.Encoder.Encoded += (au, length, timestamp) => middlebox.Decode(au.AsSpan(0, length).ToArray(), length, "H264", timestamp);
             received.Transform = (au, length) => { if (decrypt) Xor(au, length, key); };
             (Received.DataContext, Middlebox.DataContext) = (received, middlebox);
             await Peers.Negotiate(pc1, pc2);

@@ -7,6 +7,8 @@
             <ComboBox x:Name="Codec" SelectedIndex="0">
                 <ComboBoxItem>H264</ComboBoxItem>
                 <ComboBoxItem>H265</ComboBoxItem>
+                <ComboBoxItem>AV1</ComboBoxItem>
+                <ComboBoxItem>VP9</ComboBoxItem>
             </ComboBox>
             <Button Content="Call" Click="Call" />
             <TextBlock x:Name="Negotiated" VerticalAlignment="Center" Margin="8,0" />

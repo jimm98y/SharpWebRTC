@@ -46,7 +46,7 @@ namespace Samples
                     Show(bgra, width * 4, width, height);
                 };
                 var video = new Mp4Video();
-                video.AccessUnit += (au, length, timestamp) => player.Decode(au, length, false, timestamp);
+                video.AccessUnit += (au, length, timestamp) => player.Decode(au, length, "H264", timestamp);
                 _stop.Token.Register(video.Dispose);
                 return;
             }
@@ -82,8 +82,8 @@ namespace Samples
     }
 
     /// <summary>
-    /// Frames, BGRA top-down, encoded of H.264 or H.265: the encoder made anew of a new size, a new bitrate, or a key frame
-    /// asked for.
+    /// Frames, BGRA top-down, encoded of H.264, H.265, AV1 or VP9: the encoder made anew of a new size, a new bitrate, or a
+    /// key frame asked for.
     /// </summary>
     public sealed class VideoEncoder : IDisposable
     {
@@ -93,6 +93,7 @@ namespace Samples
         private byte[] _nv12, _au, _cropped;
         private int _width, _height;
         private VideoCodec _codec;
+        private VideoCodec? _failed;
         private volatile bool _restart;
         private uint _bitrate = 1_500_000;
 
@@ -105,19 +106,36 @@ namespace Samples
         /// <summary>Temporal layers, of scalable video coding: 0 or 1 for none.</summary>
         public uint TemporalLayers { get; set; }
 
-        /// <summary>Of each access unit encoded, Annex B, before <see cref="Encoded"/>: changed in place, of its length.</summary>
+        /// <summary>Of each access unit encoded - Annex B of H.264 or H.265 - before <see cref="Encoded"/>: changed in place, of its length.</summary>
         public Action<byte[], int> Transform { get; set; }
 
-        /// <summary>Of each access unit encoded, Annex B, of its length and its timestamp of 90 kHz.</summary>
+        /// <summary>Of each access unit encoded - Annex B of H.264 or H.265, a temporal unit of AV1, a frame of VP9 - of its length and its timestamp of 90 kHz.</summary>
         public event Action<byte[], int, uint> Encoded;
+
+        /// <summary>Of a codec of no encoder here - AV1 or VP9 of no GPU or extension of them - its error, once; no frames sent of it.</summary>
+        public event Action<Exception> Failed;
 
         /// <summary>The next frame a key frame.</summary>
         public void RequestKeyFrame() => _restart = true;
 
         public void Encode(byte[] bgra, int width, int height)
         {
+            if (Codec == _failed)
+                return;
             if (_encoder == null || _restart || width != _width || height != _height || Codec != _codec)
-                Create(width, height);
+            {
+                try
+                {
+                    Create(width, height);
+                }
+                catch (NotSupportedException e)
+                {
+                    Dispose();
+                    _failed = Codec;
+                    Failed?.Invoke(e);
+                    return;
+                }
+            }
             long ticks = _clock.Elapsed.Ticks;
             int encoded = (int)_encoder.Width * (int)_encoder.Height * 4;
             if (_cropped != null)
@@ -160,12 +178,11 @@ namespace Samples
         }
     }
 
-    /// <summary>Frames, BGRA top-down, encoded of the track's codec - H.264 or H.265 - and sent on it.</summary>
+    /// <summary>Frames, BGRA top-down, encoded of the track's codec - H.264, H.265, AV1 or VP9 - and sent on it.</summary>
     public sealed class VideoSender
     {
         private readonly MediaTrack _track;
-        private H26xPacketizer _packetizer;
-        private bool _h265;
+        private VideoPacketizer _packetizer;
 
         public VideoSender(PeerConnection pc, MediaTrack track)
         {
@@ -173,10 +190,9 @@ namespace Samples
             pc.KeyFrameRequested += (s, t) => { if (t == track) Encoder.RequestKeyFrame(); };
             Encoder.Encoded += (au, length, timestamp) =>
             {
-                var format = track.Formats.First(f => f.Name == "H264" || f.Name == "H265");
-                bool h265 = format.Name == "H265";
-                if (_packetizer == null || h265 != _h265)
-                    (_packetizer, _h265) = (new H26xPacketizer(pc, track, h265), h265);
+                var format = track.Formats.First(f => VideoCodecs.IsSupported(f.Name));
+                if (_packetizer == null || format.Name != _packetizer.Codec)
+                    _packetizer = new VideoPacketizer(pc, track, format.Name);
                 _packetizer.Send(au.AsSpan(0, length), timestamp, format.PayloadType);
             };
         }
@@ -185,23 +201,23 @@ namespace Samples
 
         public void Send(byte[] bgra, int width, int height)
         {
-            var format = _track.Formats.FirstOrDefault(f => f.Name == "H264" || f.Name == "H265");
+            var format = _track.Formats.FirstOrDefault(f => VideoCodecs.IsSupported(f.Name));
             if (format == null || !_track.IsSending)
                 return;
-            Encoder.Codec = format.Name == "H265" ? VideoCodec.H265 : VideoCodec.H264;
+            Encoder.Codec = VideoCodecs.Of(format.Name);
             Encoder.Encode(bgra, width, height);
         }
     }
 
-    /// <summary>A track's video received, of H.264 or H.265, decoded: its frames shown of <see cref="FrameProducer.Source"/>.</summary>
+    /// <summary>A track's video received, of H.264, H.265, AV1 or VP9, decoded: its frames shown of <see cref="FrameProducer.Source"/>.</summary>
     public sealed class VideoReceiver : FrameProducer, IDisposable
     {
         private readonly PeerConnection _pc;
         private readonly MediaTrack _track;
-        private H26xDepacketizer _depacketizer;
+        private VideoDepacketizer _depacketizer;
         private IMediaVideoTransform _decoder, _converter;
         private byte[] _nv12, _bgra;
-        private bool _h265;
+        private string _codec;
         private uint _width, _height;
 
         /// <summary>Of the track given, or of each video received where it is null; of no peer connection, of <see cref="Decode"/> alone.</summary>
@@ -213,13 +229,13 @@ namespace Samples
                 pc.RtpPacketReceived += OnRtp;
         }
 
-        /// <summary>Of each access unit received, Annex B, before it is decoded: changed in place, of its length.</summary>
+        /// <summary>Of each access unit received - Annex B of H.264 or H.265 - before it is decoded: changed in place, of its length.</summary>
         public Action<byte[], int> Transform { get; set; }
 
-        /// <summary>Of each access unit received, Annex B, of its length and RTP timestamp.</summary>
+        /// <summary>Of each access unit received - Annex B of H.264 or H.265, a temporal unit of AV1, a frame of VP9 - of its length and RTP timestamp.</summary>
         public event Action<byte[], int, uint> Received;
 
-        /// <summary>Of each access unit received, Annex B, whether to decode it: false drops it.</summary>
+        /// <summary>Of each access unit received, whether to decode it: false drops it.</summary>
         public Func<byte[], int, bool> Filter { get; set; }
 
         /// <summary>The frames decoded.</summary>
@@ -227,19 +243,21 @@ namespace Samples
 
         private void OnRtp(object sender, RtpPacketEventArgs e)
         {
-            if (e.Track.Kind != "video" || (_track != null && e.Track != _track) || (e.Format?.Name != "H264" && e.Format?.Name != "H265"))
+            if (e.Track.Kind != "video" || (_track != null && e.Track != _track) || !VideoCodecs.IsSupported(e.Format?.Name))
                 return;
-            bool h265 = e.Format.Name == "H265";
-            if (_depacketizer == null || h265 != _h265)
-                (_depacketizer, _h265) = (new H26xDepacketizer(h265), h265);
+            if (_depacketizer == null || e.Format.Name != _depacketizer.Codec)
+                _depacketizer = new VideoDepacketizer(e.Format.Name);
             var state = _depacketizer.Add(e);
-            // of a packet lost, or of no SPS yet to decode of, a key frame asked for
-            if (state == AccessUnitState.Lost || (state == AccessUnitState.Complete && !Decode(_depacketizer.Buffer, _depacketizer.Length, h265, e.Timestamp)))
+            // of a packet lost, or of no key frame yet to decode of, a key frame asked for
+            if (state == AccessUnitState.Lost || (state == AccessUnitState.Complete && !Decode(_depacketizer.Buffer, _depacketizer.Length, e.Format.Name, e.Timestamp)))
                 _pc.RequestKeyFrame(e.Track);
         }
 
-        /// <summary>Decodes an access unit, Annex B: false until one with an SPS has come.</summary>
-        public bool Decode(byte[] au, int length, bool h265, uint timestamp)
+        /// <summary>
+        /// Decodes an access unit of the codec of the encoding name given - H264, H265, AV1, VP9: false until one of the
+        /// picture's size has come, of an SPS, a sequence header, a key frame.
+        /// </summary>
+        public bool Decode(byte[] au, int length, string codec, uint timestamp)
         {
             Transform?.Invoke(au, length);
             Received?.Invoke(au, length, timestamp);
@@ -247,12 +265,12 @@ namespace Samples
                 return true;
             try
             {
-                if (H26x.TryGetSize(au.AsSpan(0, length), h265, out uint width, out uint height) && (width != _width || height != _height || _decoder == null))
-                    Create(h265, width, height);
+                if (VideoCodecs.TryGetSize(codec, au.AsSpan(0, length), out uint width, out uint height) && (width != _width || height != _height || codec != _codec || _decoder == null))
+                    Create(codec, width, height);
             }
             catch (Exception)
             {
-                return true; // not of an SPS that can be read: of a frame encrypted, say
+                return true; // not of a size that can be read: of a frame encrypted, say
             }
             if (_decoder == null)
                 return false;
@@ -268,13 +286,12 @@ namespace Samples
             return true;
         }
 
-        private void Create(bool h265, uint width, uint height)
+        private void Create(string codec, uint width, uint height)
         {
             Dispose();
-            (_width, _height) = (width, height);
-            var codec = h265 ? VideoCodec.H265 : VideoCodec.H264;
+            (_width, _height, _codec) = (width, height, codec);
             // of the coded size, of 16 pixels each way, the picture its top left
-            _decoder = MediaCodecs.CreateVideoDecoder(codec, new VideoDecoderOptions { Width = (width + 15) & ~15u, Height = (height + 15) & ~15u, LowLatency = true });
+            _decoder = MediaCodecs.CreateVideoDecoder(VideoCodecs.Of(codec), new VideoDecoderOptions { Width = (width + 15) & ~15u, Height = (height + 15) & ~15u, LowLatency = true });
             _decoder.Initialize();
             _converter = MediaCodecs.CreateColorConverter(MediaFormats.NV12, MediaFormats.RGB32, new ColorConverterOptions { Width = _decoder.Width, Height = _decoder.Height, TopDown = true });
             _converter.Initialize();
@@ -314,6 +331,8 @@ namespace Samples
     {
         public static RtpFormat H264 => new RtpFormat { PayloadType = 102, Name = "H264", ClockRate = 90000, Parameters = "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f" };
         public static RtpFormat H265 => new RtpFormat { PayloadType = 104, Name = "H265", ClockRate = 90000 };
+        public static RtpFormat AV1 => new RtpFormat { PayloadType = 45, Name = "AV1", ClockRate = 90000 };
+        public static RtpFormat VP9 => new RtpFormat { PayloadType = 98, Name = "VP9", ClockRate = 90000, Parameters = "profile-id=0" };
         public static RtpFormat Pcmu => new RtpFormat { PayloadType = 0, Name = "PCMU", ClockRate = 8000, Channels = 1 };
         public static RtpFormat Pcma => new RtpFormat { PayloadType = 8, Name = "PCMA", ClockRate = 8000, Channels = 1 };
         public static RtpFormat TelephoneEvent => new RtpFormat { PayloadType = 101, Name = "telephone-event", ClockRate = 8000, Parameters = "0-16" };

@@ -10,7 +10,7 @@ namespace Samples
             InitializeComponent();
             var player = new VideoReceiver();
             var stream = new FrameRelay();
-            new Mp4Video().AccessUnit += (au, length, timestamp) => player.Decode(au, length, false, timestamp);
+            new Mp4Video().AccessUnit += (au, length, timestamp) => player.Decode(au, length, "H264", timestamp);
             player.Frame += stream.Push;
             (Source.DataContext, Target.DataContext) = (player, stream);
         }
