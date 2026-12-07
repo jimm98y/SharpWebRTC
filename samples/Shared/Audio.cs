@@ -147,7 +147,7 @@ namespace Samples
                 short sample = (short)(pcm[2 * i] | (pcm[2 * i + 1] << 8));
                 _payload[i] = format.Name == "PCMU" ? PcmDecoder.CompressMuLaw(sample) : PcmDecoder.CompressALaw(sample);
             }
-            _pc.SendRtp(_track, _payload, _timestamp, false, format.PayloadType);
+            _pc.SendFrame(_track, _payload, _timestamp, format.PayloadType);
             _timestamp += Pcm.FrameSamples;
         }
     }
@@ -157,15 +157,15 @@ namespace Samples
     {
         public AudioReceiver(PeerConnection pc, MediaTrack track = null, Speaker speaker = null)
         {
-            pc.RtpPacketReceived += (s, e) =>
+            pc.FrameReceived += (s, e) =>
             {
-                if (e.Track.Kind != "audio" || (track != null && e.Track != track) || (e.Format?.Name != "PCMU" && e.Format?.Name != "PCMA"))
+                if (e.Track.Kind != "audio" || (track != null && e.Track != track) || (e.Format.Name != "PCMU" && e.Format.Name != "PCMA"))
                     return;
                 bool mu = e.Format.Name == "PCMU";
-                var pcm = new byte[e.PayloadCount * 2];
-                for (int i = 0; i < e.PayloadCount; i++)
+                var pcm = new byte[e.Count * 2];
+                for (int i = 0; i < e.Count; i++)
                 {
-                    short sample = mu ? PcmDecoder.ExpandMuLaw(e.Buffer[e.PayloadOffset + i]) : PcmDecoder.ExpandALaw(e.Buffer[e.PayloadOffset + i]);
+                    short sample = mu ? PcmDecoder.ExpandMuLaw(e.Buffer[e.Offset + i]) : PcmDecoder.ExpandALaw(e.Buffer[e.Offset + i]);
                     pcm[2 * i] = (byte)sample;
                     pcm[2 * i + 1] = (byte)(sample >> 8);
                 }

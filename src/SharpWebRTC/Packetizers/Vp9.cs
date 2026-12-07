@@ -29,7 +29,7 @@ namespace SharpWebRTC
     /// frame; a key frame's first of the scalability structure, of its size. The last packet is marked. A superframe goes
     /// as it is, one frame. Of one buffer reused: sending allocates nothing.
     /// </summary>
-    public sealed class Vp9Packetizer
+    internal sealed class Vp9Packetizer : IRtpPacketizer
     {
         /// <summary>
         /// The largest payload sent by default: of a datagram of 1200 bytes, room for the RTP header, its extensions, the
@@ -37,26 +37,22 @@ namespace SharpWebRTC
         /// </summary>
         public const int DefaultMaxPayload = 1100;
 
-        private readonly PeerConnection _connection;
-        private readonly MediaTrack _track;
         private readonly int _maxPayload;
         private readonly byte[] _packet;
         private int _pictureId = new Random().Next(0x8000);
 
         /// <param name="maxPayload">The largest payload of a packet.</param>
-        public Vp9Packetizer(PeerConnection connection, MediaTrack track, int maxPayload = DefaultMaxPayload)
+        public Vp9Packetizer(int maxPayload = DefaultMaxPayload)
         {
-            _connection = connection ?? throw new ArgumentNullException(nameof(connection));
-            _track = track ?? throw new ArgumentNullException(nameof(track));
             if (maxPayload < 16)
                 throw new ArgumentOutOfRangeException(nameof(maxPayload));
             _maxPayload = maxPayload;
             _packet = new byte[maxPayload];
         }
 
-        /// <summary>Sends a frame, or a superframe, at its RTP timestamp, of the payload type given.</summary>
-        /// <returns>False where a packet of it was not sent: see <see cref="PeerConnection.SendRtp(MediaTrack, ReadOnlySpan{byte}, uint, bool, int)"/>.</returns>
-        public bool Send(ReadOnlySpan<byte> frame, uint timestamp, int payloadType)
+        /// <summary>Sends a frame, or a superframe, at its RTP timestamp.</summary>
+        /// <returns>False where the writer did not send a packet of it.</returns>
+        public bool Packetize(ReadOnlySpan<byte> frame, uint timestamp, IRtpPayloadWriter writer)
         {
             if (frame.IsEmpty)
                 return true;
@@ -87,7 +83,7 @@ namespace SharpWebRTC
                     _packet[0] |= 0x04;
                 frame.Slice(offset, size).CopyTo(_packet.AsSpan(length));
                 offset += size;
-                sent &= _connection.SendRtp(_track, _packet.AsSpan(0, length + size), timestamp, end, payloadType);
+                sent &= writer.Write(_packet.AsSpan(0, length + size), timestamp, end);
             }
             return sent;
         }
@@ -98,7 +94,7 @@ namespace SharpWebRTC
     /// their payload descriptors, from B to the marker. One of a packet lost - a gap of sequence numbers, a marker missed,
     /// a first packet of no B - is dropped whole.
     /// </summary>
-    public sealed class Vp9Depacketizer
+    internal sealed class Vp9Depacketizer : IFrameDepacketizer
     {
         private readonly AccessUnitBuffer _unit = new AccessUnitBuffer();
         private bool _begun;
@@ -108,6 +104,9 @@ namespace SharpWebRTC
 
         /// <summary>The bytes of the frame in <see cref="Buffer"/>.</summary>
         public int Length => _unit.Length;
+
+        /// <summary>The temporal units, or frames, dropped so far.</summary>
+        public int Dropped => _unit.Dropped;
 
         /// <summary>A packet received, of its payload.</summary>
         public AccessUnitState Add(RtpPacketEventArgs packet)

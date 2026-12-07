@@ -3,7 +3,7 @@ using SharpWebRTC;
 
 namespace Samples
 {
-    /// <summary>The picture size an access unit's SPS gives, of H.264 or H.265: the packets themselves are SharpWebRTC's H26xPacketizer and H26xDepacketizer.</summary>
+    /// <summary>The picture size an access unit's SPS gives, of H.264 or H.265: the frames themselves sent of PeerConnection.SendFrame, received of FrameReceived.</summary>
     public static class H26x
     {
         // the next start code at or after from: 00 00 01 or 00 00 00 01

@@ -56,9 +56,10 @@ namespace SharpWebRTC.Tests
                 ? new[] { Nal(32 << 1, 1, 24, 1), Nal(33 << 1, 1, 40, 2), Nal(34 << 1, 1, 8, 3), Nal(19 << 1, 1, 5000, 4) }
                 : new[] { Nal(0x67, 0x42, 12, 1), Nal(0x68, 0xCE, 4, 2), Nal(0x65, 0x88, 5000, 3) };
             byte[][] next = h265 ? new[] { Nal(1 << 1, 1, 300, 5) } : new[] { Nal(0x41, 0x9A, 300, 4) };
-            var packetizer = new H26xPacketizer(sender, track, format.Name);
-            Assert.IsTrue(packetizer.Send(AnnexB(key), 3000, 96));
-            Assert.IsTrue(packetizer.Send(AnnexB(next, shortCodes: true), 6000, 96));
+            var packetizer = new H26xPacketizer(format.Name);
+            var writer = new TrackWriter(sender, track, 96);
+            Assert.IsTrue(packetizer.Packetize(AnnexB(key), 3000, writer));
+            Assert.IsTrue(packetizer.Packetize(AnnexB(next, shortCodes: true), 6000, writer));
 
             int expected = 1 + (int)Math.Ceiling(key.Last().Length / (double)(H26xPacketizer.DefaultMaxPayload - (h265 ? 3 : 2))) + 1;
             while (payloads.Count < expected)
@@ -85,18 +86,16 @@ namespace SharpWebRTC.Tests
         [TestMethod]
         public void TheCodecIsH264OrH265OfAnyCase()
         {
-            using var connection = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlling) });
-            var track = connection.AddTrack("video", new RtpFormat { PayloadType = 96, Name = "H264", ClockRate = 90000 });
             foreach (var codec in new[] { "H264", "H265", "h264", "h265" })
             {
-                Assert.IsNotNull(new H26xPacketizer(connection, track, codec));
+                Assert.IsNotNull(new H26xPacketizer(codec));
                 Assert.IsNotNull(new H26xDepacketizer(codec));
             }
-            Assert.ThrowsExactly<ArgumentNullException>(() => new H26xPacketizer(connection, track, (string)null));
+            Assert.ThrowsExactly<ArgumentNullException>(() => new H26xPacketizer((string)null));
             Assert.ThrowsExactly<ArgumentNullException>(() => new H26xDepacketizer((string)null));
             foreach (var codec in new[] { "VP8", "AV1", "" })
             {
-                Assert.AreEqual("codec", Assert.ThrowsExactly<ArgumentException>(() => new H26xPacketizer(connection, track, codec)).ParamName);
+                Assert.AreEqual("codec", Assert.ThrowsExactly<ArgumentException>(() => new H26xPacketizer(codec)).ParamName);
                 Assert.AreEqual("codec", Assert.ThrowsExactly<ArgumentException>(() => new H26xDepacketizer(codec)).ParamName);
             }
         }

@@ -1,38 +1,88 @@
 using SharpMediaFoundationInterop.Codecs;
 using SharpWebRTC;
+using SharpWebRTC.SDP;
 
 namespace Samples
 {
+    /// <summary>The picture's size of an access unit that gives it - of an SPS, a sequence header, a key frame; false of one that does not.</summary>
+    public delegate bool FrameSizeReader(ReadOnlySpan<byte> au, out uint width, out uint height);
+
     /// <summary>
-    /// The codecs of video the samples send and receive - H.264, H.265, AV1, VP9 - of their encoding names, as the rtpmap
-    /// has them: the codec of the encoder and decoder, and the picture size a key frame gives.
+    /// A codec of video of the samples: its encoder and decoder, the picture size of its access units, and - of a codec
+    /// SharpWebRTC has none of, or of one of its own in place of SharpWebRTC's - its packetizer and depacketizer.
+    /// </summary>
+    public sealed class VideoCodecInfo
+    {
+        public VideoCodecInfo(VideoCodec codec, FrameSizeReader tryGetSize, Func<RtpFormat, IRtpPacketizer> packetizer = null, Func<RtpFormat, IRtpDepacketizer> depacketizer = null)
+        {
+            Codec = codec;
+            TryGetSize = tryGetSize ?? throw new ArgumentNullException(nameof(tryGetSize));
+            Packetizer = packetizer;
+            Depacketizer = depacketizer;
+        }
+
+        public VideoCodec Codec { get; }
+        public FrameSizeReader TryGetSize { get; }
+
+        /// <summary>Of none, SharpWebRTC's of the codec's name.</summary>
+        public Func<RtpFormat, IRtpPacketizer> Packetizer { get; }
+
+        /// <summary>Of none, SharpWebRTC's of the codec's name.</summary>
+        public Func<RtpFormat, IRtpDepacketizer> Depacketizer { get; }
+    }
+
+    /// <summary>
+    /// The codecs of video the samples send and receive, of their encoding names as the rtpmap has them, of any case: at
+    /// first H.264, H.265, AV1 and VP9. Another is added - or one replaced - of <see cref="Register"/>, before the peer
+    /// connections are made of <see cref="Peers.Create"/>, which take its packetizer, its depacketizer and its format.
     /// </summary>
     public static class VideoCodecs
     {
-        public static readonly string[] Names = { "H264", "H265", "AV1", "VP9" };
-
-        public static bool IsSupported(string name) => name != null && Names.Contains(name, StringComparer.OrdinalIgnoreCase);
-
-        public static VideoCodec Of(string name) => name.ToUpperInvariant() switch
+        private static readonly Dictionary<string, VideoCodecInfo> _codecs = new Dictionary<string, VideoCodecInfo>(StringComparer.OrdinalIgnoreCase)
         {
-            "H264" => VideoCodec.H264,
-            "H265" => VideoCodec.H265,
-            "AV1" => VideoCodec.AV1,
-            "VP9" => VideoCodec.VP9,
-            _ => throw new ArgumentException($"Not a codec of the samples: {name}", nameof(name)),
+            ["H264"] = new VideoCodecInfo(VideoCodec.H264, (ReadOnlySpan<byte> au, out uint width, out uint height) => H26x.TryGetSize(au, false, out width, out height)),
+            ["H265"] = new VideoCodecInfo(VideoCodec.H265, (ReadOnlySpan<byte> au, out uint width, out uint height) => H26x.TryGetSize(au, true, out width, out height)),
+            ["AV1"] = new VideoCodecInfo(VideoCodec.AV1, TryGetAv1Size),
+            ["VP9"] = new VideoCodecInfo(VideoCodec.VP9, TryGetVp9Size),
         };
+
+        /// <summary>The codecs, of their encoding names.</summary>
+        public static IReadOnlyDictionary<string, VideoCodecInfo> Codecs => _codecs;
+
+        /// <summary>A codec added, or the one of its name replaced: of the encoding name of its rtpmap.</summary>
+        public static void Register(string name, VideoCodecInfo codec) => _codecs[name ?? throw new ArgumentNullException(nameof(name))] = codec ?? throw new ArgumentNullException(nameof(codec));
+
+        public static bool IsSupported(string name) => name != null && _codecs.ContainsKey(name);
+
+        public static VideoCodec Of(string name) =>
+            name != null && _codecs.TryGetValue(name, out var codec) ? codec.Codec : throw new ArgumentException($"Not a codec of the samples: {name}", nameof(name));
 
         /// <summary>
         /// The picture's size of an access unit that gives it: of H.264 and H.265 one of an SPS, of AV1 one of a sequence
         /// header, of VP9 a key frame. False of one that does not.
         /// </summary>
-        public static bool TryGetSize(string name, ReadOnlySpan<byte> au, out uint width, out uint height) => Of(name) switch
+        public static bool TryGetSize(string name, ReadOnlySpan<byte> au, out uint width, out uint height)
         {
-            VideoCodec.H264 => H26x.TryGetSize(au, false, out width, out height),
-            VideoCodec.H265 => H26x.TryGetSize(au, true, out width, out height),
-            VideoCodec.AV1 => TryGetAv1Size(au, out width, out height),
-            _ => TryGetVp9Size(au, out width, out height),
-        };
+            if (name != null && _codecs.TryGetValue(name, out var codec))
+                return codec.TryGetSize(au, out width, out height);
+            width = height = 0;
+            return false;
+        }
+
+        /// <summary>
+        /// Of the options of a peer connection, the codecs' packetizers and depacketizers of their own: the answer takes the
+        /// format of a codec of a depacketizer.
+        /// </summary>
+        public static void Apply(PeerConnectionOptions options)
+        {
+            foreach (var codec in _codecs)
+            {
+                if (codec.Value.Packetizer != null)
+                    options.Packetizers[codec.Key] = codec.Value.Packetizer;
+                if (codec.Value.Depacketizer != null)
+                    options.Depacketizers[codec.Key] = codec.Value.Depacketizer;
+            }
+        }
 
         // the largest frame of a sequence header OBU (AV1 5.5)
         private static bool TryGetAv1Size(ReadOnlySpan<byte> tu, out uint width, out uint height)
@@ -171,60 +221,5 @@ namespace Samples
                 return zeros >= 32 ? uint.MaxValue : Read(zeros) + (1u << zeros) - 1;
             }
         }
-    }
-
-    /// <summary>The access units of a track sent, of its codec's packetizer: SharpWebRTC's H26x, AV1 or VP9 one.</summary>
-    public sealed class VideoPacketizer
-    {
-        private readonly H26xPacketizer _h26x;
-        private readonly Av1Packetizer _av1;
-        private readonly Vp9Packetizer _vp9;
-
-        public VideoPacketizer(PeerConnection pc, MediaTrack track, string codec)
-        {
-            Codec = codec;
-            switch (VideoCodecs.Of(codec))
-            {
-                case VideoCodec.AV1: _av1 = new Av1Packetizer(pc, track); break;
-                case VideoCodec.VP9: _vp9 = new Vp9Packetizer(pc, track); break;
-                default: _h26x = new H26xPacketizer(pc, track, codec); break;
-            }
-        }
-
-        public string Codec { get; }
-
-        /// <summary>An access unit - Annex B of H.264 or H.265, a temporal unit of AV1, a frame of VP9 - sent at its RTP timestamp.</summary>
-        public bool Send(ReadOnlySpan<byte> au, uint timestamp, int payloadType) =>
-            _h26x != null ? _h26x.Send(au, timestamp, payloadType)
-            : _av1 != null ? _av1.Send(au, timestamp, payloadType)
-            : _vp9.Send(au, timestamp, payloadType);
-    }
-
-    /// <summary>The access units of a track's packets, of its codec's depacketizer: SharpWebRTC's H26x, AV1 or VP9 one.</summary>
-    public sealed class VideoDepacketizer
-    {
-        private readonly H26xDepacketizer _h26x;
-        private readonly Av1Depacketizer _av1;
-        private readonly Vp9Depacketizer _vp9;
-
-        public VideoDepacketizer(string codec)
-        {
-            Codec = codec;
-            switch (VideoCodecs.Of(codec))
-            {
-                case VideoCodec.AV1: _av1 = new Av1Depacketizer(); break;
-                case VideoCodec.VP9: _vp9 = new Vp9Depacketizer(); break;
-                default: _h26x = new H26xDepacketizer(codec); break;
-            }
-        }
-
-        public string Codec { get; }
-
-        public byte[] Buffer => _h26x?.Buffer ?? _av1?.Buffer ?? _vp9.Buffer;
-
-        public int Length => _h26x?.Length ?? _av1?.Length ?? _vp9.Length;
-
-        public AccessUnitState Add(RtpPacketEventArgs packet) =>
-            _h26x != null ? _h26x.Add(packet) : _av1 != null ? _av1.Add(packet) : _vp9.Add(packet);
     }
 }
