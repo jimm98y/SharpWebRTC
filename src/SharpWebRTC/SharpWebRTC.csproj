@@ -23,11 +23,11 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- SharpSRTP (and through it SharpDTLS), SharpRTCP and SharpICE from the sibling checkouts -->
-    <ProjectReference Include="..\..\..\SharpSRTP\src\SharpSRTP\SharpSRTP.csproj" />
-    <ProjectReference Include="..\..\..\SharpRealTimeStreaming\src\SharpRTCP\SharpRTCP.csproj" />
-    <ProjectReference Include="..\..\..\SharpICE\src\SharpICE\SharpICE.csproj" />
-    <ProjectReference Include="..\..\..\SharpSCTP\src\SharpSCTP\SharpSCTP.csproj" />
+    <!-- SharpSRTP (and through it SharpDTLS), SharpRTCP, SharpICE and SharpSCTP -->
+    <PackageReference Include="SharpSRTP" Version="0.7.0" />
+    <PackageReference Include="SharpRTCP" Version="0.8.2" />
+    <PackageReference Include="SharpICE" Version="0.0.2" />
+    <PackageReference Include="SharpSCTP" Version="0.0.1" />
   </ItemGroup>
 
   <PropertyGroup>

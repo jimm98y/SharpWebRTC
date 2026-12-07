@@ -1,0 +1,98 @@
+abstract SharpWHIP.HttpSignalingEndpoint.CheckOffer(SharpWebRTC.SDP.SessionDescription offer) -> string
+const SharpWHIP.TrickleIceFragment.ContentType = "application/trickle-ice-sdpfrag" -> string
+const SharpWHIP.TrickleIceFragment.MaxLength = 65536 -> int
+override SharpWHIP.TrickleIceFragment.ToString() -> string
+SharpWHIP.HttpSignalingClient
+SharpWHIP.HttpSignalingClient.Authorization.get -> System.Net.Http.Headers.AuthenticationHeaderValue
+SharpWHIP.HttpSignalingClient.Authorization.set -> void
+SharpWHIP.HttpSignalingClient.BearerToken.get -> string
+SharpWHIP.HttpSignalingClient.BearerToken.set -> void
+SharpWHIP.HttpSignalingClient.ConnectAsync(SharpWebRTC.PeerConnection peerConnection, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task
+SharpWHIP.HttpSignalingClient.DisconnectAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task
+SharpWHIP.HttpSignalingClient.Dispose() -> void
+SharpWHIP.HttpSignalingClient.Endpoint.get -> System.Uri
+SharpWHIP.HttpSignalingClient.ETag.get -> string
+SharpWHIP.HttpSignalingClient.HttpSignalingClient(System.Uri endpoint, System.Net.Http.HttpClient httpClient = null) -> void
+SharpWHIP.HttpSignalingClient.RestartIceAsync(SharpWebRTC.PeerConnection peerConnection, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task
+SharpWHIP.HttpSignalingClient.RestartIceAsync(SharpWHIP.TrickleIceFragment fragment, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<SharpWHIP.TrickleIceFragment>
+SharpWHIP.HttpSignalingClient.SendOfferAsync(string offer, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string>
+SharpWHIP.HttpSignalingClient.SessionUrl.get -> System.Uri
+SharpWHIP.HttpSignalingClient.StunServers.get -> System.Collections.Generic.List<string>
+SharpWHIP.HttpSignalingClient.TrickleAsync(SharpWHIP.TrickleIceFragment fragment, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task
+SharpWHIP.HttpSignalingClient.TurnServers.get -> System.Collections.Generic.List<SharpICE.IceTurnServer>
+SharpWHIP.HttpSignalingEndpoint
+SharpWHIP.HttpSignalingEndpoint.HandleAsync(SharpWHIP.HttpSignalingRequest request, SharpWHIP.IHttpSignalingHandler handler, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<SharpWHIP.HttpSignalingResponse>
+SharpWHIP.HttpSignalingEndpoint.HttpSignalingEndpoint() -> void
+SharpWHIP.HttpSignalingEndpoint.StunServers.get -> System.Collections.Generic.List<string>
+SharpWHIP.HttpSignalingEndpoint.TurnServers.get -> System.Collections.Generic.List<SharpICE.IceTurnServer>
+SharpWHIP.HttpSignalingEndpoint.TurnServersOf.get -> System.Func<System.Collections.Generic.IEnumerable<SharpICE.IceTurnServer>>
+SharpWHIP.HttpSignalingEndpoint.TurnServersOf.set -> void
+SharpWHIP.HttpSignalingException
+SharpWHIP.HttpSignalingException.HttpSignalingException(int statusCode, string message, System.TimeSpan? retryAfter = null) -> void
+SharpWHIP.HttpSignalingException.RetryAfter.get -> System.TimeSpan?
+SharpWHIP.HttpSignalingException.StatusCode.get -> int
+SharpWHIP.HttpSignalingRequest
+SharpWHIP.HttpSignalingRequest.Body.get -> string
+SharpWHIP.HttpSignalingRequest.Body.set -> void
+SharpWHIP.HttpSignalingRequest.ContentType.get -> string
+SharpWHIP.HttpSignalingRequest.ContentType.set -> void
+SharpWHIP.HttpSignalingRequest.HttpSignalingRequest() -> void
+SharpWHIP.HttpSignalingRequest.IfMatch.get -> string
+SharpWHIP.HttpSignalingRequest.IfMatch.set -> void
+SharpWHIP.HttpSignalingRequest.Method.get -> string
+SharpWHIP.HttpSignalingRequest.Method.set -> void
+SharpWHIP.HttpSignalingRequest.Resource.get -> string
+SharpWHIP.HttpSignalingRequest.Resource.set -> void
+SharpWHIP.HttpSignalingRequest.Session.get -> string
+SharpWHIP.HttpSignalingRequest.Session.set -> void
+SharpWHIP.HttpSignalingResponse
+SharpWHIP.HttpSignalingResponse.Body.get -> string
+SharpWHIP.HttpSignalingResponse.Body.set -> void
+SharpWHIP.HttpSignalingResponse.ContentType.get -> string
+SharpWHIP.HttpSignalingResponse.ContentType.set -> void
+SharpWHIP.HttpSignalingResponse.Headers.get -> System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<string, string>>
+SharpWHIP.HttpSignalingResponse.HttpSignalingResponse() -> void
+SharpWHIP.HttpSignalingResponse.StatusCode.get -> int
+SharpWHIP.HttpSignalingResponse.StatusCode.set -> void
+SharpWHIP.HttpSignalingSession
+SharpWHIP.HttpSignalingSession.Answer.get -> string
+SharpWHIP.HttpSignalingSession.Answer.set -> void
+SharpWHIP.HttpSignalingSession.HttpSignalingSession() -> void
+SharpWHIP.HttpSignalingSession.Location.get -> string
+SharpWHIP.HttpSignalingSession.Location.set -> void
+SharpWHIP.IceServerLinks
+SharpWHIP.IHttpSignalingHandler
+SharpWHIP.IHttpSignalingHandler.CreateSessionAsync(string resource, string offer, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<SharpWHIP.HttpSignalingSession>
+SharpWHIP.IHttpSignalingHandler.DeleteSessionAsync(string session, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task
+SharpWHIP.IHttpSignalingHandler.TrickleAsync(string session, SharpWHIP.TrickleIceFragment fragment, string ifMatch, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<SharpWHIP.TrickleIceFragment>
+SharpWHIP.TrickleIceFragment
+SharpWHIP.TrickleIceFragment.ApplyTo(string description) -> string
+SharpWHIP.TrickleIceFragment.Candidates.get -> System.Collections.Generic.IEnumerable<string>
+SharpWHIP.TrickleIceFragment.Media.get -> System.Collections.Generic.List<SharpWHIP.TrickleIceMedia>
+SharpWHIP.TrickleIceFragment.Password.get -> string
+SharpWHIP.TrickleIceFragment.Password.set -> void
+SharpWHIP.TrickleIceFragment.TrickleIceFragment() -> void
+SharpWHIP.TrickleIceFragment.Ufrag.get -> string
+SharpWHIP.TrickleIceFragment.Ufrag.set -> void
+SharpWHIP.TrickleIceMedia
+SharpWHIP.TrickleIceMedia.Candidates.get -> System.Collections.Generic.List<string>
+SharpWHIP.TrickleIceMedia.EndOfCandidates.get -> bool
+SharpWHIP.TrickleIceMedia.EndOfCandidates.set -> void
+SharpWHIP.TrickleIceMedia.MediaLine.get -> string
+SharpWHIP.TrickleIceMedia.MediaLine.set -> void
+SharpWHIP.TrickleIceMedia.Mid.get -> string
+SharpWHIP.TrickleIceMedia.Mid.set -> void
+SharpWHIP.TrickleIceMedia.TrickleIceMedia() -> void
+SharpWHIP.WhepClient
+SharpWHIP.WhepClient.WhepClient(System.Uri endpoint, System.Net.Http.HttpClient httpClient = null) -> void
+SharpWHIP.WhepEndpoint
+SharpWHIP.WhepEndpoint.WhepEndpoint() -> void
+SharpWHIP.WhipClient
+SharpWHIP.WhipClient.WhipClient(System.Uri endpoint, System.Net.Http.HttpClient httpClient = null) -> void
+SharpWHIP.WhipEndpoint
+SharpWHIP.WhipEndpoint.WhipEndpoint() -> void
+static SharpWHIP.HttpSignalingEndpoint.ETagOf(string ufrag) -> string
+static SharpWHIP.HttpSignalingEndpoint.HasMedia(SharpWebRTC.SDP.SessionDescription offer, params string[] directions) -> bool
+static SharpWHIP.IceServerLinks.Format(System.Collections.Generic.IEnumerable<string> stunServers, System.Collections.Generic.IEnumerable<SharpICE.IceTurnServer> turnServers) -> System.Collections.Generic.IEnumerable<string>
+static SharpWHIP.IceServerLinks.Parse(System.Collections.Generic.IEnumerable<string> links, System.Collections.Generic.List<string> stunServers, System.Collections.Generic.List<SharpICE.IceTurnServer> turnServers) -> void
+static SharpWHIP.TrickleIceFragment.Parse(string fragment) -> SharpWHIP.TrickleIceFragment
