@@ -86,6 +86,7 @@ namespace SharpWebRTC.Tests
         [DataRow("H265")]
         [DataRow("AV1")]
         [DataRow("VP9")]
+        [DataRow("VP8")]
         public async Task FramesArriveAsTheyWereSent(string codec)
         {
             var (sender, receiver, track) = await Connect("video", new RtpFormat { PayloadType = 96, Name = codec, ClockRate = 90000 });
@@ -320,11 +321,14 @@ namespace SharpWebRTC.Tests
             return rounds;
         }
 
-        [TestMethod]
+        // alone, as TestCongestionControl.NoAllocationOfSendingPaced: of the pacers' threads drained of the other tests' too,
+        // the queue's depth - and of it what the array pool holds - is of their timing
+        [TestMethod, DoNotParallelize]
         [DataRow("H264")]
         [DataRow("H265")]
         [DataRow("AV1")]
         [DataRow("VP9")]
+        [DataRow("VP8")]
         [DataRow("opus")]
         public async Task NoAllocationOfFramesSent(string codec)
         {
@@ -376,6 +380,7 @@ namespace SharpWebRTC.Tests
         [DataRow("H265")]
         [DataRow("AV1")]
         [DataRow("VP9")]
+        [DataRow("VP8")]
         [DataRow("opus")]
         public void NoAllocationOfFramesReceived(string codec)
         {
@@ -414,7 +419,7 @@ namespace SharpWebRTC.Tests
         [TestMethod]
         public async Task FramesOfACodecOfNoPacketizerAreNotSent()
         {
-            var (sender, receiver, track) = await Connect("video", new RtpFormat { PayloadType = 96, Name = "VP8", ClockRate = 90000 });
+            var (sender, receiver, track) = await Connect("video", new RtpFormat { PayloadType = 96, Name = "VP8", ClockRate = 90000 }, options => options.Packetizers.Remove("VP8"));
             using (sender)
             using (receiver)
             {
