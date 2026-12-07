@@ -1,7 +1,3 @@
-SharpWebRTC.AccessUnitState
-SharpWebRTC.AccessUnitState.Complete = 1 -> SharpWebRTC.AccessUnitState
-SharpWebRTC.AccessUnitState.Incomplete = 0 -> SharpWebRTC.AccessUnitState
-SharpWebRTC.AccessUnitState.Lost = 2 -> SharpWebRTC.AccessUnitState
 SharpWebRTC.DataChannelStats
 SharpWebRTC.DataChannelStats.BytesReceived.get -> long
 SharpWebRTC.DataChannelStats.BytesSent.get -> long
@@ -11,15 +7,6 @@ SharpWebRTC.DataChannelStats.Label.get -> string
 SharpWebRTC.DataChannelStats.MessagesReceived.get -> long
 SharpWebRTC.DataChannelStats.MessagesSent.get -> long
 SharpWebRTC.DataChannelStats.State.get -> string
-SharpWebRTC.H26xDepacketizer
-SharpWebRTC.H26xDepacketizer.Add(SharpWebRTC.RtpPacketEventArgs packet) -> SharpWebRTC.AccessUnitState
-SharpWebRTC.H26xDepacketizer.Add(System.ReadOnlySpan<byte> payload, ushort sequenceNumber, uint timestamp, bool marker) -> SharpWebRTC.AccessUnitState
-SharpWebRTC.H26xDepacketizer.Buffer.get -> byte[]
-SharpWebRTC.H26xDepacketizer.H26xDepacketizer(bool h265) -> void
-SharpWebRTC.H26xDepacketizer.Length.get -> int
-SharpWebRTC.H26xPacketizer
-SharpWebRTC.H26xPacketizer.H26xPacketizer(SharpWebRTC.PeerConnection connection, SharpWebRTC.MediaTrack track, bool h265, int maxPayload = 1100) -> void
-SharpWebRTC.H26xPacketizer.Send(System.ReadOnlySpan<byte> accessUnit, uint timestamp, int payloadType) -> bool
 SharpWebRTC.IceDatagramTransport
 SharpWebRTC.IceDatagramTransport.Close() -> void
 SharpWebRTC.IceDatagramTransport.Enqueue(byte[] buffer, int offset, int count) -> void
@@ -253,7 +240,6 @@ SharpWebRTC.SignalingState.HaveLocalOffer = 1 -> SharpWebRTC.SignalingState
 SharpWebRTC.SignalingState.HaveRemoteOffer = 2 -> SharpWebRTC.SignalingState
 SharpWebRTC.SignalingState.HaveRemotePrAnswer = 3 -> SharpWebRTC.SignalingState
 SharpWebRTC.SignalingState.Stable = 0 -> SharpWebRTC.SignalingState
-const SharpWebRTC.H26xPacketizer.DefaultMaxPayload = 1100 -> int
 const SharpWebRTC.IceDatagramTransport.Mtu = 1200 -> int
 const SharpWebRTC.SDP.SessionDescription.MaxLength = 1048576 -> int
 override SharpWebRTC.MediaTrack.ToString() -> string

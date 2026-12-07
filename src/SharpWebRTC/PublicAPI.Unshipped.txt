@@ -1,22 +1,24 @@
-SharpWebRTC.H26xDepacketizer.H26xDepacketizer(string codec) -> void
-SharpWebRTC.H26xPacketizer.H26xPacketizer(SharpWebRTC.PeerConnection connection, SharpWebRTC.MediaTrack track, string codec, int maxPayload = 1100) -> void
-SharpWebRTC.Av1Depacketizer
-SharpWebRTC.Av1Depacketizer.Add(SharpWebRTC.RtpPacketEventArgs packet) -> SharpWebRTC.AccessUnitState
-SharpWebRTC.Av1Depacketizer.Add(System.ReadOnlySpan<byte> payload, ushort sequenceNumber, uint timestamp, bool marker) -> SharpWebRTC.AccessUnitState
-SharpWebRTC.Av1Depacketizer.Av1Depacketizer() -> void
-SharpWebRTC.Av1Depacketizer.Buffer.get -> byte[]
-SharpWebRTC.Av1Depacketizer.Length.get -> int
-SharpWebRTC.Av1Packetizer
-SharpWebRTC.Av1Packetizer.Av1Packetizer(SharpWebRTC.PeerConnection connection, SharpWebRTC.MediaTrack track, int maxPayload = 1100) -> void
-SharpWebRTC.Av1Packetizer.Send(System.ReadOnlySpan<byte> temporalUnit, uint timestamp, int payloadType) -> bool
-SharpWebRTC.Vp9Depacketizer
-SharpWebRTC.Vp9Depacketizer.Add(SharpWebRTC.RtpPacketEventArgs packet) -> SharpWebRTC.AccessUnitState
-SharpWebRTC.Vp9Depacketizer.Add(System.ReadOnlySpan<byte> payload, ushort sequenceNumber, uint timestamp, bool marker) -> SharpWebRTC.AccessUnitState
-SharpWebRTC.Vp9Depacketizer.Buffer.get -> byte[]
-SharpWebRTC.Vp9Depacketizer.Length.get -> int
-SharpWebRTC.Vp9Depacketizer.Vp9Depacketizer() -> void
-SharpWebRTC.Vp9Packetizer
-SharpWebRTC.Vp9Packetizer.Send(System.ReadOnlySpan<byte> frame, uint timestamp, int payloadType) -> bool
-SharpWebRTC.Vp9Packetizer.Vp9Packetizer(SharpWebRTC.PeerConnection connection, SharpWebRTC.MediaTrack track, int maxPayload = 1100) -> void
-const SharpWebRTC.Av1Packetizer.DefaultMaxPayload = 1100 -> int
-const SharpWebRTC.Vp9Packetizer.DefaultMaxPayload = 1100 -> int
+SharpWebRTC.EncodedFrameEventArgs
+SharpWebRTC.EncodedFrameEventArgs.Buffer.get -> byte[]
+SharpWebRTC.EncodedFrameEventArgs.Count.get -> int
+SharpWebRTC.EncodedFrameEventArgs.Format.get -> SharpWebRTC.SDP.RtpFormat
+SharpWebRTC.EncodedFrameEventArgs.Offset.get -> int
+SharpWebRTC.EncodedFrameEventArgs.Rid.get -> string
+SharpWebRTC.EncodedFrameEventArgs.Ssrc.get -> uint
+SharpWebRTC.EncodedFrameEventArgs.Timestamp.get -> uint
+SharpWebRTC.EncodedFrameEventArgs.Track.get -> SharpWebRTC.MediaTrack
+SharpWebRTC.IRtpDepacketizer
+SharpWebRTC.IRtpDepacketizer.Depacketize(SharpWebRTC.RtpPacketEventArgs packet, SharpWebRTC.IRtpFrameSink sink) -> void
+SharpWebRTC.IRtpFrameSink
+SharpWebRTC.IRtpFrameSink.Frame(byte[] buffer, int offset, int count, uint timestamp) -> void
+SharpWebRTC.IRtpFrameSink.Lost() -> void
+SharpWebRTC.IRtpPacketizer
+SharpWebRTC.IRtpPacketizer.Packetize(System.ReadOnlySpan<byte> frame, uint timestamp, SharpWebRTC.IRtpPayloadWriter writer) -> bool
+SharpWebRTC.IRtpPayloadWriter
+SharpWebRTC.IRtpPayloadWriter.MaxPayload.get -> int
+SharpWebRTC.IRtpPayloadWriter.Write(System.ReadOnlySpan<byte> payload, uint timestamp, bool marker) -> bool
+SharpWebRTC.PeerConnection.FrameReceived -> System.EventHandler<SharpWebRTC.EncodedFrameEventArgs>
+SharpWebRTC.PeerConnection.SendFrame(SharpWebRTC.MediaTrack track, System.ReadOnlySpan<byte> frame, uint timestamp, int payloadType) -> bool
+SharpWebRTC.PeerConnection.SendFrame(SharpWebRTC.MediaTrack track, string rid, System.ReadOnlySpan<byte> frame, uint timestamp, int payloadType) -> bool
+SharpWebRTC.PeerConnectionOptions.Depacketizers.get -> System.Collections.Generic.IDictionary<string, System.Func<SharpWebRTC.SDP.RtpFormat, SharpWebRTC.IRtpDepacketizer>>
+SharpWebRTC.PeerConnectionOptions.Packetizers.get -> System.Collections.Generic.IDictionary<string, System.Func<SharpWebRTC.SDP.RtpFormat, SharpWebRTC.IRtpPacketizer>>

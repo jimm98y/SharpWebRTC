@@ -182,7 +182,6 @@ namespace Samples
     public sealed class VideoSender
     {
         private readonly MediaTrack _track;
-        private VideoPacketizer _packetizer;
 
         public VideoSender(PeerConnection pc, MediaTrack track)
         {
@@ -191,9 +190,7 @@ namespace Samples
             Encoder.Encoded += (au, length, timestamp) =>
             {
                 var format = track.Formats.First(f => VideoCodecs.IsSupported(f.Name));
-                if (_packetizer == null || format.Name != _packetizer.Codec)
-                    _packetizer = new VideoPacketizer(pc, track, format.Name);
-                _packetizer.Send(au.AsSpan(0, length), timestamp, format.PayloadType);
+                pc.SendFrame(track, au.AsSpan(0, length), timestamp, format.PayloadType);
             };
         }
 
@@ -214,7 +211,6 @@ namespace Samples
     {
         private readonly PeerConnection _pc;
         private readonly MediaTrack _track;
-        private VideoDepacketizer _depacketizer;
         private IMediaVideoTransform _decoder, _converter;
         private byte[] _nv12, _bgra;
         private string _codec;
@@ -226,7 +222,7 @@ namespace Samples
             _pc = pc;
             _track = track;
             if (pc != null)
-                pc.RtpPacketReceived += OnRtp;
+                pc.FrameReceived += OnFrame;
         }
 
         /// <summary>Of each access unit received - Annex B of H.264 or H.265 - before it is decoded: changed in place, of its length.</summary>
@@ -241,15 +237,12 @@ namespace Samples
         /// <summary>The frames decoded.</summary>
         public long FramesDecoded { get; private set; }
 
-        private void OnRtp(object sender, RtpPacketEventArgs e)
+        private void OnFrame(object sender, EncodedFrameEventArgs e)
         {
-            if (e.Track.Kind != "video" || (_track != null && e.Track != _track) || !VideoCodecs.IsSupported(e.Format?.Name))
+            if (e.Track.Kind != "video" || (_track != null && e.Track != _track) || !VideoCodecs.IsSupported(e.Format.Name))
                 return;
-            if (_depacketizer == null || e.Format.Name != _depacketizer.Codec)
-                _depacketizer = new VideoDepacketizer(e.Format.Name);
-            var state = _depacketizer.Add(e);
-            // of a packet lost, or of no key frame yet to decode of, a key frame asked for
-            if (state == AccessUnitState.Lost || (state == AccessUnitState.Complete && !Decode(_depacketizer.Buffer, _depacketizer.Length, e.Format.Name, e.Timestamp)))
+            // of a frame lost, the connection asks for a key frame itself; of none yet to decode of - joined in the middle - this does
+            if (!Decode(e.Buffer, e.Count, e.Format.Name, e.Timestamp))
                 _pc.RequestKeyFrame(e.Track);
         }
 

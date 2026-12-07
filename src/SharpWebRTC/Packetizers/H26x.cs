@@ -28,7 +28,7 @@ namespace SharpWebRTC
     /// own, small ones together in one (STAP-A, AP) and large ones in fragments (FU-A, FU), the last packet marked. Packet
     /// mode 1 (non-interleaved), which every WebRTC endpoint takes. Of one buffer reused: sending allocates nothing.
     /// </summary>
-    public sealed class H26xPacketizer
+    internal sealed class H26xPacketizer : IRtpPacketizer
     {
         /// <summary>
         /// The largest payload sent by default: of a datagram of 1200 bytes, room for the RTP header, its extensions, the
@@ -36,8 +36,6 @@ namespace SharpWebRTC
         /// </summary>
         public const int DefaultMaxPayload = 1100;
 
-        private readonly PeerConnection _connection;
-        private readonly MediaTrack _track;
         private readonly bool _h265;
         private readonly int _maxPayload;
         private readonly byte[] _packet;
@@ -47,17 +45,15 @@ namespace SharpWebRTC
 
         /// <param name="codec">The codec's encoding name, as the rtpmap has it (<see cref="SDP.RtpFormat.Name"/>): "H264" or "H265", of any case.</param>
         /// <param name="maxPayload">The largest payload of a packet: of a NAL unit larger, fragments.</param>
-        public H26xPacketizer(PeerConnection connection, MediaTrack track, string codec, int maxPayload = DefaultMaxPayload)
-            : this(connection, track, H26x.IsH265(codec, nameof(codec)), maxPayload)
+        public H26xPacketizer(string codec, int maxPayload = DefaultMaxPayload)
+            : this(H26x.IsH265(codec, nameof(codec)), maxPayload)
         {
         }
 
         /// <param name="h265">H.265 where true, H.264 where false.</param>
         /// <param name="maxPayload">The largest payload of a packet: of a NAL unit larger, fragments.</param>
-        public H26xPacketizer(PeerConnection connection, MediaTrack track, bool h265, int maxPayload = DefaultMaxPayload)
+        public H26xPacketizer(bool h265, int maxPayload = DefaultMaxPayload)
         {
-            _connection = connection ?? throw new ArgumentNullException(nameof(connection));
-            _track = track ?? throw new ArgumentNullException(nameof(track));
             if (maxPayload < 16)
                 throw new ArgumentOutOfRangeException(nameof(maxPayload));
             _h265 = h265;
@@ -68,9 +64,9 @@ namespace SharpWebRTC
             _pendingLength = new int[maxPayload / 3 + 1];
         }
 
-        /// <summary>Sends an access unit of Annex B, of its start codes of 3 or 4 bytes, at its RTP timestamp, of the payload type given.</summary>
-        /// <returns>False where a packet of it was not sent: see <see cref="PeerConnection.SendRtp(MediaTrack, ReadOnlySpan{byte}, uint, bool, int)"/>.</returns>
-        public bool Send(ReadOnlySpan<byte> accessUnit, uint timestamp, int payloadType)
+        /// <summary>Sends an access unit of Annex B, of its start codes of 3 or 4 bytes, at its RTP timestamp.</summary>
+        /// <returns>False where the writer did not send a packet of it.</returns>
+        public bool Packetize(ReadOnlySpan<byte> accessUnit, uint timestamp, IRtpPayloadWriter writer)
         {
             bool sent = true;
             _pending = 0;
@@ -88,7 +84,7 @@ namespace SharpWebRTC
                 {
                     // an aggregate's header, then each NAL unit of its size of 2 bytes
                     if (_pending > 0 && _pendingSize + 2 + nalLength > _maxPayload)
-                        sent &= Flush(accessUnit, timestamp, payloadType, false);
+                        sent &= Flush(accessUnit, timestamp, writer, false);
                     if (header + 2 + nalLength <= _maxPayload)
                     {
                         if (_pending == 0)
@@ -97,17 +93,17 @@ namespace SharpWebRTC
                         _pendingLength[_pending++] = nalLength;
                         _pendingSize += 2 + nalLength;
                         if (last)
-                            sent &= Flush(accessUnit, timestamp, payloadType, true);
+                            sent &= Flush(accessUnit, timestamp, writer, true);
                     }
                     else
                     {
-                        sent &= Flush(accessUnit, timestamp, payloadType, false);
-                        sent &= Fragment(accessUnit.Slice(nalStart, nalLength), timestamp, payloadType, last);
+                        sent &= Flush(accessUnit, timestamp, writer, false);
+                        sent &= Fragment(accessUnit.Slice(nalStart, nalLength), timestamp, writer, last);
                     }
                 }
                 else if (last)
                 {
-                    sent &= Flush(accessUnit, timestamp, payloadType, true);
+                    sent &= Flush(accessUnit, timestamp, writer, true);
                 }
                 start = next;
                 code = nextCode;
@@ -116,14 +112,14 @@ namespace SharpWebRTC
         }
 
         // the NAL units waiting: one alone as it is, more in an aggregate
-        private bool Flush(ReadOnlySpan<byte> accessUnit, uint timestamp, int payloadType, bool marker)
+        private bool Flush(ReadOnlySpan<byte> accessUnit, uint timestamp, IRtpPayloadWriter writer, bool marker)
         {
             int count = _pending;
             _pending = 0;
             if (count == 0)
                 return true;
             if (count == 1)
-                return _connection.SendRtp(_track, accessUnit.Slice(_pendingStart[0], _pendingLength[0]), timestamp, marker, payloadType);
+                return writer.Write(accessUnit.Slice(_pendingStart[0], _pendingLength[0]), timestamp, marker);
 
             var packet = _packet.AsSpan();
             int length;
@@ -162,11 +158,11 @@ namespace SharpWebRTC
                 accessUnit.Slice(_pendingStart[i], _pendingLength[i]).CopyTo(packet.Slice(length));
                 length += _pendingLength[i];
             }
-            return _connection.SendRtp(_track, packet.Slice(0, length), timestamp, marker, payloadType);
+            return writer.Write(packet.Slice(0, length), timestamp, marker);
         }
 
         // a NAL unit larger than a packet: its header in the fragments' own, its type in each fragment's header (RFC 6184 5.8, RFC 7798 4.4.3)
-        private bool Fragment(ReadOnlySpan<byte> nal, uint timestamp, int payloadType, bool last)
+        private bool Fragment(ReadOnlySpan<byte> nal, uint timestamp, IRtpPayloadWriter writer, bool last)
         {
             var packet = _packet.AsSpan();
             int header = _h265 ? 2 : 1;
@@ -188,7 +184,7 @@ namespace SharpWebRTC
                 packet[header] = (byte)(type | (offset == header ? 0x80 : 0) | (end ? 0x40 : 0));
                 nal.Slice(offset, size).CopyTo(packet.Slice(header + 1));
                 offset += size;
-                sent &= _connection.SendRtp(_track, packet.Slice(0, header + 1 + size), timestamp, last && end, payloadType);
+                sent &= writer.Write(packet.Slice(0, header + 1 + size), timestamp, last && end);
             }
             return sent;
         }
@@ -198,7 +194,7 @@ namespace SharpWebRTC
     /// What a depacketizer made of a packet: <see cref="H26xDepacketizer"/>, <see cref="Av1Depacketizer"/>,
     /// <see cref="Vp9Depacketizer"/>.
     /// </summary>
-    public enum AccessUnitState
+    internal enum AccessUnitState
     {
         /// <summary>Of an access unit not yet whole.</summary>
         Incomplete,
@@ -216,7 +212,7 @@ namespace SharpWebRTC
     /// bytes: of single NAL units, aggregates (STAP-A, AP) and fragments (FU-A, FU), of packets in order. One of a packet
     /// lost - a gap of sequence numbers, a marker missed - is dropped whole.
     /// </summary>
-    public sealed class H26xDepacketizer
+    internal sealed class H26xDepacketizer : IFrameDepacketizer
     {
         private readonly bool _h265;
         private readonly AccessUnitBuffer _unit = new AccessUnitBuffer();
@@ -232,6 +228,9 @@ namespace SharpWebRTC
 
         /// <summary>The bytes of the access unit in <see cref="Buffer"/>.</summary>
         public int Length => _unit.Length;
+
+        /// <summary>The access units dropped so far.</summary>
+        public int Dropped => _unit.Dropped;
 
         /// <summary>A packet received, of its payload.</summary>
         public AccessUnitState Add(RtpPacketEventArgs packet)
@@ -318,6 +317,8 @@ namespace SharpWebRTC
         internal int Length;
         /// <summary>Of a packet lost or one not understood: the access unit to be dropped at its marker.</summary>
         internal bool Broken;
+        /// <summary>The access units dropped so far: of one dropped as the next began too, which no state of a packet says.</summary>
+        internal int Dropped;
 
         /// <summary>A packet come: of a new access unit, the buffer emptied, <paramref name="begun"/>.</summary>
         /// <returns><see cref="AccessUnitState.Lost"/> where the last access unit's marker never came.</returns>
@@ -330,6 +331,7 @@ namespace SharpWebRTC
                 // the next access unit before the last one's marker: the last one dropped
                 state = AccessUnitState.Lost;
                 _open = false;
+                Dropped++;
             }
             begun = !_open;
             if (begun)
@@ -351,7 +353,12 @@ namespace SharpWebRTC
             if (!marker)
                 return state;
             _open = false;
-            return Broken || Length == 0 ? AccessUnitState.Lost : AccessUnitState.Complete;
+            if (Broken || Length == 0)
+            {
+                Dropped++;
+                return AccessUnitState.Lost;
+            }
+            return AccessUnitState.Complete;
         }
 
         /// <summary>The next <paramref name="count"/> bytes of the access unit, to be written.</summary>

@@ -30,6 +30,7 @@ using SharpWebRTC.SDP;
 using System;
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -353,6 +354,50 @@ namespace SharpWebRTC
     }
 
     /// <summary>
+    /// An encoded frame received whole, of <see cref="PeerConnection.FrameReceived"/>: of H.264 and H.265 Annex B, of start
+    /// codes of 4 bytes; of AV1 a temporal unit, its OBUs of their size fields, a temporal delimiter first; of VP9 a frame,
+    /// or a superframe; of Opus, G.711 and G.722 a packet's payload. It and its buffer are the connection's own again once
+    /// the event returns, of the next frame: what is kept of them is to be copied.
+    /// </summary>
+    public sealed class EncodedFrameEventArgs : EventArgs
+    {
+        internal EncodedFrameEventArgs()
+        {
+        }
+
+        internal EncodedFrameEventArgs Set(RtpPacketEventArgs packet, byte[] buffer, int offset, int count, uint timestamp)
+        {
+            Track = packet.Track;
+            Format = packet.Format;
+            Buffer = buffer;
+            Offset = offset;
+            Count = count;
+            Timestamp = timestamp;
+            Ssrc = packet.Ssrc;
+            Rid = packet.Rid;
+            return this;
+        }
+
+        public MediaTrack Track { get; private set; }
+
+        /// <summary>The format of its payload type.</summary>
+        public RtpFormat Format { get; private set; }
+
+        public byte[] Buffer { get; private set; }
+        public int Offset { get; private set; }
+        public int Count { get; private set; }
+
+        /// <summary>Its RTP timestamp.</summary>
+        public uint Timestamp { get; private set; }
+
+        /// <summary>The source it came of.</summary>
+        public uint Ssrc { get; private set; }
+
+        /// <summary>Of simulcast received, the RID of the layer it is of (RFC 8853); else null.</summary>
+        public string Rid { get; private set; }
+    }
+
+    /// <summary>
     /// An RTP packet received, its SRTP undone: the whole packet, its header with it. It and its buffer are the connection's
     /// own again once the event returns, of the next packet: what is kept of them is to be copied.
     /// </summary>
@@ -496,10 +541,35 @@ namespace SharpWebRTC
         /// <summary>The ICE agent's options: its STUN servers, its addresses. Its role is the answerer's - see the remarks of PeerConnection.</summary>
         public IceAgentOptions Ice { get; set; } = new IceAgentOptions();
 
-        /// <summary>Whether the answer takes a format of the offer: of the kind - "audio", "video" - and the format.</summary>
-        public Func<string, RtpFormat, bool> AcceptFormat { get; set; } = (kind, format) =>
-            kind == "video" ? DefaultVideoCodecs.Contains(format.Name, StringComparer.OrdinalIgnoreCase)
-            : kind == "audio" && DefaultAudioCodecs.Contains(format.Name, StringComparer.OrdinalIgnoreCase);
+        /// <summary>
+        /// Of <see cref="PeerConnection.SendFrame(MediaTrack, ReadOnlySpan{byte}, uint, int)"/>, the packetizers of codecs, of
+        /// their encoding names of any case, each made of the format it sends: at first of H264, H265, AV1 and VP9, and opus,
+        /// PCMU, PCMA and G722 a frame a packet. One set adds a codec, or replaces the one of its name; one removed sends no
+        /// frames of it. Of those set before the connection sends.
+        /// </summary>
+        public IDictionary<string, Func<RtpFormat, IRtpPacketizer>> Packetizers { get; } = FramePacketizers.CreatePacketizers();
+
+        /// <summary>
+        /// Of <see cref="PeerConnection.FrameReceived"/>, the depacketizers of codecs, of their encoding names of any case, each
+        /// made of the format it receives, one a source: at first of the codecs of <see cref="Packetizers"/>. One set adds a
+        /// codec, or replaces the one of its name; one removed raises no frames of it. Of those set before the connection receives.
+        /// </summary>
+        public IDictionary<string, Func<RtpFormat, IRtpDepacketizer>> Depacketizers { get; } = FramePacketizers.CreateDepacketizers();
+
+        public PeerConnectionOptions()
+        {
+            AcceptFormat = (kind, format) =>
+                (kind == "video" ? DefaultVideoCodecs.Contains(format.Name, StringComparer.OrdinalIgnoreCase)
+                : kind == "audio" && DefaultAudioCodecs.Contains(format.Name, StringComparer.OrdinalIgnoreCase))
+                || (format.Name != null && Depacketizers.ContainsKey(format.Name));
+        }
+
+        /// <summary>
+        /// Whether the answer takes a format of the offer: of the kind - "audio", "video" - and the format. Of the default, a
+        /// format of <see cref="DefaultVideoCodecs"/> of video, of <see cref="DefaultAudioCodecs"/> of audio, or of any kind a
+        /// format of a codec of <see cref="Depacketizers"/> - as they are when the offer is answered: one added there is taken.
+        /// </summary>
+        public Func<string, RtpFormat, bool> AcceptFormat { get; set; }
 
         /// <summary>
         /// How often RTCP reports are sent: of the tracks that send, a sender report of each (RFC 3550 6.4.1); else a receiver
@@ -653,6 +723,75 @@ namespace SharpWebRTC
         // the connection's own, taken while a packet is handled and given back after: not of each thread, as the agent's
         // receiving loops go from one thread of the pool to another; a second loop at once makes its own
         private RtpPacketEventArgs _rtpPacket;
+
+        // of SendFrame, the packetizer of each track, layer and payload type, of the codec it was made of; of FrameReceived,
+        // the frames of each source
+        private readonly ConcurrentDictionary<(MediaTrack Track, string Rid, int PayloadType), FrameWriter> _packetizers =
+            new ConcurrentDictionary<(MediaTrack, string, int), FrameWriter>();
+        private readonly ConcurrentDictionary<uint, FrameSource> _frameSources = new ConcurrentDictionary<uint, FrameSource>();
+        private static readonly long KeyFrameRequestInterval = System.Diagnostics.Stopwatch.Frequency / 10;
+
+        /// <summary>The largest payload of a packet a packetizer is to make: <see cref="IRtpPayloadWriter.MaxPayload"/>.</summary>
+        internal const int MaxFramePayload = 1100;
+
+        // of a track, a layer and a payload type, its packetizer, of the codec it was made of, and where its payloads go
+        private sealed class FrameWriter : IRtpPayloadWriter
+        {
+            private readonly PeerConnection _connection;
+            private readonly MediaTrack _track;
+            private readonly string _rid;
+            private readonly int _payloadType;
+
+            internal FrameWriter(PeerConnection connection, MediaTrack track, string rid, int payloadType, string codec, IRtpPacketizer packetizer)
+            {
+                (_connection, _track, _rid, _payloadType) = (connection, track, rid, payloadType);
+                (Codec, Packetizer) = (codec, packetizer);
+            }
+
+            internal string Codec { get; }
+            internal IRtpPacketizer Packetizer { get; }
+
+            public int MaxPayload => MaxFramePayload;
+
+            public bool Write(ReadOnlySpan<byte> payload, uint timestamp, bool marker) =>
+                _rid == null ? _connection.SendRtp(_track, payload, timestamp, marker, _payloadType) : _connection.SendRtp(_track, _rid, payload, timestamp, marker, _payloadType);
+        }
+
+        // of a source, its depacketizer, of the payload type it was made of, and where its frames go: of the packet being
+        // depacketized, of its handler
+        private sealed class FrameSource : IRtpFrameSink
+        {
+            private readonly PeerConnection _connection;
+            private readonly EncodedFrameEventArgs _frame = new EncodedFrameEventArgs();
+            private long _keyFrameRequested = long.MinValue / 2;
+
+            internal FrameSource(PeerConnection connection) => _connection = connection;
+
+            internal int PayloadType;
+            internal IRtpDepacketizer Depacketizer;
+            internal RtpPacketEventArgs Packet;
+            internal EventHandler<EncodedFrameEventArgs> Handler;
+
+            public void Frame(byte[] buffer, int offset, int count, uint timestamp)
+            {
+                if (buffer == null)
+                    throw new ArgumentNullException(nameof(buffer));
+                if (offset < 0 || count < 0 || offset > buffer.Length - count)
+                    throw new ArgumentOutOfRangeException(nameof(count));
+                Handler?.Invoke(_connection, _frame.Set(Packet, buffer, offset, count, timestamp));
+            }
+
+            public void Lost()
+            {
+                if (Packet?.Track.Kind != "video")
+                    return;
+                long now = System.Diagnostics.Stopwatch.GetTimestamp();
+                if (now - _keyFrameRequested < KeyFrameRequestInterval)
+                    return;
+                _keyFrameRequested = now;
+                _connection.RequestKeyFrame(Packet.Track);
+            }
+        }
         private byte[] _relayed;
         private RtcpPacketEventArgs _rtcpPacket;
         private bool _isDtlsClient;
@@ -742,6 +881,15 @@ namespace SharpWebRTC
         public event EventHandler<IceCandidate> LocalCandidate;
 
         public event EventHandler<RtpPacketEventArgs> RtpPacketReceived;
+
+        /// <summary>
+        /// An encoded frame received whole, of the packets of a source, of the depacketizer of its codec of
+        /// <see cref="PeerConnectionOptions.Depacketizers"/>; of a codec of none, no frames. A frame of a packet lost is
+        /// dropped, and of a video track a key frame asked for (<see cref="RequestKeyFrame"/>), at most once a source in 100
+        /// ms; one that cannot be decoded for want of what came before it - joined in the middle - is the receiver's to ask a
+        /// key frame for.
+        /// </summary>
+        public event EventHandler<EncodedFrameEventArgs> FrameReceived;
 
         public event EventHandler<RtcpPacketEventArgs> RtcpPacketReceived;
 
@@ -2795,8 +2943,8 @@ namespace SharpWebRTC
             }
         }
 
-        // of a reorder buffer, a packet handed up, in order
-        private void Deliver(MediaTrack track, byte[] buffer, int length, DateTime arrival)
+        // of a reorder buffer, a packet handed up, in order; of the tests too
+        internal void Deliver(MediaTrack track, byte[] buffer, int length, DateTime arrival)
         {
             var packet = (Interlocked.Exchange(ref _rtpPacket, null) ?? new RtpPacketEventArgs()).Set(track, track.GetFormat(buffer[1] & 0x7F), buffer, length, arrival);
             packet.Rid = track.RidOf(packet.Ssrc);
@@ -2817,10 +2965,40 @@ namespace SharpWebRTC
             try
             {
                 RtpPacketReceived?.Invoke(this, packet);
+                var frames = FrameReceived;
+                if (frames != null && packet.Format != null)
+                    DeliverFrame(packet, frames);
             }
             finally
             {
                 _rtpPacket = packet;
+            }
+        }
+
+        // of FrameReceived: of its source's depacketizer - made of the payload type's codec, of Depacketizers - each frame it
+        // makes whole; of one dropped, a key frame asked for of a video track
+        private void DeliverFrame(RtpPacketEventArgs packet, EventHandler<EncodedFrameEventArgs> handler)
+        {
+            // of no lambda of each packet: one of this would be a delegate a packet
+            if (!_frameSources.TryGetValue(packet.Ssrc, out var source))
+                source = _frameSources.GetOrAdd(packet.Ssrc, new FrameSource(this));
+            if (source.Depacketizer == null || source.PayloadType != packet.PayloadType)
+            {
+                source.PayloadType = packet.PayloadType;
+                source.Depacketizer = _options.Depacketizers.TryGetValue(packet.Format.Name, out var create) ? create(packet.Format) : null;
+            }
+            if (source.Depacketizer == null)
+                return;
+            source.Packet = packet;
+            source.Handler = handler;
+            try
+            {
+                source.Depacketizer.Depacketize(packet, source);
+            }
+            finally
+            {
+                source.Packet = null;
+                source.Handler = null;
             }
         }
 
@@ -3284,6 +3462,40 @@ namespace SharpWebRTC
         /// <inheritdoc cref="SendRtp(MediaTrack, ReadOnlySpan{byte}, uint, bool, int)"/>
         public bool SendRtp(MediaTrack track, byte[] payload, int offset, int count, uint timestamp, bool marker, int payloadType)
             => SendRtp(track, new ReadOnlySpan<byte>(payload, offset, count), timestamp, marker, payloadType);
+
+        /// <summary>
+        /// Sends an encoded frame of a track, at its RTP timestamp, of the payload type given - one of the formats the answer
+        /// took: of H.264 and H.265 an access unit of Annex B, of AV1 a temporal unit of OBUs, of VP9 a frame or a superframe,
+        /// each in as many packets as it takes, the last marked; of Opus, G.711 and G.722 a frame, a packet. False of a packet
+        /// of it not sent, as <see cref="SendRtp(MediaTrack, ReadOnlySpan{byte}, uint, bool, int)"/>, or of a payload type
+        /// not of the track. Of one thread at a time a track: the frame is the caller's again once it returns.
+        /// </summary>
+        /// <exception cref="NotSupportedException">Of the format of a codec of no packetizer of <see cref="PeerConnectionOptions.Packetizers"/>.</exception>
+        public bool SendFrame(MediaTrack track, ReadOnlySpan<byte> frame, uint timestamp, int payloadType)
+            => SendFrame(track, null, frame, timestamp, payloadType);
+
+        /// <summary>
+        /// Sends an encoded frame of a layer of a track of simulcast, of its RID: as <see cref="SendFrame(MediaTrack,
+        /// ReadOnlySpan{byte}, uint, int)"/>, of the layer's source. Of a RID of null, of the track's.
+        /// </summary>
+        /// <exception cref="NotSupportedException">Of the format of a codec of no packetizer of <see cref="PeerConnectionOptions.Packetizers"/>.</exception>
+        public bool SendFrame(MediaTrack track, string rid, ReadOnlySpan<byte> frame, uint timestamp, int payloadType)
+        {
+            if (track == null)
+                throw new ArgumentNullException(nameof(track));
+            var format = track.GetFormat(payloadType);
+            if (format == null)
+                return false;
+            var key = (track, rid, payloadType);
+            if (!_packetizers.TryGetValue(key, out var writer) || !string.Equals(writer.Codec, format.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!_options.Packetizers.TryGetValue(format.Name, out var create))
+                    throw new NotSupportedException($"No packetizer of {format.Name}: see PeerConnectionOptions.Packetizers");
+                writer = new FrameWriter(this, track, rid, payloadType, format.Name, create(format) ?? throw new InvalidOperationException($"The packetizer of {format.Name} made none"));
+                _packetizers[key] = writer;
+            }
+            return writer.Packetizer.Packetize(frame, timestamp, writer);
+        }
 
         // of the tests: a packet sent as lost, of its sequence number, to have the peer ask for it again
         internal Func<ushort, bool> DropOutgoing { get; set; }

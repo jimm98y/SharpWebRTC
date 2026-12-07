@@ -30,7 +30,7 @@ namespace SharpWebRTC
     /// packet is marked; the first of a temporal unit of a sequence header has N, the start of a coded video sequence. Of
     /// one buffer reused: sending allocates nothing.
     /// </summary>
-    public sealed class Av1Packetizer
+    internal sealed class Av1Packetizer : IRtpPacketizer
     {
         /// <summary>
         /// The largest payload sent by default: of a datagram of 1200 bytes, room for the RTP header, its extensions, the
@@ -38,8 +38,6 @@ namespace SharpWebRTC
         /// </summary>
         public const int DefaultMaxPayload = 1100;
 
-        private readonly PeerConnection _connection;
-        private readonly MediaTrack _track;
         private readonly int _maxPayload;
         private readonly byte[] _packet;
         private int _length;
@@ -47,19 +45,17 @@ namespace SharpWebRTC
         private bool _sequenceHeader, _first;
 
         /// <param name="maxPayload">The largest payload of a packet.</param>
-        public Av1Packetizer(PeerConnection connection, MediaTrack track, int maxPayload = DefaultMaxPayload)
+        public Av1Packetizer(int maxPayload = DefaultMaxPayload)
         {
-            _connection = connection ?? throw new ArgumentNullException(nameof(connection));
-            _track = track ?? throw new ArgumentNullException(nameof(track));
             if (maxPayload < 16)
                 throw new ArgumentOutOfRangeException(nameof(maxPayload));
             _maxPayload = maxPayload;
             _packet = new byte[maxPayload];
         }
 
-        /// <summary>Sends a temporal unit, its OBUs of the low overhead bitstream format, at its RTP timestamp, of the payload type given.</summary>
-        /// <returns>False where a packet of it was not sent: see <see cref="PeerConnection.SendRtp(MediaTrack, ReadOnlySpan{byte}, uint, bool, int)"/>.</returns>
-        public bool Send(ReadOnlySpan<byte> temporalUnit, uint timestamp, int payloadType)
+        /// <summary>Sends a temporal unit, its OBUs of the low overhead bitstream format, at its RTP timestamp.</summary>
+        /// <returns>False where the writer did not send a packet of it.</returns>
+        public bool Packetize(ReadOnlySpan<byte> temporalUnit, uint timestamp, IRtpPayloadWriter writer)
         {
             bool sent = true;
             _sequenceHeader = false;
@@ -88,9 +84,9 @@ namespace SharpWebRTC
                 if (headerLength == 2)
                     header[1] = obu[1];
                 var data = temporalUnit.Slice(payload, i - payload);
-                sent &= Element(header.Slice(0, headerLength), data, timestamp, payloadType);
+                sent &= Element(header.Slice(0, headerLength), data, timestamp, writer);
                 if (start == last)
-                    sent &= Flush(timestamp, payloadType, true, false);
+                    sent &= Flush(timestamp, writer, true, false);
             }
             return sent;
         }
@@ -105,7 +101,7 @@ namespace SharpWebRTC
         }
 
         // an OBU element, its header and its payload: in the packet as it is, or in fragments where it does not fit
-        private bool Element(ReadOnlySpan<byte> header, ReadOnlySpan<byte> data, uint timestamp, int payloadType)
+        private bool Element(ReadOnlySpan<byte> header, ReadOnlySpan<byte> data, uint timestamp, IRtpPayloadWriter writer)
         {
             bool sent = true;
             int size = header.Length + data.Length;
@@ -120,7 +116,7 @@ namespace SharpWebRTC
                 if (count <= 0)
                 {
                     // no room left here: the next packet
-                    sent &= Flush(timestamp, payloadType, false, false);
+                    sent &= Flush(timestamp, writer, false, false);
                     Begin();
                     continue;
                 }
@@ -130,7 +126,7 @@ namespace SharpWebRTC
                 if (offset < size)
                 {
                     // Y: the element goes on in the next packet, of Z
-                    sent &= Flush(timestamp, payloadType, false, true);
+                    sent &= Flush(timestamp, writer, false, true);
                     Begin();
                     _packet[0] |= 0x80;
                 }
@@ -138,14 +134,14 @@ namespace SharpWebRTC
             return sent;
         }
 
-        private bool Flush(uint timestamp, int payloadType, bool marker, bool fragmented)
+        private bool Flush(uint timestamp, IRtpPayloadWriter writer, bool marker, bool fragmented)
         {
             if (_length <= 1)
                 return true;
             if (fragmented)
                 _packet[0] |= 0x40;
             _first = false;
-            bool sent = _connection.SendRtp(_track, _packet.AsSpan(0, _length), timestamp, marker, payloadType);
+            bool sent = writer.Write(_packet.AsSpan(0, _length), timestamp, marker);
             _length = 1;
             return sent;
         }
@@ -156,7 +152,7 @@ namespace SharpWebRTC
     /// bitstream format a decoder takes: a temporal delimiter first, then each OBU of its size field. One of a packet lost -
     /// a gap of sequence numbers, a marker missed, a fragment of no start - is dropped whole.
     /// </summary>
-    public sealed class Av1Depacketizer
+    internal sealed class Av1Depacketizer : IFrameDepacketizer
     {
         private readonly AccessUnitBuffer _unit = new AccessUnitBuffer();
         // an OBU element of fragments, put together: of no fragment pending, -1
@@ -168,6 +164,9 @@ namespace SharpWebRTC
 
         /// <summary>The bytes of the temporal unit in <see cref="Buffer"/>.</summary>
         public int Length => _unit.Length;
+
+        /// <summary>The temporal units, or frames, dropped so far.</summary>
+        public int Dropped => _unit.Dropped;
 
         /// <summary>A packet received, of its payload.</summary>
         public AccessUnitState Add(RtpPacketEventArgs packet)

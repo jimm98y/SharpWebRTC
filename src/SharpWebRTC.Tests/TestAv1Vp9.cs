@@ -86,9 +86,10 @@ namespace SharpWebRTC.Tests
                 byte[] first = TemporalDelimiter.Concat(sequenceHeader).Concat(key).Concat(layer).Concat(padding).ToArray();
                 byte[] next = TemporalDelimiter.Concat(Obu(6, Filler(200, 4))).ToArray();
 
-                var packetizer = new Av1Packetizer(sender, track);
-                Assert.IsTrue(packetizer.Send(first, 3000, 96));
-                Assert.IsTrue(packetizer.Send(next, 6000, 96));
+                var packetizer = new Av1Packetizer();
+                var writer = new TrackWriter(sender, track, 96);
+                Assert.IsTrue(packetizer.Packetize(first, 3000, writer));
+                Assert.IsTrue(packetizer.Packetize(next, 6000, writer));
                 var packets = await Received(payloads, 2);
 
                 Assert.IsTrue(packets.All(p => p.Payload.Length <= Av1Packetizer.DefaultMaxPayload));
@@ -162,9 +163,10 @@ namespace SharpWebRTC.Tests
             {
                 byte[] key = Vp9Frame(true, 640, 480, 5000, 1);
                 byte[] next = Vp9Frame(false, 0, 0, 300, 2);
-                var packetizer = new Vp9Packetizer(sender, track);
-                Assert.IsTrue(packetizer.Send(key, 3000, 96));
-                Assert.IsTrue(packetizer.Send(next, 6000, 96));
+                var packetizer = new Vp9Packetizer();
+                var writer = new TrackWriter(sender, track, 96);
+                Assert.IsTrue(packetizer.Packetize(key, 3000, writer));
+                Assert.IsTrue(packetizer.Packetize(next, 6000, writer));
                 var packets = await Received(payloads, 2);
 
                 Assert.IsTrue(packets.All(p => p.Payload.Length <= Vp9Packetizer.DefaultMaxPayload));

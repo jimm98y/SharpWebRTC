@@ -8,10 +8,14 @@ namespace Samples
 {
     public static class Peers
     {
-        /// <summary>A peer connection of this machine's loopback alone, as two of one app, or two apps of one machine, connect.</summary>
+        /// <summary>
+        /// A peer connection of this machine's loopback alone, as two of one app, or two apps of one machine, connect: of the
+        /// codecs of <see cref="VideoCodecs"/>.
+        /// </summary>
         public static PeerConnection Create(PeerConnectionOptions options = null)
         {
             options ??= new PeerConnectionOptions();
+            VideoCodecs.Apply(options);
             options.Ice ??= new IceAgentOptions();
             options.Ice.IncludeLoopback = true;
             options.Ice.AddressFilter ??= address => IPAddress.IsLoopback(address) && address.AddressFamily == AddressFamily.InterNetwork;
