@@ -45,6 +45,14 @@ namespace SharpWebRTC
         private readonly int[] _pendingStart, _pendingLength;
         private int _pending, _pendingSize;
 
+        /// <param name="codec">The codec's encoding name, as the rtpmap has it (<see cref="SDP.RtpFormat.Name"/>): "H264" or "H265", of any case.</param>
+        /// <param name="maxPayload">The largest payload of a packet: of a NAL unit larger, fragments.</param>
+        public H26xPacketizer(PeerConnection connection, MediaTrack track, string codec, int maxPayload = DefaultMaxPayload)
+            : this(connection, track, H26x.IsH265(codec, nameof(codec)), maxPayload)
+        {
+        }
+
+        /// <param name="h265">H.265 where true, H.264 where false.</param>
         /// <param name="maxPayload">The largest payload of a packet: of a NAL unit larger, fragments.</param>
         public H26xPacketizer(PeerConnection connection, MediaTrack track, bool h265, int maxPayload = DefaultMaxPayload)
         {
@@ -186,12 +194,15 @@ namespace SharpWebRTC
         }
     }
 
-    /// <summary>What <see cref="H26xDepacketizer.Add(RtpPacketEventArgs)"/> made of a packet.</summary>
+    /// <summary>
+    /// What a depacketizer made of a packet: <see cref="H26xDepacketizer"/>, <see cref="Av1Depacketizer"/>,
+    /// <see cref="Vp9Depacketizer"/>.
+    /// </summary>
     public enum AccessUnitState
     {
         /// <summary>Of an access unit not yet whole.</summary>
         Incomplete,
-        /// <summary>An access unit whole: in <see cref="H26xDepacketizer.Buffer"/>, of <see cref="H26xDepacketizer.Length"/> bytes.</summary>
+        /// <summary>An access unit whole: in the depacketizer's Buffer, of its Length bytes.</summary>
         Complete,
         /// <summary>
         /// An access unit dropped, a packet of it lost: the pictures after it may refer to it, so ask for a key frame
@@ -208,18 +219,19 @@ namespace SharpWebRTC
     public sealed class H26xDepacketizer
     {
         private readonly bool _h265;
-        private byte[] _buffer = new byte[64 * 1024];
-        private bool _broken, _done = true, _started;
-        private ushort _sequence;
-        private uint _timestamp;
+        private readonly AccessUnitBuffer _unit = new AccessUnitBuffer();
 
+        /// <param name="codec">The codec's encoding name, as the rtpmap has it (<see cref="SDP.RtpFormat.Name"/>): "H264" or "H265", of any case.</param>
+        public H26xDepacketizer(string codec) => _h265 = H26x.IsH265(codec, nameof(codec));
+
+        /// <param name="h265">H.265 where true, H.264 where false.</param>
         public H26xDepacketizer(bool h265) => _h265 = h265;
 
         /// <summary>The last access unit made whole, its first <see cref="Length"/> bytes; reused for the next.</summary>
-        public byte[] Buffer => _buffer;
+        public byte[] Buffer => _unit.Buffer;
 
         /// <summary>The bytes of the access unit in <see cref="Buffer"/>.</summary>
-        public int Length { get; private set; }
+        public int Length => _unit.Length;
 
         /// <summary>A packet received, of its payload.</summary>
         public AccessUnitState Add(RtpPacketEventArgs packet)
@@ -232,25 +244,7 @@ namespace SharpWebRTC
         /// <summary>A packet's payload, of its sequence number, timestamp and marker.</summary>
         public AccessUnitState Add(ReadOnlySpan<byte> payload, ushort sequenceNumber, uint timestamp, bool marker)
         {
-            var state = AccessUnitState.Incomplete;
-            bool gap = _started && sequenceNumber != (ushort)(_sequence + 1);
-            if (!_done && _started && timestamp != _timestamp)
-            {
-                // the next access unit before the last one's marker: the last one dropped
-                state = AccessUnitState.Lost;
-                _done = true;
-            }
-            if (_done)
-            {
-                Length = 0;
-                _done = false;
-                _broken = false;
-            }
-            _broken |= gap;
-            _started = true;
-            _sequence = sequenceNumber;
-            _timestamp = timestamp;
-
+            var state = _unit.Begin(sequenceNumber, timestamp, out _);
             int header = _h265 ? 2 : 1;
             if (payload.Length > header)
             {
@@ -263,7 +257,7 @@ namespace SharpWebRTC
                         int size = (payload[i] << 8) | payload[i + 1];
                         if (size == 0 || i + 2 + size > payload.Length)
                         {
-                            _broken = true;
+                            _unit.Broken = true;
                             break;
                         }
                         Append(payload.Slice(i + 2, size), true);
@@ -294,34 +288,99 @@ namespace SharpWebRTC
                     Append(payload, true);
                 }
             }
-
-            if (!marker)
-                return state;
-            _done = true;
-            if (_broken || Length == 0)
-                return AccessUnitState.Lost;
-            return AccessUnitState.Complete;
+            return _unit.End(state, marker);
         }
 
         private void Append(ReadOnlySpan<byte> data, bool startCode)
         {
-            int needed = Length + data.Length + 4;
-            if (needed > _buffer.Length)
-                Array.Resize(ref _buffer, Math.Max(needed, _buffer.Length * 2));
+            var span = _unit.Reserve(data.Length + (startCode ? 4 : 0));
             if (startCode)
             {
-                _buffer[Length++] = 0;
-                _buffer[Length++] = 0;
-                _buffer[Length++] = 0;
-                _buffer[Length++] = 1;
+                span[0] = span[1] = span[2] = 0;
+                span[3] = 1;
+                span = span.Slice(4);
             }
-            data.CopyTo(_buffer.AsSpan(Length));
-            Length += data.Length;
+            data.CopyTo(span);
         }
+    }
+
+    /// <summary>
+    /// The access unit a depacketizer puts together, of packets in order: one of a timestamp each, whole of its marker; of a
+    /// gap of sequence numbers, or of the next timestamp before the marker, dropped.
+    /// </summary>
+    internal sealed class AccessUnitBuffer
+    {
+        private bool _open, _started;
+        private ushort _sequence;
+        private uint _timestamp;
+
+        internal byte[] Buffer = new byte[64 * 1024];
+        internal int Length;
+        /// <summary>Of a packet lost or one not understood: the access unit to be dropped at its marker.</summary>
+        internal bool Broken;
+
+        /// <summary>A packet come: of a new access unit, the buffer emptied, <paramref name="begun"/>.</summary>
+        /// <returns><see cref="AccessUnitState.Lost"/> where the last access unit's marker never came.</returns>
+        internal AccessUnitState Begin(ushort sequenceNumber, uint timestamp, out bool begun)
+        {
+            var state = AccessUnitState.Incomplete;
+            bool gap = _started && sequenceNumber != (ushort)(_sequence + 1);
+            if (_open && timestamp != _timestamp)
+            {
+                // the next access unit before the last one's marker: the last one dropped
+                state = AccessUnitState.Lost;
+                _open = false;
+            }
+            begun = !_open;
+            if (begun)
+            {
+                Length = 0;
+                Broken = false;
+                _open = true;
+            }
+            Broken |= gap;
+            _started = true;
+            _sequence = sequenceNumber;
+            _timestamp = timestamp;
+            return state;
+        }
+
+        /// <summary>The packet's content added: of its marker, the access unit whole, or dropped.</summary>
+        internal AccessUnitState End(AccessUnitState state, bool marker)
+        {
+            if (!marker)
+                return state;
+            _open = false;
+            return Broken || Length == 0 ? AccessUnitState.Lost : AccessUnitState.Complete;
+        }
+
+        /// <summary>The next <paramref name="count"/> bytes of the access unit, to be written.</summary>
+        internal Span<byte> Reserve(int count)
+        {
+            if (Length + count > Buffer.Length)
+                Array.Resize(ref Buffer, Math.Max(Length + count, Buffer.Length * 2));
+            var span = Buffer.AsSpan(Length, count);
+            Length += count;
+            return span;
+        }
+
+        internal void Append(ReadOnlySpan<byte> data) => data.CopyTo(Reserve(data.Length));
     }
 
     internal static class H26x
     {
+        /// <summary>Of an encoding name, "H264" or "H265" of any case, whether H.265; of any other, an exception.</summary>
+        internal static bool IsH265(string codec, string paramName)
+        {
+            if (codec == null)
+                throw new ArgumentNullException(paramName);
+            if (string.Equals(codec, "H265", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (string.Equals(codec, "H264", StringComparison.OrdinalIgnoreCase))
+                return false;
+            throw new ArgumentException($"Not H.264 or H.265: {codec}", paramName);
+        }
+
         /// <summary>The next start code at or after <paramref name="from"/>, of 3 bytes or 4, or -1.</summary>
         internal static int NextStartCode(ReadOnlySpan<byte> data, int from, out int length)
         {
