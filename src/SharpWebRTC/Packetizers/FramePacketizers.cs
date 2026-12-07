@@ -44,7 +44,7 @@ namespace SharpWebRTC
 
     /// <summary>
     /// The packetizers and depacketizers of <see cref="PeerConnectionOptions"/> at first, of their encoding names: H.264,
-    /// H.265, AV1 and VP9 of their payload formats; Opus, G.711 and G.722 a frame a packet, as it is.
+    /// H.265, AV1, VP9 and VP8 of their payload formats; Opus, G.711 and G.722 a frame a packet, as it is.
     /// </summary>
     internal static class FramePacketizers
     {
@@ -55,6 +55,7 @@ namespace SharpWebRTC
                 ["H265"] = format => new H26xPacketizer(true),
                 ["AV1"] = format => new Av1Packetizer(),
                 ["VP9"] = format => new Vp9Packetizer(),
+                ["VP8"] = format => new Vp8Packetizer(),
                 ["opus"] = format => FramePacketizer.Instance,
                 ["PCMU"] = format => FramePacketizer.Instance,
                 ["PCMA"] = format => FramePacketizer.Instance,
@@ -68,6 +69,7 @@ namespace SharpWebRTC
                 ["H265"] = format => new AccessUnits(new H26xDepacketizer(true)),
                 ["AV1"] = format => new AccessUnits(new Av1Depacketizer()),
                 ["VP9"] = format => new AccessUnits(new Vp9Depacketizer()),
+                ["VP8"] = format => new AccessUnits(new Vp8Depacketizer()),
                 ["opus"] = format => FramePacket.Instance,
                 ["PCMU"] = format => FramePacket.Instance,
                 ["PCMA"] = format => FramePacket.Instance,

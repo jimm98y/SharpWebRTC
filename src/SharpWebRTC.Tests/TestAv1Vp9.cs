@@ -8,8 +8,8 @@ using System.Threading.Tasks;
 namespace SharpWebRTC.Tests
 {
     /// <summary>
-    /// AV1 temporal units sent of <see cref="Av1Packetizer"/> and VP9 frames of <see cref="Vp9Packetizer"/>, put together
-    /// again of <see cref="Av1Depacketizer"/> and <see cref="Vp9Depacketizer"/>: OBUs aggregated and fragmented, a frame
+    /// AV1 temporal units sent of <see cref="Av1Packetizer"/>, VP9 frames of <see cref="Vp9Packetizer"/> and VP8 of
+    /// <see cref="Vp8Packetizer"/>, put together again of their depacketizers: OBUs aggregated and fragmented, a frame
     /// larger than a packet fragmented, and one of a packet lost dropped.
     /// </summary>
     [TestClass]
@@ -209,6 +209,66 @@ namespace SharpWebRTC.Tests
 
             // a first packet of no B: its start lost
             Assert.AreEqual(AccessUnitState.Lost, depacketizer.Add(new byte[] { 0x84, 0x80, 4, 1 }, 15, 12000, true));
+        }
+
+        [TestMethod]
+        public async Task FramesOfVp8ArriveAsTheyWereSent()
+        {
+            var (sender, receiver, track, payloads) = await Connect("VP8");
+            using (sender)
+            using (receiver)
+            {
+                // a key frame's tag, P of 0, then the start code; a frame not a key frame, P of 1
+                byte[] key = new byte[] { 0x10, 0x02, 0x00, 0x9D, 0x01, 0x2A }.Concat(Filler(5000, 1)).ToArray();
+                byte[] next = new byte[] { 0x31 }.Concat(Filler(300, 2)).ToArray();
+                var packetizer = new Vp8Packetizer();
+                var writer = new TrackWriter(sender, track, 96);
+                Assert.IsTrue(packetizer.Packetize(key, 3000, writer));
+                Assert.IsTrue(packetizer.Packetize(next, 6000, writer));
+                var packets = await Received(payloads, 2);
+
+                Assert.IsTrue(packets.All(p => p.Payload.Length <= Vp8Packetizer.DefaultMaxPayload));
+                var keyPackets = packets.Where(p => p.Timestamp == 3000).ToArray();
+                Assert.AreEqual(5, keyPackets.Length, "the key frame in fragments");
+                Assert.AreEqual(0x90, keyPackets[0].Payload[0], "X and S of partition 0 on the first");
+                Assert.IsTrue(keyPackets.Skip(1).All(p => p.Payload[0] == 0x80), "X alone on the rest");
+                Assert.IsTrue(packets.All(p => p.Payload[1] == 0x80 && (p.Payload[2] & 0x80) != 0), "I, a picture ID of 15 bits");
+                Assert.IsTrue(keyPackets.Take(4).All(p => !p.Marker) && keyPackets[4].Marker, "the last marked");
+                var inter = packets.Single(p => p.Timestamp == 6000).Payload;
+                Assert.AreEqual(0x90, inter[0]);
+                int PictureId(byte[] payload) => ((payload[2] & 0x7F) << 8) | payload[3];
+                Assert.AreEqual((PictureId(keyPackets[0].Payload) + 1) & 0x7FFF, PictureId(inter));
+                Assert.IsTrue(keyPackets.All(p => PictureId(p.Payload) == PictureId(keyPackets[0].Payload)));
+
+                var depacketizer = new Vp8Depacketizer();
+                var frames = new List<byte[]>();
+                foreach (var p in packets)
+                    if (depacketizer.Add(p.Payload, p.Sequence, p.Timestamp, p.Marker) == AccessUnitState.Complete)
+                        frames.Add(depacketizer.Buffer.AsSpan(0, depacketizer.Length).ToArray());
+                Assert.AreEqual(2, frames.Count);
+                CollectionAssert.AreEqual(key, frames[0]);
+                CollectionAssert.AreEqual(next, frames[1]);
+            }
+        }
+
+        [TestMethod]
+        public void AFrameOfVp8OfAPacketLostIsDropped()
+        {
+            var depacketizer = new Vp8Depacketizer();
+            Assert.AreEqual(AccessUnitState.Incomplete, depacketizer.Add(new byte[] { 0x90, 0x80, 0x80, 1, 1, 2 }, 10, 3000, false));
+            // 11 lost
+            Assert.AreEqual(AccessUnitState.Lost, depacketizer.Add(new byte[] { 0x80, 0x80, 0x80, 1, 5, 6 }, 12, 3000, true));
+            Assert.AreEqual(AccessUnitState.Complete, depacketizer.Add(new byte[] { 0x90, 0x80, 0x80, 2, 7, 8 }, 13, 6000, true), "the next one whole");
+            CollectionAssert.AreEqual(new byte[] { 7, 8 }, depacketizer.Buffer.AsSpan(0, depacketizer.Length).ToArray());
+
+            // of no X; of a descriptor of every field: a picture ID of 7 bits, TL0PICIDX, TID and KEYIDX
+            Assert.AreEqual(AccessUnitState.Complete, depacketizer.Add(new byte[] { 0x10, 9 }, 14, 9000, true));
+            CollectionAssert.AreEqual(new byte[] { 9 }, depacketizer.Buffer.AsSpan(0, depacketizer.Length).ToArray());
+            Assert.AreEqual(AccessUnitState.Complete, depacketizer.Add(new byte[] { 0x90, 0xF0, 0x05, 0x01, 0x40, 3 }, 15, 12000, true));
+            CollectionAssert.AreEqual(new byte[] { 3 }, depacketizer.Buffer.AsSpan(0, depacketizer.Length).ToArray());
+
+            // a first packet of S of a partition not 0: the frame's start lost
+            Assert.AreEqual(AccessUnitState.Lost, depacketizer.Add(new byte[] { 0x91, 0x80, 0x80, 4, 1 }, 16, 15000, true));
         }
     }
 }
