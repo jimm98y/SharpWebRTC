@@ -5,6 +5,7 @@ Built of:
 1. [SharpICE](https://github.com/jimm98y/SharpICE) - ICE [RFC8445](https://www.rfc-editor.org/rfc/rfc8445) and STUN [RFC8489](https://www.rfc-editor.org/rfc/rfc8489)
 1. [SharpSRTP](https://github.com/jimm98y/SharpSRTP) - DTLS-SRTP [RFC5764](https://www.rfc-editor.org/rfc/rfc5764) and SRTP/SRTCP [RFC3711](https://www.rfc-editor.org/rfc/rfc3711)
 1. SharpSCTP - SCTP [RFC9260](https://www.rfc-editor.org/rfc/rfc9260) and data channels [RFC8831](https://www.rfc-editor.org/rfc/rfc8831), [RFC8832](https://www.rfc-editor.org/rfc/rfc8832)
+1. [SharpRTP](https://github.com/jimm98y/SharpRealTimeStreaming) - the codecs' RTP payload formats, of SharpRealTimeStreaming: for now a project of the repository alongside this one, `..\SharpRealTimeStreaming`, until it is published
 
 What it does:
 1. SDP offer and answer [RFC8829](https://www.rfc-editor.org/rfc/rfc8829): the media the offer sends, of the formats accepted, received; the rest rejected
@@ -66,6 +67,12 @@ connection.SetAnswer(answer);
 connection.AddRemoteCandidate(candidate);
 // once connected, each payload of its RTP timestamp, its marker and its payload type
 connection.SendRtp(video, payload, timestamp, marker, 102);
+```
+
+Of whole encoded frames in place of payloads, `SendFrame` cuts each into packets and `FrameReceived` puts them together again, of SharpRTP's packetizers and depacketizers: H.264, H.265 and H.266 of Annex B, AV1, VP9, VP8, Opus, G.711 and G.722, and the other payload formats SharpRTP has. `PeerConnectionOptions.Packetizers` and `Depacketizers` hold them of their encoding names, to add a codec or replace one of an `IRTPPacketizer` or `IRTPDepacketizer` of one's own:
+```cs
+connection.SendFrame(video, accessUnit, timestamp, 102);
+connection.FrameReceived += (s, e) => { /* a frame whole, of e.Buffer, e.Offset, e.Count; of VP8, VP9 and AV1, from the first key frame */ };
 ```
 
 ## WHIP and WHEP

@@ -1,3 +1,4 @@
+using SharpRTP;
 using SharpWebRTC.SDP;
 using System;
 using System.Collections.Concurrent;
@@ -8,8 +9,8 @@ using System.Threading.Tasks;
 namespace SharpWebRTC.Tests
 {
     /// <summary>
-    /// H.264 and H.265 access units sent of <see cref="H26xPacketizer"/> and put together again of <see cref="H26xDepacketizer"/>:
-    /// parameter sets aggregated, a slice larger than a packet fragmented, and an access unit of a packet lost dropped.
+    /// H.264 and H.265 access units sent of SharpRTP's packetizer on a connection, and put together again of its depacketizer:
+    /// parameter sets aggregated, a slice larger than a packet fragmented.
     /// </summary>
     [TestClass]
     public class TestH26x
@@ -56,12 +57,12 @@ namespace SharpWebRTC.Tests
                 ? new[] { Nal(32 << 1, 1, 24, 1), Nal(33 << 1, 1, 40, 2), Nal(34 << 1, 1, 8, 3), Nal(19 << 1, 1, 5000, 4) }
                 : new[] { Nal(0x67, 0x42, 12, 1), Nal(0x68, 0xCE, 4, 2), Nal(0x65, 0x88, 5000, 3) };
             byte[][] next = h265 ? new[] { Nal(1 << 1, 1, 300, 5) } : new[] { Nal(0x41, 0x9A, 300, 4) };
-            var packetizer = new H26xPacketizer(format.Name);
+            var packetizer = RTPPayloadFormats.CreatePacketizer(new RTPPayloadFormat(format.Name, format.ClockRate, 1, format.Parameters));
             var writer = new TrackWriter(sender, track, 96);
             Assert.IsTrue(packetizer.Packetize(AnnexB(key), 3000, writer));
             Assert.IsTrue(packetizer.Packetize(AnnexB(next, shortCodes: true), 6000, writer));
 
-            int expected = 1 + (int)Math.Ceiling(key.Last().Length / (double)(H26xPacketizer.DefaultMaxPayload - (h265 ? 3 : 2))) + 1;
+            int expected = 1 + (int)Math.Ceiling(key.Last().Length / (double)(writer.MaxPayload - (h265 ? 3 : 2))) + 1;
             while (payloads.Count < expected)
             {
                 Assert.IsTrue(DateTime.UtcNow < deadline, $"{expected} packets, of {payloads.Count}");
@@ -70,51 +71,13 @@ namespace SharpWebRTC.Tests
             var packets = payloads.ToArray();
             Assert.AreEqual(expected, packets.Length, "the parameter sets in one packet, the key frame's slice in fragments, the next picture in one");
             Assert.AreEqual(h265 ? 48 : 24, h265 ? (packets[0].Payload[0] >> 1) & 0x3F : packets[0].Payload[0] & 0x1F, "an aggregate first");
-            Assert.IsTrue(packets.All(p => p.Payload.Length <= H26xPacketizer.DefaultMaxPayload));
+            Assert.IsTrue(packets.All(p => p.Payload.Length <= writer.MaxPayload));
             CollectionAssert.AreEqual(new[] { false, true }, packets.Where(p => p.Timestamp == 3000).Select(p => p.Marker).Distinct().ToArray());
 
-            var depacketizer = new H26xDepacketizer(format.Name);
-            var units = new List<byte[]>();
-            foreach (var p in packets)
-                if (depacketizer.Add(p.Payload, p.Sequence, p.Timestamp, p.Marker) == AccessUnitState.Complete)
-                    units.Add(depacketizer.Buffer.AsSpan(0, depacketizer.Length).ToArray());
+            var units = FrameList.Of(format.Name, packets);
             Assert.AreEqual(2, units.Count);
             CollectionAssert.AreEqual(AnnexB(key), units[0]);
             CollectionAssert.AreEqual(AnnexB(next), units[1]);
-        }
-
-        [TestMethod]
-        public void TheCodecIsH264OrH265OfAnyCase()
-        {
-            foreach (var codec in new[] { "H264", "H265", "h264", "h265" })
-            {
-                Assert.IsNotNull(new H26xPacketizer(codec));
-                Assert.IsNotNull(new H26xDepacketizer(codec));
-            }
-            Assert.ThrowsExactly<ArgumentNullException>(() => new H26xPacketizer((string)null));
-            Assert.ThrowsExactly<ArgumentNullException>(() => new H26xDepacketizer((string)null));
-            foreach (var codec in new[] { "VP8", "AV1", "" })
-            {
-                Assert.AreEqual("codec", Assert.ThrowsExactly<ArgumentException>(() => new H26xPacketizer(codec)).ParamName);
-                Assert.AreEqual("codec", Assert.ThrowsExactly<ArgumentException>(() => new H26xDepacketizer(codec)).ParamName);
-            }
-        }
-
-        [TestMethod]
-        public void AnAccessUnitOfAPacketLostIsDropped()
-        {
-            var depacketizer = new H26xDepacketizer(false);
-            byte[] FuA(byte position, byte fill) => new byte[] { 0x7C, (byte)(position | 5), fill, fill };
-
-            Assert.AreEqual(AccessUnitState.Incomplete, depacketizer.Add(FuA(0x80, 1), 10, 3000, false));
-            // 11 lost
-            Assert.AreEqual(AccessUnitState.Lost, depacketizer.Add(FuA(0x40, 3), 12, 3000, true));
-            Assert.AreEqual(AccessUnitState.Complete, depacketizer.Add(new byte[] { 0x41, 9, 9 }, 13, 6000, true), "the next one whole");
-            CollectionAssert.AreEqual(new byte[] { 0, 0, 0, 1, 0x41, 9, 9 }, depacketizer.Buffer.AsSpan(0, depacketizer.Length).ToArray());
-
-            // a marker lost: of the next access unit's timestamp, the last one dropped
-            Assert.AreEqual(AccessUnitState.Incomplete, depacketizer.Add(FuA(0x80, 1), 14, 9000, false));
-            Assert.AreEqual(AccessUnitState.Lost, depacketizer.Add(FuA(0x80, 2), 16, 12000, false));
         }
     }
 }

@@ -1,3 +1,4 @@
+using SharpRTP;
 using SharpWebRTC.SDP;
 using System;
 using System.Collections.Concurrent;
@@ -14,7 +15,7 @@ namespace SharpWebRTC.Tests
     /// asked for.
     /// </summary>
     /// <summary>A packetizer's payloads sent on a track, of a payload type.</summary>
-    internal sealed class TrackWriter : IRtpPayloadWriter
+    internal sealed class TrackWriter : IRTPPayloadWriter
     {
         private readonly PeerConnection _connection;
         private readonly MediaTrack _track;
@@ -25,6 +26,27 @@ namespace SharpWebRTC.Tests
         public int MaxPayload => 1100;
 
         public bool Write(ReadOnlySpan<byte> payload, uint timestamp, bool marker) => _connection.SendRtp(_track, payload, timestamp, marker, _payloadType);
+    }
+
+    /// <summary>The frames of a depacketizer, each copied, and those it dropped.</summary>
+    internal sealed class FrameList : IRTPFrameSink
+    {
+        public readonly List<byte[]> Frames = new List<byte[]>();
+        public int Lost;
+
+        void IRTPFrameSink.Frame(byte[] buffer, int offset, int count, uint timestamp) => Frames.Add(buffer.AsSpan(offset, count).ToArray());
+
+        void IRTPFrameSink.Lost() => Lost++;
+
+        /// <summary>The frames of payloads received, of SharpRTP's depacketizer of a codec.</summary>
+        public static List<byte[]> Of(string codec, IEnumerable<(byte[] Payload, ushort Sequence, uint Timestamp, bool Marker)> packets)
+        {
+            var depacketizer = RTPPayloadFormats.CreateDepacketizer(new RTPPayloadFormat(codec, 90000));
+            var sink = new FrameList();
+            foreach (var p in packets)
+                depacketizer.Depacketize(p.Payload, p.Sequence, p.Timestamp, p.Marker, sink);
+            return sink.Frames;
+        }
     }
 
     [TestClass]
@@ -63,6 +85,18 @@ namespace SharpWebRTC.Tests
             {
                 new byte[] { 0x12, 0x00, 0x0A, 12 }.Concat(Filler(12, 1)).Concat(new byte[] { 0x32, 0x88, 0x27 }).Concat(Filler(5000, 2)).ToArray(),
                 new byte[] { 0x12, 0x00, 0x32, 0xAC, 0x02 }.Concat(Filler(300, 3)).ToArray(),
+            },
+            // of VP9 a key frame's uncompressed header (VP9 6.2) - profile 0, its sync code, BT.601, 640 by 480 - then an
+            //  inter frame; of VP8 a key frame's tag and start code, then an inter frame: frames before a key frame are dropped
+            "VP9" => new[]
+            {
+                Prefixed(new byte[] { 0x82, 0x49, 0x83, 0x42, 0x20, 0x27, 0xF0, 0x1D, 0xF0 }, Filler(5000, 1)),
+                Prefixed(new byte[] { 0x86 }, Filler(300, 2)),
+            },
+            "VP8" => new[]
+            {
+                Prefixed(new byte[] { 0x10, 0x02, 0x00, 0x9D, 0x01, 0x2A }, Filler(5000, 1)),
+                Prefixed(new byte[] { 0x31 }, Filler(300, 2)),
             },
             _ => new[] { Filler(5000, 1), Filler(300, 2) },
         };
@@ -159,11 +193,13 @@ namespace SharpWebRTC.Tests
         }
 
         // a payload format of the tests' own: of each packet a byte first, 1 of a frame's first packet; the last marked
-        private sealed class ChunkPacketizer : IRtpPacketizer
+        private sealed class ChunkPacketizer : IRTPPacketizer
         {
             public int Frames;
 
-            public bool Packetize(ReadOnlySpan<byte> frame, uint timestamp, IRtpPayloadWriter writer)
+            public bool IsKeyFrame(ReadOnlySpan<byte> frame) => true;
+
+            public bool Packetize(ReadOnlySpan<byte> frame, uint timestamp, IRTPPayloadWriter writer)
             {
                 Frames++;
                 var packet = new byte[writer.MaxPayload];
@@ -180,16 +216,15 @@ namespace SharpWebRTC.Tests
             }
         }
 
-        private sealed class ChunkDepacketizer : IRtpDepacketizer
+        private sealed class ChunkDepacketizer : IRTPDepacketizer
         {
             private readonly List<byte> _frame = new List<byte>();
             private bool _started;
             public int Packets;
 
-            public void Depacketize(RtpPacketEventArgs packet, IRtpFrameSink sink)
+            public void Depacketize(ReadOnlySpan<byte> payload, ushort sequenceNumber, uint timestamp, bool marker, IRTPFrameSink sink)
             {
                 Packets++;
-                var payload = packet.Buffer.AsSpan(packet.PayloadOffset, packet.PayloadCount);
                 if (payload[0] == 1)
                 {
                     _frame.Clear();
@@ -198,11 +233,11 @@ namespace SharpWebRTC.Tests
                 if (!_started)
                     return;
                 _frame.AddRange(payload.Slice(1).ToArray());
-                if (packet.Marker)
+                if (marker)
                 {
                     _started = false;
                     var frame = _frame.ToArray();
-                    sink.Frame(frame, 0, frame.Length, packet.Timestamp);
+                    sink.Frame(frame, 0, frame.Length, timestamp);
                 }
             }
         }
@@ -353,7 +388,7 @@ namespace SharpWebRTC.Tests
         }
 
         // the RTP packets of a packetizer, of a header of their own: sequence numbers and timestamps written as they go
-        private sealed class PacketWriter : IRtpPayloadWriter
+        private sealed class PacketWriter : IRTPPayloadWriter
         {
             private readonly int _payloadType;
             public readonly List<(byte[] Packet, int Frame)> Packets = new List<(byte[], int)>();

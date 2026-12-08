@@ -1,4 +1,5 @@
 using SharpMediaFoundationInterop.Codecs;
+using SharpRTP;
 using SharpWebRTC;
 using SharpWebRTC.SDP;
 
@@ -13,7 +14,7 @@ namespace Samples
     /// </summary>
     public sealed class VideoCodecInfo
     {
-        public VideoCodecInfo(VideoCodec codec, FrameSizeReader tryGetSize, Func<RtpFormat, IRtpPacketizer> packetizer = null, Func<RtpFormat, IRtpDepacketizer> depacketizer = null)
+        public VideoCodecInfo(VideoCodec codec, FrameSizeReader tryGetSize, Func<RtpFormat, IRTPPacketizer> packetizer = null, Func<RtpFormat, IRTPDepacketizer> depacketizer = null)
         {
             Codec = codec;
             TryGetSize = tryGetSize ?? throw new ArgumentNullException(nameof(tryGetSize));
@@ -25,10 +26,10 @@ namespace Samples
         public FrameSizeReader TryGetSize { get; }
 
         /// <summary>Of none, SharpWebRTC's of the codec's name.</summary>
-        public Func<RtpFormat, IRtpPacketizer> Packetizer { get; }
+        public Func<RtpFormat, IRTPPacketizer> Packetizer { get; }
 
         /// <summary>Of none, SharpWebRTC's of the codec's name.</summary>
-        public Func<RtpFormat, IRtpDepacketizer> Depacketizer { get; }
+        public Func<RtpFormat, IRTPDepacketizer> Depacketizer { get; }
     }
 
     /// <summary>

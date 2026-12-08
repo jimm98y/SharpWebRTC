@@ -1,3 +1,4 @@
+using SharpRTP;
 using SharpWebRTC.SDP;
 using System;
 using System.Collections.Concurrent;
@@ -8,9 +9,8 @@ using System.Threading.Tasks;
 namespace SharpWebRTC.Tests
 {
     /// <summary>
-    /// AV1 temporal units sent of <see cref="Av1Packetizer"/>, VP9 frames of <see cref="Vp9Packetizer"/> and VP8 of
-    /// <see cref="Vp8Packetizer"/>, put together again of their depacketizers: OBUs aggregated and fragmented, a frame
-    /// larger than a packet fragmented, and one of a packet lost dropped.
+    /// AV1 temporal units, VP9 frames and VP8 frames sent of SharpRTP's packetizers on a connection, put together again of
+    /// its depacketizers: OBUs aggregated and fragmented, a frame larger than a packet fragmented.
     /// </summary>
     [TestClass]
     public class TestAv1Vp9
@@ -86,13 +86,13 @@ namespace SharpWebRTC.Tests
                 byte[] first = TemporalDelimiter.Concat(sequenceHeader).Concat(key).Concat(layer).Concat(padding).ToArray();
                 byte[] next = TemporalDelimiter.Concat(Obu(6, Filler(200, 4))).ToArray();
 
-                var packetizer = new Av1Packetizer();
+                var packetizer = RTPPayloadFormats.CreatePacketizer(new RTPPayloadFormat("AV1", 90000));
                 var writer = new TrackWriter(sender, track, 96);
                 Assert.IsTrue(packetizer.Packetize(first, 3000, writer));
                 Assert.IsTrue(packetizer.Packetize(next, 6000, writer));
                 var packets = await Received(payloads, 2);
 
-                Assert.IsTrue(packets.All(p => p.Payload.Length <= Av1Packetizer.DefaultMaxPayload));
+                Assert.IsTrue(packets.All(p => p.Payload.Length <= writer.MaxPayload));
                 Assert.IsTrue(packets.Length >= 6, "the frame of 5000 bytes in fragments");
                 Assert.AreEqual(0x08, packets[0].Payload[0] & 0x08, "N: of a sequence header, the start of a coded video sequence");
                 Assert.IsTrue(packets.Skip(1).All(p => (p.Payload[0] & 0x08) == 0), "N on the first packet alone");
@@ -100,36 +100,11 @@ namespace SharpWebRTC.Tests
                 for (int i = 1; i < packets.Length; i++)
                     Assert.AreEqual((packets[i - 1].Payload[0] & 0x40) != 0, (packets[i].Payload[0] & 0x80) != 0, "Z of a fragment after Y");
 
-                var depacketizer = new Av1Depacketizer();
-                var units = new List<byte[]>();
-                foreach (var p in packets)
-                    if (depacketizer.Add(p.Payload, p.Sequence, p.Timestamp, p.Marker) == AccessUnitState.Complete)
-                        units.Add(depacketizer.Buffer.AsSpan(0, depacketizer.Length).ToArray());
+                var units = FrameList.Of("AV1", packets);
                 Assert.AreEqual(2, units.Count);
                 CollectionAssert.AreEqual(TemporalDelimiter.Concat(sequenceHeader).Concat(key).Concat(layer).ToArray(), units[0]);
                 CollectionAssert.AreEqual(next, units[1]);
             }
-        }
-
-        [TestMethod]
-        public void ATemporalUnitOfAv1OfAPacketLostIsDropped()
-        {
-            var depacketizer = new Av1Depacketizer();
-            // a frame OBU of no size field, in two fragments: the second lost
-            Assert.AreEqual(AccessUnitState.Incomplete, depacketizer.Add(new byte[] { 0x40, 3, 0x30, 1, 2 }, 10, 3000, false));
-            Assert.AreEqual(AccessUnitState.Lost, depacketizer.Add(new byte[] { 0x80, 2, 5, 6 }, 12, 3000, true));
-
-            // W of 1: the element of no length
-            Assert.AreEqual(AccessUnitState.Complete, depacketizer.Add(new byte[] { 0x10, 0x30, 1, 2 }, 13, 6000, true), "the next one whole");
-            CollectionAssert.AreEqual(new byte[] { 0x12, 0, 0x32, 2, 1, 2 }, depacketizer.Buffer.AsSpan(0, depacketizer.Length).ToArray());
-
-            // a fragment's continuation of no start
-            Assert.AreEqual(AccessUnitState.Lost, depacketizer.Add(new byte[] { 0x90, 1, 2 }, 14, 9000, true));
-            // a fragment that was to go on, in the last packet
-            Assert.AreEqual(AccessUnitState.Lost, depacketizer.Add(new byte[] { 0x50, 0x30, 1 }, 15, 12000, true));
-            // a marker lost: of the next temporal unit's timestamp, the last one dropped
-            Assert.AreEqual(AccessUnitState.Incomplete, depacketizer.Add(new byte[] { 0x10, 0x30, 1 }, 16, 15000, false));
-            Assert.AreEqual(AccessUnitState.Lost, depacketizer.Add(new byte[] { 0x10, 0x30, 2 }, 17, 18000, false));
         }
 
         // a frame of VP9 of the uncompressed header of a key frame (VP9 6.2), profile 0, of its size; else of an inter frame
@@ -163,13 +138,13 @@ namespace SharpWebRTC.Tests
             {
                 byte[] key = Vp9Frame(true, 640, 480, 5000, 1);
                 byte[] next = Vp9Frame(false, 0, 0, 300, 2);
-                var packetizer = new Vp9Packetizer();
+                var packetizer = RTPPayloadFormats.CreatePacketizer(new RTPPayloadFormat("VP9", 90000));
                 var writer = new TrackWriter(sender, track, 96);
                 Assert.IsTrue(packetizer.Packetize(key, 3000, writer));
                 Assert.IsTrue(packetizer.Packetize(next, 6000, writer));
                 var packets = await Received(payloads, 2);
 
-                Assert.IsTrue(packets.All(p => p.Payload.Length <= Vp9Packetizer.DefaultMaxPayload));
+                Assert.IsTrue(packets.All(p => p.Payload.Length <= writer.MaxPayload));
                 var keyPackets = packets.Where(p => p.Timestamp == 3000).ToArray();
                 Assert.AreEqual(5, keyPackets.Length, "the key frame in fragments");
                 Assert.AreEqual(0x80 | 0x08 | 0x02, keyPackets[0].Payload[0], "I, B and V: not P, of a key frame");
@@ -182,33 +157,11 @@ namespace SharpWebRTC.Tests
                 Assert.AreEqual((PictureId(keyPackets[0].Payload) + 1) & 0x7FFF, PictureId(inter));
                 Assert.IsTrue(keyPackets.All(p => PictureId(p.Payload) == PictureId(keyPackets[0].Payload)));
 
-                var depacketizer = new Vp9Depacketizer();
-                var frames = new List<byte[]>();
-                foreach (var p in packets)
-                    if (depacketizer.Add(p.Payload, p.Sequence, p.Timestamp, p.Marker) == AccessUnitState.Complete)
-                        frames.Add(depacketizer.Buffer.AsSpan(0, depacketizer.Length).ToArray());
+                var frames = FrameList.Of("VP9", packets);
                 Assert.AreEqual(2, frames.Count);
                 CollectionAssert.AreEqual(key, frames[0]);
                 CollectionAssert.AreEqual(next, frames[1]);
             }
-        }
-
-        [TestMethod]
-        public void AFrameOfVp9OfAPacketLostIsDropped()
-        {
-            var depacketizer = new Vp9Depacketizer();
-            Assert.AreEqual(AccessUnitState.Incomplete, depacketizer.Add(new byte[] { 0x88, 0x80, 1, 1, 2 }, 10, 3000, false));
-            // 11 lost
-            Assert.AreEqual(AccessUnitState.Lost, depacketizer.Add(new byte[] { 0x84, 0x80, 1, 5, 6 }, 12, 3000, true));
-            Assert.AreEqual(AccessUnitState.Complete, depacketizer.Add(new byte[] { 0xCC, 0x80, 2, 7, 8 }, 13, 6000, true), "the next one whole");
-            CollectionAssert.AreEqual(new byte[] { 7, 8 }, depacketizer.Buffer.AsSpan(0, depacketizer.Length).ToArray());
-
-            // of descriptors of every field: L of TL0PICIDX, a picture ID of 7 bits, a scalability structure of G, of a P_DIFF
-            Assert.AreEqual(AccessUnitState.Complete, depacketizer.Add(new byte[] { 0xAE, 0x05, 0x00, 0x07, 0x18, 0, 64, 0, 48, 1, 0x04, 1, 9 }, 14, 9000, true));
-            CollectionAssert.AreEqual(new byte[] { 9 }, depacketizer.Buffer.AsSpan(0, depacketizer.Length).ToArray());
-
-            // a first packet of no B: its start lost
-            Assert.AreEqual(AccessUnitState.Lost, depacketizer.Add(new byte[] { 0x84, 0x80, 4, 1 }, 15, 12000, true));
         }
 
         [TestMethod]
@@ -221,13 +174,13 @@ namespace SharpWebRTC.Tests
                 // a key frame's tag, P of 0, then the start code; a frame not a key frame, P of 1
                 byte[] key = new byte[] { 0x10, 0x02, 0x00, 0x9D, 0x01, 0x2A }.Concat(Filler(5000, 1)).ToArray();
                 byte[] next = new byte[] { 0x31 }.Concat(Filler(300, 2)).ToArray();
-                var packetizer = new Vp8Packetizer();
+                var packetizer = RTPPayloadFormats.CreatePacketizer(new RTPPayloadFormat("VP8", 90000));
                 var writer = new TrackWriter(sender, track, 96);
                 Assert.IsTrue(packetizer.Packetize(key, 3000, writer));
                 Assert.IsTrue(packetizer.Packetize(next, 6000, writer));
                 var packets = await Received(payloads, 2);
 
-                Assert.IsTrue(packets.All(p => p.Payload.Length <= Vp8Packetizer.DefaultMaxPayload));
+                Assert.IsTrue(packets.All(p => p.Payload.Length <= writer.MaxPayload));
                 var keyPackets = packets.Where(p => p.Timestamp == 3000).ToArray();
                 Assert.AreEqual(5, keyPackets.Length, "the key frame in fragments");
                 Assert.AreEqual(0x90, keyPackets[0].Payload[0], "X and S of partition 0 on the first");
@@ -240,35 +193,11 @@ namespace SharpWebRTC.Tests
                 Assert.AreEqual((PictureId(keyPackets[0].Payload) + 1) & 0x7FFF, PictureId(inter));
                 Assert.IsTrue(keyPackets.All(p => PictureId(p.Payload) == PictureId(keyPackets[0].Payload)));
 
-                var depacketizer = new Vp8Depacketizer();
-                var frames = new List<byte[]>();
-                foreach (var p in packets)
-                    if (depacketizer.Add(p.Payload, p.Sequence, p.Timestamp, p.Marker) == AccessUnitState.Complete)
-                        frames.Add(depacketizer.Buffer.AsSpan(0, depacketizer.Length).ToArray());
+                var frames = FrameList.Of("VP8", packets);
                 Assert.AreEqual(2, frames.Count);
                 CollectionAssert.AreEqual(key, frames[0]);
                 CollectionAssert.AreEqual(next, frames[1]);
             }
-        }
-
-        [TestMethod]
-        public void AFrameOfVp8OfAPacketLostIsDropped()
-        {
-            var depacketizer = new Vp8Depacketizer();
-            Assert.AreEqual(AccessUnitState.Incomplete, depacketizer.Add(new byte[] { 0x90, 0x80, 0x80, 1, 1, 2 }, 10, 3000, false));
-            // 11 lost
-            Assert.AreEqual(AccessUnitState.Lost, depacketizer.Add(new byte[] { 0x80, 0x80, 0x80, 1, 5, 6 }, 12, 3000, true));
-            Assert.AreEqual(AccessUnitState.Complete, depacketizer.Add(new byte[] { 0x90, 0x80, 0x80, 2, 7, 8 }, 13, 6000, true), "the next one whole");
-            CollectionAssert.AreEqual(new byte[] { 7, 8 }, depacketizer.Buffer.AsSpan(0, depacketizer.Length).ToArray());
-
-            // of no X; of a descriptor of every field: a picture ID of 7 bits, TL0PICIDX, TID and KEYIDX
-            Assert.AreEqual(AccessUnitState.Complete, depacketizer.Add(new byte[] { 0x10, 9 }, 14, 9000, true));
-            CollectionAssert.AreEqual(new byte[] { 9 }, depacketizer.Buffer.AsSpan(0, depacketizer.Length).ToArray());
-            Assert.AreEqual(AccessUnitState.Complete, depacketizer.Add(new byte[] { 0x90, 0xF0, 0x05, 0x01, 0x40, 3 }, 15, 12000, true));
-            CollectionAssert.AreEqual(new byte[] { 3 }, depacketizer.Buffer.AsSpan(0, depacketizer.Length).ToArray());
-
-            // a first packet of S of a partition not 0: the frame's start lost
-            Assert.AreEqual(AccessUnitState.Lost, depacketizer.Add(new byte[] { 0x91, 0x80, 0x80, 4, 1 }, 16, 15000, true));
         }
     }
 }
