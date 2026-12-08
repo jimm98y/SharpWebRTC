@@ -30,6 +30,11 @@
     <PackageReference Include="SharpSCTP" Version="0.0.1" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- the codecs' RTP payload formats: of SharpRealTimeStreaming, alongside, until SharpRTP is published -->
+    <ProjectReference Include="..\..\..\SharpRealTimeStreaming\src\SharpRTP\SharpRTP.csproj" />
+  </ItemGroup>
+
   <PropertyGroup>
     <!-- a symbol gone from the API fails the build; one added warns, until listed: an addition breaks no one -->
     <WarningsAsErrors>$(WarningsAsErrors);RS0017</WarningsAsErrors>
