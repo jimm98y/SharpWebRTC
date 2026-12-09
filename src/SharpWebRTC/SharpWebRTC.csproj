@@ -26,7 +26,7 @@
     <!-- SharpSRTP (and through it SharpDTLS), SharpRTCP, SharpICE and SharpSCTP -->
     <PackageReference Include="SharpSRTP" Version="0.7.0" />
     <PackageReference Include="SharpRTCP" Version="0.8.2" />
-    <PackageReference Include="SharpICE" Version="0.0.2" />
+    <PackageReference Include="SharpICE" Version="0.0.3" />
     <PackageReference Include="SharpSCTP" Version="0.0.1" />
     <PackageReference Include="SharpRTP" Version="0.9.0" />
   </ItemGroup>
