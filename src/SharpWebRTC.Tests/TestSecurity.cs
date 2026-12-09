@@ -56,6 +56,70 @@ namespace SharpWebRTC.Tests
             Assert.AreNotSame(kept[1].Array, kept[3].Array);
         }
 
+#if NET
+        [TestMethod]
+        public void AStreamSentToManyAllocatesNothing()
+        {
+            // of a camera of four viewers: each packet kept of each, of one copy shared - of a pool, not made of each packet
+            var senders = Enumerable.Range(0, 4).Select(i => new RtpSender((uint)i, 0, 16)).ToArray();
+            byte[][] payloads = Enumerable.Range(0, 40).Select(n => Enumerable.Range(0, 1000 + n).Select(i => (byte)(i * 7 + n)).ToArray()).ToArray();
+            void Send(int sequence)
+            {
+                byte[] payload = payloads[sequence % payloads.Length];
+                foreach (var sender in senders)
+                    sender.Remember((ushort)sequence, 0xE0, (uint)sequence * 3000, payload);
+            }
+
+            int sequence = 0;
+            for (; sequence < 200; sequence++)
+                Send(sequence);
+            long allocated = -1;
+            for (int round = 0; round < 5 && allocated != 0; round++)
+            {
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 1000; i++, sequence++)
+                    Send(sequence);
+                allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            }
+            Assert.AreEqual(0, allocated);
+
+            // and what is kept, of copies used again and again, still the packet's own
+            int last = sequence - 1;
+            foreach (var sender in senders)
+            {
+                Assert.IsTrue(sender.TryRetransmit((ushort)last, out _, out _, out _, out ReadOnlyMemory<byte> kept));
+                CollectionAssert.AreEqual(payloads[last % payloads.Length], kept.ToArray());
+            }
+        }
+
+        [TestMethod]
+        public void ABurstAfterTheFreeBuffersWereTrimmedAllocatesNothing()
+        {
+            // of a burst, its buffers let go, trimmed of packets one at a time: to the process's stock, of the next burst
+            var sender = new RtpSender(1, 0, 512, keepSeconds: 0.05, trimSeconds: 0.2);
+            byte[] packet = new byte[100];
+            ushort sequence = 0;
+            void Burst()
+            {
+                for (int i = 0; i < 50; i++)
+                    sender.Remember(sequence++, packet, packet.Length);
+            }
+            Burst();
+            System.Threading.Thread.Sleep(100);
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            while (stopwatch.ElapsedMilliseconds < 700)
+            {
+                sender.Remember(sequence++, packet, packet.Length);
+                System.Threading.Thread.Sleep(10);
+            }
+            Assert.IsTrue(sender.FreeBuffers < 15, $"{sender.FreeBuffers} free of a packet at a time");
+
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            Burst();
+            Assert.AreEqual(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        }
+
+#endif
         [TestMethod]
         public void APacketIsKeptOfItsTimeAlone()
         {

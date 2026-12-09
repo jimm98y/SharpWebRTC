@@ -22,7 +22,9 @@
 using System;
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace SharpWebRTC
 {
@@ -64,11 +66,13 @@ namespace SharpWebRTC
         private int _freeLow;
         // of a packet of RTX, its payload alone kept - of a buffer of its slot, or of one many senders share - its marker and
         //  payload type and its timestamp: RTX sends nothing else of it again; of the first such packet
-        private (byte MarkerAndType, uint Timestamp, ReadOnlyMemory<byte> Payload)[] _shared;
+        private (byte MarkerAndType, uint Timestamp, ReadOnlyMemory<byte> Payload, SharedPayload Owner)[] _shared;
         // of the thread's last payloads: of a server sending a packet of a stream to each of its viewers in turn, the second of
         //  them makes a copy of it all the others keep - of 1000 viewers, 2 copies rather than 1000 - matched byte of byte, of
-        //  the length and a print of the bytes of the last of no copy shared, that a stream of one viewer makes none
-        [ThreadStatic] private static byte[] t_shared;
+        //  the length and a print of the bytes of the last of no copy shared, that a stream of one viewer makes none. The copy
+        //  is of a pool, counted of the thread and of every slot that keeps it, and back to it of the last let go: of a camera of
+        //  many viewers, a copy of each of its packets was made and dropped
+        [ThreadStatic] private static SharedPayload t_shared;
         [ThreadStatic] private static int t_length;
         [ThreadStatic] private static ulong t_print;
         // the header of a packet of a payload kept, rebuilt of its retransmission: of the sender's lock
@@ -154,16 +158,13 @@ namespace SharpWebRTC
             byte[] kept = _history[slot];
             if (kept == null || kept.Length < length)
             {
-                kept = _freeCount > 0 && _free[_freeCount - 1].Length >= length ? _free[--_freeCount] : new byte[Math.Max(length, 1500)];
-                if (_freeCount < _freeLow)
-                    _freeLow = _freeCount;
+                kept = TakeBuffer(length);
                 _history[slot] = kept;
             }
             Buffer.BlockCopy(packet, offset, kept, 0, length);
             _lengths[slot] = length;
             _protected[slot] = isProtected;
-            if (_shared != null)
-                _shared[slot] = default;
+            LetGoOfShared(slot);
             Kept(sequence, slot, now);
         }
 
@@ -177,17 +178,21 @@ namespace SharpWebRTC
                 return;
             int slot = sequence % _history.Length;
             long now = Stopwatch.GetTimestamp();
-            _shared ??= new (byte, uint, ReadOnlyMemory<byte>)[_history.Length];
+            _shared ??= new (byte, uint, ReadOnlyMemory<byte>, SharedPayload)[_history.Length];
             ulong print = payload.Length < 8 ? 0 : MemoryMarshal.Read<ulong>(payload) ^ MemoryMarshal.Read<ulong>(payload.Slice(payload.Length / 2 - 4)) * 31 ^ MemoryMarshal.Read<ulong>(payload.Slice(payload.Length - 8)) * 961;
-            byte[] shared = t_shared;
-            if (shared == null || !payload.SequenceEqual(shared))
+            SharedPayload shared = t_shared;
+            if (shared == null || !payload.SequenceEqual(shared.Span))
             {
                 shared = null;
                 if (payload.Length >= 8 && payload.Length == t_length && print == t_print)
-                    t_shared = shared = payload.ToArray();
+                {
+                    t_shared?.Release();
+                    t_shared = shared = SharedPayload.Copy(payload);
+                }
                 t_length = payload.Length;
                 t_print = print;
             }
+            LetGoOfShared(slot);
             ReadOnlyMemory<byte> kept;
             if (shared != null)
             {
@@ -198,25 +203,47 @@ namespace SharpWebRTC
                     if (_freeCount < _free.Length)
                         _free[_freeCount++] = old;
                 }
-                kept = shared;
+                shared.AddReference();
+                kept = shared.Memory;
             }
             else
             {
                 byte[] own = _history[slot];
                 if (own == null || own.Length < payload.Length)
                 {
-                    own = _freeCount > 0 && _free[_freeCount - 1].Length >= payload.Length ? _free[--_freeCount] : new byte[Math.Max(payload.Length, 1500)];
-                    if (_freeCount < _freeLow)
-                        _freeLow = _freeCount;
+                    own = TakeBuffer(payload.Length);
                     _history[slot] = own;
                 }
                 payload.CopyTo(own);
                 kept = new ReadOnlyMemory<byte>(own, 0, payload.Length);
             }
-            _shared[slot] = (markerAndType, timestamp, kept);
+            _shared[slot] = (markerAndType, timestamp, kept, shared);
             _lengths[slot] = _header.Length + payload.Length;
             _protected[slot] = false;
             Kept(sequence, slot, now);
+        }
+
+        // a buffer of a packet to keep: of the sender's free, else of the process's stock, else new
+        private byte[] TakeBuffer(int length)
+        {
+            if (_freeCount > 0 && _free[_freeCount - 1].Length >= length)
+            {
+                byte[] free = _free[--_freeCount];
+                _free[_freeCount] = null;
+                if (_freeCount < _freeLow)
+                    _freeLow = _freeCount;
+                return free;
+            }
+            return length <= BufferStock.History.Length ? BufferStock.History.Take() : new byte[length];
+        }
+
+        // a slot's payload of a copy shared let go of: the copy back to its pool of the last that kept it
+        private void LetGoOfShared(int slot)
+        {
+            if (_shared == null)
+                return;
+            _shared[slot].Owner?.Release();
+            _shared[slot] = default;
         }
 
         private bool IsKept(int slot) => _history[slot] != null || (_shared != null && !_shared[slot].Payload.IsEmpty);
@@ -240,16 +267,19 @@ namespace SharpWebRTC
                     break;
                 byte[] old = _history[_evict];
                 _history[_evict] = null;
-                if (_shared != null)
-                    _shared[_evict] = default;
+                LetGoOfShared(_evict);
                 if (old != null && _freeCount < _free.Length)
                     _free[_freeCount++] = old;
             }
 
             if (now - _trimmedAt >= _trimEvery)
             {
+                // to the process's stock, not the GC: of the next peak of this sender or another's
                 for (int i = Math.Min(_freeLow, _freeCount); i > 0; i--)
-                    _free[--_freeCount] = null;
+                {
+                    BufferStock.History.Give(_free[--_freeCount]);
+                    _free[_freeCount] = null;
+                }
                 _freeLow = _freeCount;
                 _trimmedAt = now;
             }
@@ -323,6 +353,71 @@ namespace SharpWebRTC
             packet = _history[slot];
             length = _lengths[slot];
             return true;
+        }
+    }
+
+    /// <summary>
+    /// A payload many senders keep of RTX - of a stream sent to each of its viewers in turn - of a pool: counted of each that
+    /// keeps it, and back to the pool of the last let go. Of the senders' locks each, of no lock of its own but the pool's.
+    /// </summary>
+    internal sealed class SharedPayload
+    {
+        // of the copies of every stream's last second of packets in use, the spare kept: past these, let go to the GC
+        private const int MostSpare = 4096;
+
+        private static readonly Stack<SharedPayload> Spare = new Stack<SharedPayload>(MostSpare);
+
+        private byte[] _buffer;
+        private int _length;
+        private int _references;
+
+        public ReadOnlySpan<byte> Span => new ReadOnlySpan<byte>(_buffer, 0, _length);
+
+        public ReadOnlyMemory<byte> Memory => new ReadOnlyMemory<byte>(_buffer, 0, _length);
+
+        /// <summary>A copy of the payload, of one reference: of its maker.</summary>
+        public static SharedPayload Copy(ReadOnlySpan<byte> payload)
+        {
+            SharedPayload copy = null;
+            lock (Spare)
+            {
+                if (Spare.Count > 0)
+                    copy = Spare.Pop();
+            }
+            copy ??= new SharedPayload();
+            if (copy._buffer == null || copy._buffer.Length < payload.Length)
+            {
+                BufferStock.History.Give(copy._buffer);
+                copy._buffer = payload.Length <= BufferStock.History.Length ? BufferStock.History.Take() : new byte[payload.Length];
+            }
+            payload.CopyTo(copy._buffer);
+            copy._length = payload.Length;
+            copy._references = 1;
+            return copy;
+        }
+
+        public void AddReference() => Interlocked.Increment(ref _references);
+
+        /// <summary>A reference let go of: of the last, the copy back to the pool.</summary>
+        public void Release()
+        {
+            if (Interlocked.Decrement(ref _references) != 0)
+                return;
+            lock (Spare)
+            {
+                if (Spare.Count < MostSpare)
+                    Spare.Push(this);
+            }
+        }
+
+        // of the tests
+        internal static int SpareCount
+        {
+            get
+            {
+                lock (Spare)
+                    return Spare.Count;
+            }
         }
     }
 }

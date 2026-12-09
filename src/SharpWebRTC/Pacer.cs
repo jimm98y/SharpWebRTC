@@ -192,7 +192,7 @@ namespace SharpWebRTC
                     return spare;
                 }
             }
-            return ArrayPool<byte>.Shared.Rent(BufferSize);
+            return BufferStock.Pacer.Take();
         }
 
         /// <summary>A buffer back, to its spare ones while there is room.</summary>
@@ -209,12 +209,21 @@ namespace SharpWebRTC
                 if (now - _trimmedAt >= TrimSeconds * System.Diagnostics.Stopwatch.Frequency)
                 {
                     _trimmedAt = now;
+                    // to the process's stock rather than to the GC: it is where Rent turns of none spare, of the next burst of
+                    //  this pacer or another's - ArrayPool<byte>.Shared's caches of each core held few of them, the rest made again
                     for (int trim = Math.Min(_spareLow, _spareCount); trim > 0; trim--)
-                        _spare[--_spareCount] = null;
+                    {
+                        BufferStock.Pacer.Give(_spare[--_spareCount]);
+                        _spare[_spareCount] = null;
+                    }
                     _spareLow = _spareCount;
                 }
             }
-            if (buffer != null)
+            if (buffer == null)
+                return;
+            if (buffer.Length == BufferSize)
+                BufferStock.Pacer.Give(buffer);
+            else
                 ArrayPool<byte>.Shared.Return(buffer);
         }
 
@@ -309,6 +318,16 @@ namespace SharpWebRTC
                     _first[_firstHead] = default;
                     _firstHead = (_firstHead + 1) % MaxFirst;
                 }
+            }
+            // its spare to the process's stock: of the viewer after it
+            lock (_spare)
+            {
+                for (; _spareCount > 0; _spareCount--)
+                {
+                    BufferStock.Pacer.Give(_spare[_spareCount - 1]);
+                    _spare[_spareCount - 1] = null;
+                }
+                _spareLow = 0;
             }
         }
     }
