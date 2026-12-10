@@ -25,8 +25,8 @@ using System.Buffers.Binary;
 namespace SharpWebRTC
 {
     /// <summary>
-    /// The header extensions of an RTP packet (RFC 8285): of the one-byte form, of the profile 0xBEDE, or of the two-byte
-    /// form, of 0x100X. Of a packet of the peer's, its every length checked against the packet's.
+    /// Reads the header extensions of an RTP packet (RFC 8285): the one-byte form, with profile 0xBEDE, or the two-byte
+    /// form, with 0x100X. For packets from the peer, every length is checked against the packet's length.
     /// </summary>
     internal static class RtpHeader
     {
@@ -34,13 +34,13 @@ namespace SharpWebRTC
         private const ushort OneByteProfile = 0xBEDE;
         private const ushort TwoByteProfile = 0x1000;
 
-        /// <summary>The value of the extension of the ID given, of a packet that has it.</summary>
+        /// <summary>Finds the value of the extension with the given ID, if the packet has it.</summary>
         public static bool TryFindExtension(ReadOnlySpan<byte> packet, int id, out ReadOnlySpan<byte> value)
         {
             value = default;
             if (id < 1 || id > 255 || packet.Length < FixedLength || (packet[0] & 0x10) == 0)
                 return false;
-            // of its CSRCs, the extension after them: its profile, and its length in 32-bit words
+            // the extension follows the CSRCs: its profile, then its length in 32-bit words
             int at = FixedLength + 4 * (packet[0] & 0x0F);
             if (packet.Length < at + 4)
                 return false;
@@ -53,7 +53,7 @@ namespace SharpWebRTC
 
             if (profile == OneByteProfile)
             {
-                // of one byte: its ID of 4 bits, its length less one of 4; of 0, padding; of ID 15, the rest is not read
+                // one-byte form: a 4-bit ID and a 4-bit length minus one; a 0 byte is padding; at ID 15, stop reading
                 if (id > 14)
                     return false;
                 int i = 0;
@@ -76,7 +76,7 @@ namespace SharpWebRTC
             }
             else if ((profile & 0xFFF0) == TwoByteProfile)
             {
-                // of two bytes: its ID, its length, of 0 to 255; an ID of 0, padding
+                // two-byte form: an ID byte and a length byte (0 to 255); an ID of 0 is padding
                 int i = 0;
                 while (i < elements.Length)
                 {

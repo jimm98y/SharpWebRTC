@@ -14,8 +14,8 @@ using System.Threading.Tasks;
 namespace SharpWebRTC.Tests
 {
     /// <summary>
-    /// WHIP's and WHEP's HTTP signalling: a client and an endpoint of an HTTP server of memory - the offer and the answer, the
-    /// session's Location and Link headers, candidates trickled and the session ended - of peer connections that connect, and
+    /// WHIP's and WHEP's HTTP signalling: a client and an endpoint on an in-memory HTTP server (the offer and the answer, the
+    /// session's Location and Link headers, candidates trickled and the session ended) with peer connections that connect, and
     /// the requests an endpoint refuses.
     /// </summary>
     [TestClass]
@@ -36,7 +36,7 @@ namespace SharpWebRTC.Tests
 
         private static RtpFormat H264(int payloadType, string profile) => new RtpFormat { PayloadType = payloadType, Name = "H264", ClockRate = 90000, Parameters = $"level-asymmetry-allowed=1;packetization-mode=1;profile-level-id={profile}" };
 
-        /// <summary>The sessions of a WHEP endpoint: of each offer, a peer connection that sends a camera's High profile.</summary>
+        /// <summary>The sessions of a WHEP endpoint: for each offer, a peer connection that sends a camera's High profile.</summary>
         private sealed class Sessions : IHttpSignalingHandler
         {
             public readonly ConcurrentDictionary<string, PeerConnection> Connections = new ConcurrentDictionary<string, PeerConnection>();
@@ -51,7 +51,7 @@ namespace SharpWebRTC.Tests
                     throw new HttpSignalingException(503, "No room.", TimeSpan.FromSeconds(2));
                 Resource = resource;
                 var connection = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(IceRole.Controlled) });
-                // as the proxy offers a camera's: its own profile, and Constrained Baseline of a browser that plays it alone
+                // as the proxy offers a camera: the camera's own profile, plus Constrained Baseline for a browser that plays only that
                 var track = connection.AddTrack("video", MediaDirection.SendOnly, H264(100, "64001f"), H264(127, "42e01f"));
                 string id = Interlocked.Increment(ref _next).ToString();
                 string answer = await connection.CreateAnswerAsync(offer, cancellationToken);
@@ -71,7 +71,7 @@ namespace SharpWebRTC.Tests
                 {
                     if (ifMatch != "*")
                         throw new HttpSignalingException(412, "Of the credentials of before a restart.");
-                    // the client's previous offer of its new credentials, answered of the agent's new ones
+                    // the client's previous offer with its new credentials, answered with the agent's new ones
                     string answer = await connection.CreateAnswerAsync(fragment.ApplyTo(remote.ToString()), cancellationToken);
                     restarted = TrickleIceFragment.Parse(answer);
                 }
@@ -89,7 +89,7 @@ namespace SharpWebRTC.Tests
             }
         }
 
-        /// <summary>An HTTP server of memory: "/whep/sessions/{id}" a session, "/whep/{resource}" the endpoint.</summary>
+        /// <summary>An in-memory HTTP server: "/whep/sessions/{id}" is a session, "/whep/{resource}" the endpoint.</summary>
         private sealed class Server : HttpMessageHandler
         {
             private readonly HttpSignalingEndpoint _endpoint;
@@ -163,7 +163,7 @@ namespace SharpWebRTC.Tests
 
             var sender = sessions.Connections["1"];
             await Until(() => viewer.State == PeerConnectionState.Connected && sender.State == PeerConnectionState.Connected, "both to connect");
-            // the camera's High profile sent of the viewer's High format, not of its Constrained Baseline first in its offer
+            // the camera's High profile is sent with the viewer's High format, not the Constrained Baseline listed first in its offer
             Assert.AreEqual(112, sessions.Tracks["1"].Formats[0].PayloadType);
 
             string viewerUfrag = viewer.IceAgent.LocalUfrag;
@@ -173,7 +173,7 @@ namespace SharpWebRTC.Tests
             CollectionAssert.AreEqual(new[] { "candidate:1 1 udp 2130706431 192.0.2.1 50000 typ host" }, sessions.Trickled.ToArray());
             Assert.AreEqual(client.ETag, server.Requests.Last().Headers.GetValues("If-Match").Single());
 
-            // an ICE restart: of new credentials of both, a pair of them, the DTLS association and the session as they were
+            // an ICE restart: new credentials on both sides and a pair using them, with the DTLS association and the session unchanged
             string etag = client.ETag;
             var selected = sender.IceAgent.SelectedPair;
             string senderUfrag = sender.IceAgent.LocalUfrag;
@@ -188,7 +188,7 @@ namespace SharpWebRTC.Tests
             Assert.AreEqual(PeerConnectionState.Connected, viewer.State);
             Assert.AreSame(sender, sessions.Connections["1"]);
 
-            // candidates of the credentials of before the restart: refused, as of a stale ETag
+            // candidates with the credentials from before the restart are refused, as for a stale ETag
             var stale = await Assert.ThrowsExactlyAsync<HttpSignalingException>(() => client.TrickleAsync(fragment));
             Assert.AreEqual(412, stale.StatusCode);
 
@@ -196,7 +196,7 @@ namespace SharpWebRTC.Tests
             Assert.IsNull(client.SessionUrl);
             Assert.IsFalse(sessions.Connections.ContainsKey("1"));
             Assert.AreEqual(PeerConnectionState.Closed, sender.State);
-            // of no session, nothing
+            // with no session, it does nothing
             await client.DisconnectAsync();
         }
 
@@ -217,7 +217,7 @@ namespace SharpWebRTC.Tests
 
             Assert.AreEqual(415, (await Handle(whep, "POST", "text/plain", receivingOffer)).StatusCode);
             Assert.AreEqual(400, (await Handle(whep, "POST", "application/sdp", "")).StatusCode);
-            // WHEP plays: an offer that only sends is not one; WHIP publishes: an offer that only receives is not one
+            // WHEP plays, so an offer that only sends is invalid; WHIP publishes, so an offer that only receives is invalid
             Assert.AreEqual(400, (await Handle(whep, "POST", "application/sdp", sendingOffer)).StatusCode);
             Assert.AreEqual(400, (await Handle(new WhipEndpoint(), "POST", "application/sdp; charset=utf-8", receivingOffer)).StatusCode);
             Assert.AreEqual(0, sessions.Connections.Count);
@@ -234,7 +234,7 @@ namespace SharpWebRTC.Tests
             Assert.AreEqual("application/sdp", options.Headers.Single(h => h.Key == "Accept-Post").Value);
             Assert.AreEqual(TrickleIceFragment.ContentType, (await Handle(whep, "OPTIONS", null, null, session: "1")).Headers.Single(h => h.Key == "Accept-Patch").Value);
 
-            // of the handler's error, its status and Retry-After; of a client, the same of its exception
+            // the handler's error gives its status and Retry-After; a client gets the same in its exception
             var busy = await whep.HandleAsync(new HttpSignalingRequest { Method = "POST", ContentType = "application/sdp", Body = receivingOffer, Resource = "busy" }, sessions);
             Assert.AreEqual(503, busy.StatusCode);
             Assert.AreEqual("2", busy.Headers.Single(h => h.Key == "Retry-After").Value);
@@ -269,15 +269,15 @@ namespace SharpWebRTC.Tests
                 return turn;
             }
 
-            // of the endpoint's OPTIONS, before an offer is made: of credentials of their own
+            // the endpoint's OPTIONS, before an offer is made, gives credentials of their own
             var options = await whep.HandleAsync(new HttpSignalingRequest { Method = "OPTIONS", Resource = "cam" }, sessions);
             Assert.AreEqual("u1", TurnServersOf(options).Single().Username);
             Assert.AreEqual("p1", TurnServersOf(options).Single().Password);
-            // of a session's, none: it is of the endpoint's
+            // a session's OPTIONS gives none: they belong to the endpoint's
             var ofSession = await whep.HandleAsync(new HttpSignalingRequest { Method = "OPTIONS", Session = "1" }, sessions);
             Assert.IsFalse(ofSession.Headers.Any(h => h.Key == "Link"));
 
-            // of the 201, new ones
+            // the 201 gives new ones
             var created = await whep.HandleAsync(new HttpSignalingRequest { Method = "POST", ContentType = "application/sdp", Body = offer, Resource = "cam" }, sessions);
             Assert.AreEqual(201, created.StatusCode);
             Assert.AreEqual("u2", TurnServersOf(created).Single().Username);
@@ -301,17 +301,17 @@ namespace SharpWebRTC.Tests
             Assert.AreEqual(2, fragment.Candidates.Count());
             Assert.IsTrue(fragment.Media[1].EndOfCandidates);
 
-            // written and parsed again, the same, but of the session's group, which it has no use for
+            // written and parsed again, it is the same except for the session's group, which it has no use for
             var again = TrickleIceFragment.Parse(fragment.ToString());
             Assert.AreEqual(browser.Replace("a=group:BUNDLE 0 1\r\n", ""), again.ToString());
 
-            // a candidate of no media description, of LF line ends alone
+            // a candidate with no media description, with LF-only line endings
             var bare = TrickleIceFragment.Parse("a=ice-ufrag:u\na=ice-pwd:p\na=candidate:1 1 udp 1 192.0.2.1 1 typ host\n");
             Assert.AreEqual(1, bare.Candidates.Count());
             Assert.IsNull(bare.Media[0].Mid);
             Assert.ThrowsExactly<FormatException>(() => TrickleIceFragment.Parse("a=candidate:\r\n"));
 
-            // a description of a fragment's credentials and candidates: of the next version, of its own candidates none
+            // a description with a fragment's credentials and candidates applied: the next version, with none of its own candidates
             string offer = "v=0\r\no=- 42 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\n"
                 + "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:0\r\na=ice-ufrag:old\r\na=ice-pwd:oldpassword\r\na=candidate:9 1 udp 1 192.0.2.9 9 typ host\r\na=end-of-candidates\r\na=rtpmap:111 opus/48000/2\r\n"
                 + "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:1\r\na=ice-ufrag:old\r\na=ice-pwd:oldpassword\r\na=rtpmap:96 VP8/90000\r\n";
@@ -327,7 +327,7 @@ namespace SharpWebRTC.Tests
         [TestMethod]
         public async Task PlaysOfAServerOfNoLocation()
         {
-            // go2rtc's WHEP answers 201 of no Location: the answer plays, of a session that can be neither trickled to nor ended
+            // go2rtc's WHEP answers 201 with no Location: the answer plays, but the session can be neither trickled to nor ended
             var sessions = new Sessions();
             using var http = new HttpClient(new Server(new WhepEndpoint(), sessions) { NoLocation = true });
             using var client = new WhepClient(new Uri("http://localhost/whep/cam"), http);
@@ -359,7 +359,7 @@ namespace SharpWebRTC.Tests
             Assert.AreEqual("turn:turn.example.net?transport=udp", turn.Single().Uri);
             Assert.AreEqual("a,b;c", turn.Single().Password);
 
-            // "host:port" of a STUN server told of as "stun:host:port"
+            // a STUN server given as "host:port" is advertised as "stun:host:port"
             var links = IceServerLinks.Format(new[] { "stun.example.net:3478" }, null).ToList();
             CollectionAssert.AreEqual(new[] { "<stun:stun.example.net:3478>; rel=\"ice-server\"" }, links);
         }

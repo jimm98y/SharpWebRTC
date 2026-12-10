@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // each frame received, encoded, looked into: its codec, size, whether it is a key frame, and the bitrate
+    // each encoded frame received is inspected: its codec, size, whether it is a key frame, and the bitrate
     public partial class MainWindow : Window
     {
         public MainWindow() => InitializeComponent();
@@ -19,7 +19,7 @@ namespace Samples
             {
                 frames++;
                 bytes += length;
-                // a key frame of an IDR slice: of H.264 its NAL unit type 5
+                // a key frame contains an IDR slice, which in H.264 is NAL unit type 5
                 bool key = false;
                 for (int i = 0; i + 3 < length && !key; i++)
                     key = au[i] == 0 && au[i + 1] == 0 && au[i + 2] == 1 && (au[i + 3] & 0x1F) == 5;

@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // how long each negotiation takes - of a track added or removed - as the tracks become more
+    // how long each negotiation takes when a track is added or removed, as the number of tracks grows
     public partial class MainWindow : Window
     {
         private PeerConnection _pc1, _pc2;

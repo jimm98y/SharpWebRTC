@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // what is drawn on a canvas, encoded of H.264 and recorded to an MP4 file, played back
+    // what is drawn on a canvas, encoded as H.264, recorded to an MP4 file and played back
     public partial class MainWindow : Window
     {
         private readonly string _file = Path.Combine(AppContext.BaseDirectory, "canvas.mp4");

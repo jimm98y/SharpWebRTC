@@ -8,9 +8,9 @@ using System.Threading.Tasks;
 namespace SharpWebRTC.Tests
 {
     /// <summary>
-    /// An offer rolled back, unanswered: of glare - both sides offering at once - the polite one rolls back and answers the
-    /// other's, then offers what it rolled back; of a first offer rolled back, an answer of the peer's offer of a new agent;
-    /// and the perfect negotiation of two peers that add tracks at once, of their NegotiationNeeded.
+    /// Rolling back an unanswered offer: on glare (both sides offering at once) the polite side rolls back and answers the
+    /// other's offer, then offers what it rolled back; after a first offer is rolled back, the peer's offer is answered with a
+    /// new agent; and perfect negotiation, driven by NegotiationNeeded, between two peers that add tracks at once.
     /// </summary>
     [TestClass]
     public class TestGlare
@@ -19,7 +19,7 @@ namespace SharpWebRTC.Tests
 
         private static Task Until(Func<bool> condition, string what) => Until(condition, () => what);
 
-        // of what is waited for, told of as it is once it times out: of the trace up to then
+        // the description of what is awaited is built only when it times out, so it includes the trace up to then
         private static async Task Until(Func<bool> condition, Func<string> what)
         {
             DateTime deadline = DateTime.UtcNow + Timeout;
@@ -69,7 +69,7 @@ namespace SharpWebRTC.Tests
             string politeOffer = await polite.CreateOfferAsync();
             Assert.AreEqual("1", audio.Mid, "of the polite side's offer");
 
-            // the impolite side ignores the polite one's offer: of its own under way, no answer
+            // the impolite side ignores the polite one's offer: with its own offer under way, it doesn't answer
             await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => impolite.CreateAnswerAsync(politeOffer));
             // the polite side rolls back, and answers
             await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => polite.CreateAnswerAsync(impoliteOffer), "of glare, nothing answered before the rollback");
@@ -79,7 +79,7 @@ namespace SharpWebRTC.Tests
             Assert.IsNull(audio.Mid, "of no media description again");
             impolite.SetAnswer(await polite.CreateAnswerAsync(impoliteOffer));
 
-            // the impolite side's video taken; the polite side's audio left, and offered of its NegotiationNeeded
+            // the impolite side's video is accepted; the polite side's audio is left out, and offered on its NegotiationNeeded
             Assert.AreEqual(MediaDirection.SendOnly, video.CurrentDirection, "of the polite side's answer, of no video of its own: receiving it");
             Assert.IsNull(audio.CurrentDirection);
             await Until(() => Volatile.Read(ref needed) >= 1, "the polite side's NegotiationNeeded, of what it rolled back");
@@ -107,7 +107,7 @@ namespace SharpWebRTC.Tests
             Assert.IsNull(polite.IceAgent, "its agent, of the offerer's role, closed");
             Assert.IsNull(own.Mid);
 
-            // answered of a new agent, controlled; its track of the offer's video
+            // answered with a new, controlled agent; its track takes the offer's video
             await Connect(offerer, polite, trace);
             Assert.AreNotSame(first, polite.IceAgent);
             Assert.AreEqual(SharpICE.IceRole.Controlled, polite.IceAgent.Role);
@@ -128,17 +128,17 @@ namespace SharpWebRTC.Tests
             Assert.AreEqual("0", offer.Media.Single().Mid);
         }
 
-        // the pattern of RFC 8829 4.1.10.2 and of WebRTC's "perfect negotiation": of each side's NegotiationNeeded, an offer;
-        // of an offer of the peer's while its own is under way, the impolite side ignores it, the polite one rolls back. Of
-        // a signaling channel that keeps the order of what each side sends, as the pattern has it: the polite side's answer
-        // comes before the offer it makes after it, else the impolite one, its own offer unanswered yet, would ignore it
+        // the pattern of RFC 8829 4.1.10.2 and WebRTC's "perfect negotiation": each side offers on its NegotiationNeeded; when
+        // the peer's offer arrives while its own is under way, the impolite side ignores it and the polite one rolls back. The
+        // signaling channel keeps the order of what each side sends, as the pattern requires: the polite side's answer arrives
+        // before the offer it makes afterwards, otherwise the impolite side, its own offer still unanswered, would ignore it
         private sealed class Signaling
         {
             private readonly PeerConnection _self;
             private readonly bool _polite;
             private readonly ConcurrentQueue<string> _trace;
             private readonly SemaphoreSlim _lock = new SemaphoreSlim(1, 1);
-            // what comes of the peer, one at a time, in the order it was sent
+            // messages from the peer, handled one at a time in the order they were sent
             private readonly object _inboxLock = new object();
             private Task _inbox = Task.CompletedTask;
 
@@ -156,7 +156,7 @@ namespace SharpWebRTC.Tests
 
             private string Name => _polite ? "polite" : "impolite";
 
-            // of each step, what it did; of one that failed, why: a handler's exception is of no one else
+            // traces each step, and why a step failed: nothing else would observe a handler's exception
             private async Task Logged(string what, Func<Task> step)
             {
                 try
@@ -210,7 +210,7 @@ namespace SharpWebRTC.Tests
                         _self.Rollback();
                     }
                     string answer = await _self.CreateAnswerAsync(offer);
-                    // sent before the lock is let go: before any offer it makes after it
+                    // sent before the lock is released, so before any offer it makes afterwards
                     Send("answer", () => Peer.OnAnswer(answer));
                 }
                 finally
@@ -224,7 +224,7 @@ namespace SharpWebRTC.Tests
                 await _lock.WaitAsync();
                 try
                 {
-                    // of an offer of its own rolled back, an answer of it is of none
+                    // if its own offer was rolled back, an answer to it applies to nothing
                     if (_self.SignalingState == SignalingState.HaveLocalOffer)
                         _self.SetAnswer(answer);
                 }
@@ -249,7 +249,7 @@ namespace SharpWebRTC.Tests
             a.Peer = b;
             b.Peer = a;
 
-            // at once, of each side: each NegotiationNeeded, each offer, of which the two collide
+            // on both sides at once: each raises NegotiationNeeded and makes an offer, and the two offers collide
             var video = impolite.AddTrack("video", MediaDirection.SendRecv, H264());
             var other = polite.AddTrack("video", MediaDirection.SendOnly, new RtpFormat { PayloadType = 98, Name = "VP8", ClockRate = 90000 });
 

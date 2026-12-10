@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // a video call of camera and microphone, both ways between two instances of this app, signaled over TCP of the loopback
+    // a video call with camera and microphone, both ways between two instances of this app, signaled over TCP on the loopback
     public partial class MainWindow : Window
     {
         public MainWindow() => InitializeComponent();

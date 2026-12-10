@@ -10,7 +10,7 @@
     <PackageReference Include="SharpMP4" Version="0.5.0" />
   </ItemGroup>
   <ItemGroup>
-    <!-- Big Buck Bunny (c) Blender Foundation, CC BY 3.0: the video of the samples that play a file -->
+    <!-- Big Buck Bunny (c) Blender Foundation, CC BY 3.0: the video played by the samples that play a file -->
     <Content Include="bunny.mp4" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

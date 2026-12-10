@@ -8,8 +8,8 @@ using System.Threading.Tasks;
 namespace SharpWebRTC.Tests
 {
     /// <summary>
-    /// What a hostile peer sends, and what it is not to get: NACKs that would have a track sent again and again, a description
-    /// whose parsing was of its formats times its lines, and candidates trickled without end before the answer.
+    /// What a hostile peer may send, and what it must not get from it: NACKs that would have a track resent again and again, a
+    /// description whose parsing took its formats times its lines, and endless candidates trickled before the answer.
     /// </summary>
     [TestClass]
     public class TestSecurity
@@ -34,7 +34,7 @@ namespace SharpWebRTC.Tests
             byte[] payload = Enumerable.Range(0, 300).Select(i => (byte)i).ToArray();
             foreach (var sender in senders.Take(3))
                 sender.Remember(5, 0xE0, 3000, payload);
-            // of other bytes of the same print: a copy of its own, not the others'
+            // different bytes with the same fingerprint: it gets a copy of its own, not the others' shared one
             byte[] other = (byte[])payload.Clone();
             other[100]++;
             senders[3].Remember(5, 0xE0, 3000, other);
@@ -60,7 +60,8 @@ namespace SharpWebRTC.Tests
         [TestMethod]
         public void AStreamSentToManyAllocatesNothing()
         {
-            // of a camera of four viewers: each packet kept of each, of one copy shared - of a pool, not made of each packet
+            // a camera with four viewers: each viewer keeps each packet, sharing one copy that comes from a pool
+            // rather than being allocated per packet
             var senders = Enumerable.Range(0, 4).Select(i => new RtpSender((uint)i, 0, 16)).ToArray();
             byte[][] payloads = Enumerable.Range(0, 40).Select(n => Enumerable.Range(0, 1000 + n).Select(i => (byte)(i * 7 + n)).ToArray()).ToArray();
             void Send(int sequence)
@@ -83,7 +84,7 @@ namespace SharpWebRTC.Tests
             }
             Assert.AreEqual(0, allocated);
 
-            // and what is kept, of copies used again and again, still the packet's own
+            // and although the copies are reused again and again, what is kept is still the packet's own payload
             int last = sequence - 1;
             foreach (var sender in senders)
             {
@@ -95,7 +96,8 @@ namespace SharpWebRTC.Tests
         [TestMethod]
         public void ABurstAfterTheFreeBuffersWereTrimmedAllocatesNothing()
         {
-            // of a burst, its buffers let go, trimmed of packets one at a time: to the process's stock, of the next burst
+            // a burst's buffers are released, then trimmed while packets come one at a time: they go back to the
+            // process's shared pool, which serves the next burst
             var sender = new RtpSender(1, 0, 512, keepSeconds: 0.05, trimSeconds: 0.2);
             byte[] packet = new byte[100];
             ushort sequence = 0;
@@ -142,7 +144,8 @@ namespace SharpWebRTC.Tests
         [TestMethod]
         public void TheFreeBuffersAreOfTheRecentNeed()
         {
-            // of 50 packets of a burst let go, then of one at a time for some periods: what was never taken is let go of them
+            // a burst of 50 packets is released, then packets come one at a time for several periods: the free buffers
+            // that were never taken are released
             var sender = new RtpSender(1, 0, 512, keepSeconds: 0.05, trimSeconds: 0.2);
             byte[] packet = new byte[100];
             ushort sequence = 0;
@@ -186,7 +189,7 @@ namespace SharpWebRTC.Tests
         [TestMethod]
         public void TheFormatsOfAHugeDescriptionAreReadOfOnePass()
         {
-            // 20000 formats and 20000 lines: of a pass of each format over the lines, 400 million
+            // 20000 formats and 20000 lines: a pass over the lines for each format would take 400 million steps
             var sdp = new StringBuilder("v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF ");
             sdp.Append(string.Join(" ", Enumerable.Repeat("1", 20000)));
             sdp.Append(" 96\r\n");

@@ -3,7 +3,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // data of the size chosen sent on a data channel, ordered or not, and how fast it went
+    // data of the chosen size sent on a data channel, ordered or unordered, and how fast it went
     public partial class MainWindow : Window
     {
         public MainWindow() => InitializeComponent();

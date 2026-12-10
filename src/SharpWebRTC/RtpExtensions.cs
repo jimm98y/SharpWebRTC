@@ -29,23 +29,23 @@ using System.Text;
 namespace SharpWebRTC
 {
     /// <summary>
-    /// The RTP header extensions this side negotiates (RFC 8285), of the IDs it offers each of unless one is negotiated, and
-    /// those its packets carry, of the one-byte form.
+    /// The RTP header extensions this side negotiates (RFC 8285), with the ID it offers for each unless one has been
+    /// negotiated, and the extensions its packets carry, in the one-byte form.
     /// </summary>
     internal sealed class RtpExtensions
     {
         public const string Mid = "urn:ietf:params:rtp-hdrext:sdes:mid";
         public const string TransportSequence = "http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01";
-        // of simulcast, the RID of the packets of a layer, and of their retransmissions (RFC 8852 3.3, 3.4)
+        // for simulcast, the RID of a layer's packets and of their retransmissions (RFC 8852 3.3, 3.4)
         public const string Rid = "urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id";
         public const string RepairedRid = "urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id";
-        // the time a packet went, of 6.18 seconds of fixed point, of 24 bits (of the receiver's estimates of REMB)
+        // the time a packet was sent, in 24-bit 6.18 fixed-point seconds (for the receiver's REMB estimates)
         public const string AbsSendTime = "http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time";
-        // of audio, the level of its packets (RFC 6464); of video, its orientation (3GPP TS 26.114 7.4.5)
+        // for audio, the level of its packets (RFC 6464); for video, its orientation (3GPP TS 26.114 7.4.5)
         public const string AudioLevel = "urn:ietf:params:rtp-hdrext:ssrc-audio-level";
         public const string VideoOrientation = "urn:3gpp:video-orientation";
 
-        // of what is offered, of each its ID, unless one was negotiated; of a kind, of that kind's media alone
+        // the offered extensions, each with its ID unless one was negotiated; one with a kind is offered only for that kind of media
         public static readonly (string Uri, int Id, string Kind)[] Supported =
         {
             (Mid, 1, null), (AbsSendTime, 2, null), (TransportSequence, 3, null), (AudioLevel, 4, "audio"), (Rid, 10, "video"),
@@ -73,10 +73,10 @@ namespace SharpWebRTC
         public int RidId { get; }
         public byte[] RidValue { get; }
 
-        /// <summary>The bytes of the extension block after the fixed header, its padding with it; 0 of none.</summary>
+        /// <summary>The length in bytes of the extension block after the fixed header, including padding; 0 if there is none.</summary>
         public int Length { get; }
 
-        // of an ID of a media description, the one-byte form's alone: 0 of another
+        // the extension's ID in a media description, only if it fits the one-byte form; 0 otherwise
         private static int OneByte(MediaDescription media, string uri)
         {
             int id = RtpDemux.ExtensionId(media, uri);
@@ -84,25 +84,26 @@ namespace SharpWebRTC
         }
 
         /// <summary>
-        /// Of a media description negotiated - the peer's offer, or its answer - the track's mid, and of simulcast the layer's
-        /// RID, what its packets carry: those of the one-byte form (IDs 1 to 14), of a mid and RID of 1 to 16 bytes.
+        /// The extensions a track's packets carry, from the negotiated media description (the peer's offer or answer), the
+        /// track's mid and, for simulcast, the layer's RID: only one-byte form extensions (IDs 1 to 14), with a mid and RID
+        /// of 1 to 16 bytes.
         /// </summary>
         public static RtpExtensions Of(MediaDescription media, string mid, string rid = null, bool repaired = false, bool transportSequence = true)
         {
             byte[] midValue = Encoding.ASCII.GetBytes(mid ?? "");
             int midId = midValue.Length > 0 && midValue.Length <= 16 ? OneByte(media, Mid) : 0;
-            // of the retransmissions of a layer, its RID as the repaired RID
+            // a layer's retransmissions carry its RID as the repaired RID
             byte[] ridValue = Encoding.ASCII.GetBytes(rid ?? "");
             int ridId = ridValue.Length > 0 && ridValue.Length <= 16 ? OneByte(media, repaired ? RepairedRid : Rid) : 0;
-            // of transport-wide feedback not negotiated by this side (PeerConnectionOptions.TransportFeedback), none, though
-            // the peer's offer has it
+            // if this side does not negotiate transport-wide feedback (PeerConnectionOptions.TransportFeedback), leave it out,
+            // even though the peer's offer has it
             int transportSequenceId = transportSequence ? OneByte(media, TransportSequence) : 0;
             int absSendTimeId = OneByte(media, AbsSendTime);
             return midId == 0 && transportSequenceId == 0 && absSendTimeId == 0 && ridId == 0
                 ? None : new RtpExtensions(midId, midValue, transportSequenceId, absSendTimeId, ridId, ridValue);
         }
 
-        /// <summary>Of a media description of the peer's, the supported extensions it has, of its IDs (RFC 8285 6).</summary>
+        /// <summary>The supported extensions in one of the peer's media descriptions, with the peer's IDs (RFC 8285 6).</summary>
         public static List<(int Id, string Uri)> Answered(MediaDescription media, bool transportSequence = true)
         {
             var answered = new List<(int, string)>();
@@ -116,8 +117,8 @@ namespace SharpWebRTC
         }
 
         /// <summary>
-        /// Of each extension supported of the kind, the ID negotiated of it, else its own, of none negotiated of another nor
-        /// offered of another.
+        /// For each supported extension of the kind, the ID negotiated for it; otherwise its default ID, moved to one that is
+        /// not negotiated or offered for another extension.
         /// </summary>
         public static List<(int Id, string Uri)> Offered(IReadOnlyDictionary<string, int> negotiated, string kind, bool transportSequence = true)
         {
@@ -129,7 +130,7 @@ namespace SharpWebRTC
                 int own;
                 if (!negotiated.TryGetValue(uri, out own))
                 {
-                    // of the IDs of the whole bundle, one of no other extension's
+                    // pick an ID, across the whole bundle, that no other extension uses
                     own = id;
                     while (own <= 14 && (InUse(negotiated, own) || Supported.Any(s => s.Uri != uri && s.Id == own && !negotiated.ContainsKey(s.Uri))))
                         own++;
@@ -150,10 +151,10 @@ namespace SharpWebRTC
             return false;
         }
 
-        /// <summary>The time now, as abs-send-time has it: of 6.18 seconds of fixed point, of 24 bits.</summary>
+        /// <summary>The current time in abs-send-time format: 24-bit 6.18 fixed-point seconds.</summary>
         public static uint AbsSendTimeNow() => (uint)((ulong)(TransportFeedback.NowMicroseconds() * (262144 / 1_000_000.0)) & 0xFFFFFF);
 
-        /// <summary>The extension block, after the fixed header: of the profile 0xBEDE, its elements, padded.</summary>
+        /// <summary>Writes the extension block after the fixed header: the 0xBEDE profile and the elements, padded.</summary>
         public void Write(Span<byte> block, ushort transportSequence)
         {
             BinaryPrimitives.WriteUInt16BigEndian(block, 0xBEDE);

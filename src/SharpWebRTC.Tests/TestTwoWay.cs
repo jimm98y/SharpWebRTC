@@ -8,9 +8,9 @@ using System.Threading.Tasks;
 namespace SharpWebRTC.Tests
 {
     /// <summary>
-    /// Media of both directions, of the first offer and answer: tracks of either side that send and receive, an answerer's
-    /// tracks added before the offer taking the media descriptions of their kind and formats, an offerer that receives, and
-    /// the directions left of what each side asks.
+    /// Media in both directions from the first offer and answer: tracks on either side that send and receive, an answerer's
+    /// tracks added before the offer taking the media descriptions that match their kind and formats, an offerer that
+    /// receives, and the directions that remain from what each side asks for.
     /// </summary>
     [TestClass]
     public class TestTwoWay
@@ -54,8 +54,8 @@ namespace SharpWebRTC.Tests
             offerer.AddTrack("video", MediaDirection.SendRecv, H264(96));
             string answer = await answerer.CreateAnswerAsync(await offerer.CreateOfferAsync());
             var started = DateTime.UtcNow;
-            // the answerer's check answered, its ClientHello sent, before the offerer has the answer: of it dropped, a second
-            //  more of its retransmission
+            // the answerer's check is answered and its ClientHello sent before the offerer has the answer: if it were dropped,
+            //  waiting for its retransmission would take another second
             await Until(() => trace.Any(l => l.StartsWith("answerer: DTLS handshake")), "the answerer's DTLS\r\n" + string.Join("\r\n", trace));
             await Task.Delay(100);
             offerer.SetAnswer(answer);
@@ -66,7 +66,7 @@ namespace SharpWebRTC.Tests
         private sealed class StatelessAnswers : SharpDTLS.TlsInspector
         {
             public int Count;
-            // what a server answers before any connection: a HelloVerifyRequest or HelloRetryRequest
+            // what a server sends before there is any connection: a HelloVerifyRequest or HelloRetryRequest
             public override byte[] OnHandshakeSending(SharpDTLS.TlsConnectionBase connection, bool isClient, int messageSeq, byte[] message)
             {
                 if (connection == null && !isClient) System.Threading.Interlocked.Increment(ref Count);
@@ -99,7 +99,7 @@ namespace SharpWebRTC.Tests
             using var answerer = Create(SharpICE.IceRole.Controlled, trace, "answerer");
             var offeredVideo = offerer.AddTrack("video", MediaDirection.SendRecv, H264(96));
             var offeredAudio = offerer.AddTrack("audio", MediaDirection.SendRecv, Opus(111));
-            // of payload types of its own: the offer's are the ones negotiated
+            // with payload types of its own: the offer's are the ones negotiated
             var answeringVideo = answerer.AddTrack("video", MediaDirection.SendRecv, H264(100));
             var answeringAudio = answerer.AddTrack("audio", MediaDirection.SendRecv, Opus(120));
             Assert.IsNull(answeringVideo.Mid, "of no media description yet");
@@ -125,7 +125,7 @@ namespace SharpWebRTC.Tests
                 Assert.IsTrue(track.IsSending && track.IsReceiving, track.ToString());
             }
 
-            // the answer, of what it sends: its sources and streams, and of feedback what it answers too
+            // the answer describes what it sends: its SSRCs and streams, and the feedback it also answers with
             var answer = answerer.LocalDescription;
             Assert.IsNotNull(answer.GetAttribute("msid-semantic"));
             var video = answer.Media[0];
@@ -152,7 +152,7 @@ namespace SharpWebRTC.Tests
             Assert.AreEqual(1, atOfferer.Count(p => p.Track == offeredAudio && p.Ssrc == answeringAudio.LocalSsrc));
             Assert.AreEqual((6, 6), (atOfferer.Count, atAnswerer.Count), "none of another track");
 
-            // of each that sent, its sender reports, to the other
+            // each side that sent media sends its sender reports to the other
             await Until(() => reportsAtOfferer.Contains(answeringVideo.LocalSsrc) && reportsAtAnswerer.Contains(offeredVideo.LocalSsrc), "the sender reports of both");
         }
 
@@ -203,7 +203,7 @@ namespace SharpWebRTC.Tests
             await Until(() => received.Count >= 3, "the RTP of the answerer\r\n" + string.Join("\r\n", trace));
             Assert.IsTrue(received.All(p => p.Track == wanted && p.Ssrc == sent.LocalSsrc));
 
-            // a key frame asked of the offerer, told of at the answerer
+            // a key frame requested by the offerer is reported at the answerer
             Assert.IsTrue(offerer.RequestKeyFrame(wanted));
             await Until(() => keyFrames.Contains(sent), "the Picture Loss Indication at the answerer");
         }
@@ -211,7 +211,7 @@ namespace SharpWebRTC.Tests
         [TestMethod]
         public async Task TakesAMediaDescriptionOfATrackOfItsFormatsAlone()
         {
-            // the offer's video is H.264 of packetization mode 1 alone; of its audio, Opus and PCMU (TestSdp.Offer)
+            // the offer's video is only H.264 with packetization mode 1; its audio is Opus and PCMU (TestSdp.Offer)
             using var connection = new PeerConnection();
             var vp8 = connection.AddTrack("video", MediaDirection.SendRecv, new RtpFormat { PayloadType = 98, Name = "VP8", ClockRate = 90000 });
             var modeZero = connection.AddTrack("video", MediaDirection.SendRecv, new RtpFormat { PayloadType = 99, Name = "H264", ClockRate = 90000, Parameters = "profile-level-id=42e01f" });
@@ -219,7 +219,7 @@ namespace SharpWebRTC.Tests
 
             var answer = SessionDescription.Parse(await connection.CreateAnswerAsync(TestSdp.Offer));
 
-            // the video of neither of its tracks: of a track made of it, that receives
+            // the video matches neither of its tracks, so a track is created for it, which receives
             Assert.AreEqual("recvonly", answer.Media[0].GetDirection(answer));
             var made = connection.Tracks.Single(t => t.Mid == "0");
             Assert.IsTrue(made != vp8 && made != modeZero);
@@ -227,7 +227,7 @@ namespace SharpWebRTC.Tests
             Assert.IsNull(modeZero.CurrentDirection);
             Assert.IsNull(vp8.Mid, "of no media description: to be offered later");
 
-            // the audio of its PCMU alone, of the offer's sendonly: of the track's sendrecv, it receives
+            // the audio takes only its PCMU; since the offer is sendonly, the sendrecv track only receives
             Assert.AreEqual("1", pcmu.Mid);
             Assert.AreEqual("0 PCMU/8000", pcmu.Formats.Single().ToString());
             CollectionAssert.AreEqual(new[] { "0" }, answer.Media[1].FormatIds);
@@ -240,7 +240,7 @@ namespace SharpWebRTC.Tests
         [TestMethod]
         public async Task LeavesATrackThatWouldBeInactiveToAnother()
         {
-            // a track that sends alone, of an offer that sends alone: no direction left, a track made of it instead
+            // a sendonly track and a sendonly offer leave no direction, so a new track is created for the offer instead
             using var connection = new PeerConnection();
             var sending = connection.AddTrack("video", MediaDirection.SendOnly, H264(96));
 

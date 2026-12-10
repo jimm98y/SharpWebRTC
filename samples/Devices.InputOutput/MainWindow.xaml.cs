@@ -3,7 +3,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // the camera chosen shown, and the microphone chosen played on the speaker chosen
+    // the chosen camera shown, and the chosen microphone played on the chosen speaker
     public partial class MainWindow : Window
     {
         private VideoCapture _camera;

@@ -6,9 +6,9 @@ namespace SharpWebRTC.Tests
     public static class TestAssembly
     {
         /// <summary>
-        /// Threads enough for the tests that run at once: each blocks some of the pool's - TestOfferer's offer waits on its
-        /// gathering - and .NET Framework's pool adds a thread but every half second or so, of which their ICE checks, of
-        /// their deadlines, time out.
+        /// Enough threads for the tests that run at once: each blocks some of the pool's threads (TestOfferer's offer waits
+        /// for its gathering), and the .NET Framework pool adds only one thread every half second or so, so without this the
+        /// tests' ICE checks run past their deadlines and time out.
         /// </summary>
         [AssemblyInitialize]
         public static void Initialize(TestContext context)

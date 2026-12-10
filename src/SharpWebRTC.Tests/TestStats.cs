@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 
 namespace SharpWebRTC.Tests
 {
-    /// <summary>The stats of two connections: of what each sent and received, the losses sent again, the round trip, the data channels.</summary>
+    /// <summary>The stats of two connections: what each sent and received, the lost packets resent, the round trip, and the data channels.</summary>
     [TestClass]
     public class TestStats
     {
@@ -32,7 +32,7 @@ namespace SharpWebRTC.Tests
             await TestPeers.Until(() => chat.State == SharpSCTP.DataChannels.DataChannelState.Open, "the channel");
             chat.Send("hello");
 
-            // of a report each way since: the round trip, and what the reports tell of
+            // once a report has gone each way since: the round trip, and what the reports contain
             await TestPeers.Until(() => offerer.GetStats().RoundTripTime.HasValue && answerer.GetStats().Inbound.Any(i => i.Jitter >= TimeSpan.Zero && i.PacketsReceived == 20), "a report each way");
             var receiving = answerer.GetStats();
             Assert.AreEqual(0, offerer.GetStats().PacedPackets, "of every packet sent, none held");

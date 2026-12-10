@@ -9,12 +9,7 @@ using System.Threading.Tasks;
 
 namespace SharpWebRTC.Tests
 {
-    /// <summary>
-    /// Encoded frames sent of <see cref="PeerConnection.SendFrame(MediaTrack, ReadOnlySpan{byte}, uint, int)"/> and received
-    /// of <see cref="PeerConnection.FrameReceived"/>: of each codec as they were sent, of a frame of a packet lost a key frame
-    /// asked for.
-    /// </summary>
-    /// <summary>A packetizer's payloads sent on a track, of a payload type.</summary>
+    /// <summary>Sends a packetizer's payloads on a track with a given payload type.</summary>
     internal sealed class TrackWriter : IRTPPayloadWriter
     {
         private readonly PeerConnection _connection;
@@ -28,7 +23,7 @@ namespace SharpWebRTC.Tests
         public bool Write(ReadOnlySpan<byte> payload, uint timestamp, bool marker) => _connection.SendRtp(_track, payload, timestamp, marker, _payloadType);
     }
 
-    /// <summary>The frames of a depacketizer, each copied, and those it dropped.</summary>
+    /// <summary>Collects a copy of each frame a depacketizer produces, and counts the frames it dropped.</summary>
     internal sealed class FrameList : IRTPFrameSink
     {
         public readonly List<byte[]> Frames = new List<byte[]>();
@@ -38,7 +33,7 @@ namespace SharpWebRTC.Tests
 
         void IRTPFrameSink.Lost() => Lost++;
 
-        /// <summary>The frames of payloads received, of SharpRTP's depacketizer of a codec.</summary>
+        /// <summary>The frames that SharpRTP's depacketizer for a codec puts together from the payloads received.</summary>
         public static List<byte[]> Of(string codec, IEnumerable<(byte[] Payload, ushort Sequence, uint Timestamp, bool Marker)> packets)
         {
             var depacketizer = RTPPayloadFormats.CreateDepacketizer(new RTPPayloadFormat(codec, 90000));
@@ -49,10 +44,15 @@ namespace SharpWebRTC.Tests
         }
     }
 
+    /// <summary>
+    /// Encoded frames sent with <see cref="PeerConnection.SendFrame(MediaTrack, ReadOnlySpan{byte}, uint, int)"/> and received
+    /// through <see cref="PeerConnection.FrameReceived"/>: for each codec they arrive as they were sent, and a frame with a lost
+    /// packet makes the receiver ask for a key frame.
+    /// </summary>
     [TestClass]
     public class TestFrames
     {
-        // of no zero bytes: no start code inside
+        // no zero bytes, so no start code inside
         private static byte[] Filler(int length, int seed)
         {
             var data = new byte[length];
@@ -67,7 +67,7 @@ namespace SharpWebRTC.Tests
 
         private static byte[] Prefixed(byte[] prefix, byte[] data) => prefix.Concat(data).ToArray();
 
-        // a frame of each codec - a key frame larger than a packet, then a small one - as an encoder makes them
+        // frames for each codec as an encoder makes them: a key frame larger than a packet, then a small frame
         private static byte[][] Frames(string codec) => codec switch
         {
             "H264" => new[]
@@ -80,14 +80,14 @@ namespace SharpWebRTC.Tests
                 AnnexB(Prefixed(new byte[] { 32 << 1, 1 }, Filler(24, 1)), Prefixed(new byte[] { 33 << 1, 1 }, Filler(40, 2)), Prefixed(new byte[] { 34 << 1, 1 }, Filler(8, 3)), Prefixed(new byte[] { 19 << 1, 1 }, Filler(5000, 4))),
                 AnnexB(Prefixed(new byte[] { 1 << 1, 1 }, Filler(300, 5))),
             },
-            // a temporal delimiter, a sequence header and a frame, each of its size field
+            // a temporal delimiter, a sequence header and a frame, each with its size field
             "AV1" => new[]
             {
                 new byte[] { 0x12, 0x00, 0x0A, 12 }.Concat(Filler(12, 1)).Concat(new byte[] { 0x32, 0x88, 0x27 }).Concat(Filler(5000, 2)).ToArray(),
                 new byte[] { 0x12, 0x00, 0x32, 0xAC, 0x02 }.Concat(Filler(300, 3)).ToArray(),
             },
-            // of VP9 a key frame's uncompressed header (VP9 6.2) - profile 0, its sync code, BT.601, 640 by 480 - then an
-            //  inter frame; of VP8 a key frame's tag and start code, then an inter frame: frames before a key frame are dropped
+            // for VP9, a key frame's uncompressed header (VP9 6.2: profile 0, the sync code, BT.601, 640 by 480), then an
+            //  inter frame; for VP8, a key frame's tag and start code, then an inter frame. Frames before a key frame are dropped
             "VP9" => new[]
             {
                 Prefixed(new byte[] { 0x82, 0x49, 0x83, 0x42, 0x20, 0x27, 0xF0, 0x1D, 0xF0 }, Filler(5000, 1)),
@@ -171,7 +171,7 @@ namespace SharpWebRTC.Tests
                 sender.KeyFrameRequested += (s, t) => Interlocked.Increment(ref requested);
                 var received = new ConcurrentQueue<uint>();
                 receiver.FrameReceived += (s, e) => received.Enqueue(e.Timestamp);
-                // of the media's source, a packet of the second frame lost for good: its retransmissions lost as well
+                // on the media SSRC, a packet of the second frame is lost for good: its retransmissions are lost as well
                 uint media = track.LocalSsrc;
                 int index = 0;
                 ushort lost = 0;
@@ -192,7 +192,7 @@ namespace SharpWebRTC.Tests
             }
         }
 
-        // a payload format of the tests' own: of each packet a byte first, 1 of a frame's first packet; the last marked
+        // a payload format of the tests' own: each packet starts with a byte that is 1 on a frame's first packet; the last is marked
         private sealed class ChunkPacketizer : IRTPPacketizer
         {
             public int Frames;
@@ -247,7 +247,7 @@ namespace SharpWebRTC.Tests
         {
             var packetizer = new ChunkPacketizer();
             var depacketizers = new ConcurrentBag<ChunkDepacketizer>();
-            // a codec of a name SharpWebRTC knows nothing of: the answer takes it of its depacketizer
+            // a codec whose name SharpWebRTC doesn't know: the answer accepts it because a depacketizer is registered for it
             var (sender, receiver, track) = await Connect("video", new RtpFormat { PayloadType = 96, Name = "X-CHUNK", ClockRate = 90000 }, options =>
             {
                 options.Packetizers["X-CHUNK"] = format => packetizer;
@@ -310,7 +310,7 @@ namespace SharpWebRTC.Tests
             {
                 var received = new ConcurrentQueue<byte[]>();
                 receiver.FrameReceived += (s, e) => received.Enqueue(e.Buffer.AsSpan(e.Offset, e.Count).ToArray());
-                // of no start code: of the built-in, not a frame as it was sent
+                // no start code: the built-in H.264 format would not deliver the frame as it was sent
                 var frame = Filler(2500, 3);
                 Assert.IsTrue(sender.SendFrame(track, frame, 3000, 96));
                 await TestPeers.Until(() => received.Count == 1, "the frame");
@@ -336,8 +336,8 @@ namespace SharpWebRTC.Tests
 
         private static byte[][] FramesOf(string codec) => codec == "opus" ? new[] { Filler(120, 1), Filler(90, 2) } : Frames(codec);
 
-        // of a thread of its own, warmed up first, as TestCongestionControl.NoAllocationOfSending: of up to 5 rounds, one of
-        // none - an allocation of each frame, or of each few, is of every round
+        // runs on its own thread after a warm-up, as TestCongestionControl.NoAllocationOfSendingPaced does: at least one of up
+        // to 5 rounds must allocate nothing; an allocation for each frame, or every few frames, would show up in every round
         private static List<long> Rounds(Action<int> work)
         {
             var rounds = new List<long>();
@@ -356,8 +356,8 @@ namespace SharpWebRTC.Tests
             return rounds;
         }
 
-        // alone, as TestCongestionControl.NoAllocationOfSendingPaced: of the pacers' threads drained of the other tests' too,
-        // the queue's depth - and of it what the array pool holds - is of their timing
+        // runs alone, as TestCongestionControl.NoAllocationOfSendingPaced does: with the other tests' pacer threads draining
+        // too, the queue's depth (and so what the array pool holds) depends on their timing
         [TestMethod, DoNotParallelize]
         [DataRow("H264")]
         [DataRow("H265")]
@@ -387,7 +387,8 @@ namespace SharpWebRTC.Tests
             }
         }
 
-        // the RTP packets of a packetizer, of a header of their own: sequence numbers and timestamps written as they go
+        // collects a packetizer's output as RTP packets with their own header; the sequence numbers and timestamps are
+        // written later, as the packets are delivered
         private sealed class PacketWriter : IRTPPayloadWriter
         {
             private readonly int _payloadType;

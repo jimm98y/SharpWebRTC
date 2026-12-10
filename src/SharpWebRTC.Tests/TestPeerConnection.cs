@@ -8,8 +8,8 @@ namespace SharpWebRTC.Tests
 {
     /// <summary>
     /// A peer connection answering <see cref="TestOfferer"/> over this machine's loopback: ICE and DTLS connected, RTP received
-    /// as it was sent, sender reports read and receiver reports sent back, Picture Loss Indications sent, a certificate not of the
-    /// offer's fingerprint refused, and the peer's close_notify ending the session.
+    /// as it was sent, sender reports read and receiver reports sent back, Picture Loss Indications sent, a certificate that
+    /// doesn't match the offer's fingerprint refused, and the peer's close_notify ending the session.
     /// </summary>
     [TestClass]
     public class TestPeerConnection
@@ -58,7 +58,7 @@ namespace SharpWebRTC.Tests
             else
                 Assert.IsTrue(extmaps.Count == 3 && extmaps.All(e => e == "3 urn:ietf:params:rtp-hdrext:sdes:mid"), "the offer's MID extension, of its ID");
 
-            // of the MID, its first packets alone, as a browser's: the source bound of them, the rest of no MID
+            // the MID only on the first packets, as a browser sends it: they bind the SSRC, and the rest carry no MID
             string first = midExtensionId != 0 ? "0" : null, second = midExtensionId != 0 ? "2" : null;
             for (int i = 0; i < 6; i++)
             {
@@ -109,7 +109,7 @@ namespace SharpWebRTC.Tests
             Assert.AreEqual((offerer.VideoSsrc, 12000u, 5u), (report.SSRC, report.RTPTimestamp, report.PacketCount));
             Assert.IsTrue(Math.Abs((report.NTPTime - ntp).TotalMilliseconds) < 1);
 
-            // the receiver reports of the sources received, and a key frame asked for
+            // receiver reports for the SSRCs received, and a key frame request
             await Until(() => offerer.ReceiverReportSources.Contains(offerer.VideoSsrc), "a receiver report of the video");
             Assert.IsTrue(answerer.RequestKeyFrame(answerer.Tracks.Single(t => t.Kind == "video")));
             await Until(() => offerer.PictureLossIndications.Contains(offerer.VideoSsrc), "the Picture Loss Indication");
@@ -121,7 +121,7 @@ namespace SharpWebRTC.Tests
             var trace = new ConcurrentQueue<string>();
             using var offerer = new TestOfferer();
             using var answerer = CreateAnswerer(trace);
-            // the offer of another certificate's fingerprint
+            // the offer carries the fingerprint of a different certificate
             offerer.Fingerprint = string.Join(":", Enumerable.Repeat("AB", 32));
 
             offerer.SetAnswer(await answerer.CreateAnswerAsync(offerer.CreateOffer()));

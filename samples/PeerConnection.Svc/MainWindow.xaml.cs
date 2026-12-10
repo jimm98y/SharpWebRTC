@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // a camera's video sent of the temporal layers chosen (scalable video coding), the higher layers dropped as they are received - of fewer frames, all decoded
+    // a camera's video sent with the chosen temporal layers (scalable video coding), and the higher layers dropped as they are received, leaving fewer frames that all still decode
     public partial class MainWindow : Window
     {
         public MainWindow() => InitializeComponent();
@@ -17,7 +17,7 @@ namespace Samples
             var layers = new long[3];
             int upTo = UpTo.SelectedIndex;
             UpTo.SelectionChanged += (s, a) => upTo = UpTo.SelectedIndex;
-            // of each frame, its layer, of its prefix NAL unit: of none, the base
+            // each frame's layer comes from its prefix NAL unit; a frame without one is in the base layer
             received.Filter = (au, length) =>
             {
                 int layer = 0;

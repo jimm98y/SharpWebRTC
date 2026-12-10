@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // an offer and an answer shown, edited by hand before the other side takes them
+    // an offer and an answer shown and edited by hand before the other side applies them
     public partial class MainWindow : Window
     {
         private PeerConnection _pc1, _pc2;

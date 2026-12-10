@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // a microphone's volume: of each frame, averaged, and how much of it clips
+    // a microphone's volume: each frame's level, a running average, and how much of each frame clips
     public partial class MainWindow : Window
     {
         private readonly Microphone _microphone = new Microphone();

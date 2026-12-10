@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 
 namespace SharpWebRTC.Tests
 {
-    /// <summary>The RTP header extensions negotiated (RFC 8285), and those of the packets sent: the MID and the transport-wide sequence number.</summary>
+    /// <summary>The RTP header extensions that are negotiated (RFC 8285) and written on the packets sent: the MID and the transport-wide sequence number.</summary>
     [TestClass]
     public class TestExtensions
     {
@@ -59,7 +59,7 @@ namespace SharpWebRTC.Tests
             offerer.SetAnswer((await answerer.CreateAnswerAsync(offer)).Replace("a=extmap:4 ", "a=extmap:1 ").Replace("a=extmap:9 ", "a=extmap:3 "));
             await TestPeers.Until(() => answerer.State == PeerConnectionState.Connected, "the answerer to connect");
 
-            // its own offer, after: of the IDs negotiated
+            // its own offer afterwards keeps the negotiated IDs
             answerer.AddTrack("audio", new RtpFormat { PayloadType = 111, Name = "opus", ClockRate = 48000, Channels = 2 });
             string again = await answerer.CreateOfferAsync();
             StringAssert.Contains(again, "a=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\n");
@@ -87,7 +87,7 @@ namespace SharpWebRTC.Tests
 
             var received = new ConcurrentQueue<(string Kind, int? Level, bool? Voice, int? Rotation)>();
             answerer.RtpPacketReceived += (s, e) => received.Enqueue((e.Track.Kind, e.AudioLevel, e.VoiceActivity, e.VideoRotation));
-            // of -30 dBov, of voice; of a rotation of 270 degrees
+            // an audio level of -30 dBov with voice; a rotation of 270 degrees
             offerer.SendRtp(offerer.AudioSsrc, 0, new byte[10], 0, false, (1, new byte[] { (byte)'1' }), (4, new byte[] { 0x80 | 30 }));
             offerer.SendRtp(offerer.VideoSsrc, 96, new byte[10], 0, true, (1, new byte[] { (byte)'0' }), (13, new byte[] { 0x03 }));
             offerer.SendRtp(offerer.VideoSsrc, 96, new byte[10], 3000, true, (1, new byte[] { (byte)'0' }));

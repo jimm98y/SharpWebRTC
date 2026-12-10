@@ -3,7 +3,7 @@ using System.Windows.Threading;
 
 namespace Samples
 {
-    // a microphone's sound, of the codec chosen, from one peer connection to another, played
+    // a microphone's sound sent in the chosen codec from one peer connection to another, and played
     public partial class MainWindow : Window
     {
         private PeerConnection _pc1, _pc2;

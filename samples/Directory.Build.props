@@ -1,5 +1,5 @@
 <Project>
-  <!-- every sample: a WPF app of one window, MainWindow.xaml, started by the App.xaml they share, of the Shared library -->
+  <!-- every sample is a WPF app with one window, MainWindow.xaml, started by the shared App.xaml and using the Shared library -->
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
     <OutputType>WinExe</OutputType>

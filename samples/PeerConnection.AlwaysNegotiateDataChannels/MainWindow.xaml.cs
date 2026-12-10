@@ -3,7 +3,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // a data channel negotiated by both sides of its own - of the same id, before the call - not announced of DCEP
+    // a data channel that both sides set up themselves, with the same id, before the call, instead of announcing it with DCEP
     public partial class MainWindow : Window
     {
         private DataChannel _channel1, _channel2;

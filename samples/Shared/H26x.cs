@@ -3,10 +3,10 @@ using SharpWebRTC;
 
 namespace Samples
 {
-    /// <summary>The picture size an access unit's SPS gives, of H.264 or H.265: the frames themselves sent of PeerConnection.SendFrame, received of FrameReceived.</summary>
+    /// <summary>Reads the picture size from the SPS of an H.264 or H.265 access unit; the frames themselves are sent with PeerConnection.SendFrame and received through FrameReceived.</summary>
     public static class H26x
     {
-        // the next start code at or after from: 00 00 01 or 00 00 00 01
+        // finds the next start code at or after from: 00 00 01 or 00 00 00 01
         private static int NextNal(ReadOnlySpan<byte> au, int from, out int code)
         {
             for (int i = from; i + 2 < au.Length; i++)
@@ -18,7 +18,7 @@ namespace Samples
             return -1;
         }
 
-        /// <summary>The picture's size of an access unit with an SPS; false of one without.</summary>
+        /// <summary>Reads the picture's size from an access unit with an SPS; returns false for one without.</summary>
         public static bool TryGetSize(ReadOnlySpan<byte> au, bool h265, out uint width, out uint height)
         {
             width = height = 0;

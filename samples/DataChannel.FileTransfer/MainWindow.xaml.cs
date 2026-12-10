@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // a file sent on a data channel in chunks, kept from filling the channel's buffer, and saved as it is received
+    // a file sent on a data channel in chunks without filling up the channel's buffer, and saved as it is received
     public partial class MainWindow : Window
     {
         private const int Chunk = 16384;

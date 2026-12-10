@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // each frame encoded encrypted before it is sent - of XOR of a key, its NAL units' headers clear - and decrypted as it is received
+    // each encoded frame encrypted before it is sent (XOR with a key, leaving its NAL unit headers in the clear) and decrypted as it is received
     public partial class MainWindow : Window
     {
         public MainWindow() => InitializeComponent();
@@ -24,7 +24,7 @@ namespace Samples
             VideoCapture.Camera().Frame += video.Send;
         }
 
-        // of each NAL unit of a slice, all but its start code and first bytes: the parameter sets, and where each unit starts, clear
+        // encrypts each slice NAL unit except its start code and first bytes; the parameter sets, and where each unit starts, stay in the clear
         private static void Xor(byte[] au, int length, byte[] key)
         {
             for (int i = 0, start = int.MaxValue, k = 0; i < length; i++)

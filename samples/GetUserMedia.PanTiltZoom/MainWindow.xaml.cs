@@ -3,7 +3,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // a camera's pan, tilt and zoom, of sliders - each disabled of a camera without it
+    // a camera's pan, tilt and zoom, set with sliders; each slider is disabled if the camera lacks that control
     public partial class MainWindow : Window
     {
         public MainWindow()

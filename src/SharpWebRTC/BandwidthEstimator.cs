@@ -24,16 +24,17 @@ using System;
 namespace SharpWebRTC
 {
     /// <summary>
-    /// What the path takes, of the peer's transport-wide feedback of the packets sent (draft-ietf-rmcat-gcc-02): of the delay
-    /// of each group of packets against the group before - its trend, of a linear regression, against a threshold that adapts
-    /// - a rate that grows of a path of no queue building and falls to 85% of what arrived once one builds; of the losses, a
-    /// rate that falls of more than 10% lost and grows of less than 2%. The estimate is the lower of the two. Of no
-    /// allocation: the packets sent are kept in a ring, and the trend's window is of arrays made once.
+    /// Estimates what the path can carry from the peer's transport-wide feedback on the packets sent (draft-ietf-rmcat-gcc-02).
+    /// From the delay of each group of packets relative to the previous group - its trend, from a linear regression, compared
+    /// with an adaptive threshold - a rate that grows while no queue builds on the path and falls to 85% of what arrived once
+    /// one does; from the losses, a rate that falls when more than 10% are lost and grows when less than 2% are. The estimate
+    /// is the lower of the two. Allocation-free: the packets sent are kept in a ring, and the trend's window uses arrays
+    /// allocated once.
     /// </summary>
     internal sealed class BandwidthEstimator : IFeedbackReceiver
     {
         private const int RingSize = 4096;
-        // packets sent within this long of the first of a group are of the group (GCC 5.2)
+        // packets sent within this long of a group's first packet belong to the group (GCC 5.2)
         private const long BurstMicroseconds = 5000;
         private const int TrendWindow = 20;
         private const double TrendSmoothing = 0.9;
@@ -42,12 +43,12 @@ namespace SharpWebRTC
         private readonly long _min;
         private readonly long _max;
 
-        // the packets sent, of their transport-wide sequence numbers: their send time, of microseconds, and their size
+        // the packets sent, indexed by transport-wide sequence number: their send time in microseconds, and their size
         private readonly ushort[] _sequences = new ushort[RingSize];
         private readonly long[] _sentAt = new long[RingSize];
         private readonly int[] _sizes = new int[RingSize];
 
-        // the group being made, and the one before it, of their last send and arrival times
+        // the group being built and the one before it, by their last send and arrival times
         private long _groupFirstSent = -1, _groupSent, _groupArrived;
         private long _previousSent = -1, _previousArrived;
         private double _accumulatedDelay, _smoothedDelay;
@@ -64,7 +65,7 @@ namespace SharpWebRTC
         private double _previousTrend;
         private Usage _usage = Usage.Normal;
 
-        // the rate of the delay (GCC 5.5), the one of the losses (GCC 6), and what arrived of the last half second
+        // the delay-based rate (GCC 5.5), the loss-based rate (GCC 6), and what arrived over the last half second
         private double _delayRate, _lossRate;
         private long _lastRateUpdate = -1, _lastLossUpdate = -1;
         private long _ackedBytes, _ackedSince = -1;
@@ -81,15 +82,15 @@ namespace SharpWebRTC
 
         private enum Usage { Normal, Overusing, Underusing }
 
-        /// <summary>The estimate, of bits each second.</summary>
+        /// <summary>The estimate, in bits per second.</summary>
         public long Estimate { get; private set; }
 
-        /// <summary>Of each feedback that changed the estimate: of 5% or more since it was last told of.</summary>
+        /// <summary>True after a feedback that changed the estimate by 5% or more since it was last reported.</summary>
         public bool Changed { get; private set; }
 
         private long _told;
 
-        /// <summary>A packet sent, of its transport-wide sequence number: its size of bytes, and when it went.</summary>
+        /// <summary>Records a sent packet by its transport-wide sequence number: its size in bytes, and when it was sent.</summary>
         public void Sent(ushort sequence, int size, long sentMicroseconds)
         {
             lock (_sequences)
@@ -103,7 +104,7 @@ namespace SharpWebRTC
 
         private long _now;
 
-        /// <summary>A feedback of the peer's, read: of the time it came, of microseconds of the Stopwatch.</summary>
+        /// <summary>Reads a feedback packet from the peer, given the time it arrived in Stopwatch microseconds.</summary>
         public bool OnFeedback(ReadOnlySpan<byte> packet, long nowMicroseconds)
         {
             lock (_sequences)
@@ -118,11 +119,12 @@ namespace SharpWebRTC
         {
         }
 
-        // the peer's arrival times are of its clock of 64 ms of 24 bits (TransportFeedback.Read): wrapped each 12.4 days, and
-        //  of whatever its clock began of. Of one count of time here, of the first read as ArrivalWrap - not less than 0 of a
-        //  reordering about it, so that the -1 of none yet, of the first arrivals of a probe and of the trend, is never one.
-        //  Of them read as signed, of a peer's clock past 6.2 days every arrival was less than 0: each the first of the probe,
-        //  of no bytes counted, and of the trend, of its times all 0
+        // the peer's arrival times come from its 24-bit clock in 64 ms units (TransportFeedback.Read): it wraps every 12.4
+        //  days and starts from whatever value the peer's clock began at. Here they are unwrapped onto one timeline, with the
+        //  first one read placed at ArrivalWrap - so reordering around it never takes a time below 0, and the -1 that means
+        //  "none yet" for the first arrivals of a probe and of the trend is never a real time. When they were read as signed,
+        //  once the peer's clock passed 6.2 days every arrival was negative: each was taken as the probe's first, so no bytes
+        //  were counted, and the trend's times were all 0
         private const long ArrivalWrap = 0x1000000L * 64000;
         private long _arrivalOffset, _lastArrival = -1;
 
@@ -161,8 +163,8 @@ namespace SharpWebRTC
             _ackedBytes += _sizes[slot];
             if (_probing && sent >= _probeFrom && sent < _probeTo)
             {
-                // of a probe's packets, of the media's sent of it too: what arrived over the span of their arrivals, the first's
-                // bytes not of the span
+                // a probe's packets, including media sent during it: what arrived over the span of their arrivals, not counting
+                // the first packet's bytes, which precede the span
                 _probeReceived++;
                 if (_probeFirstArrival < 0 || arrival < _probeFirstArrival)
                     _probeFirstArrival = arrival;
@@ -171,7 +173,7 @@ namespace SharpWebRTC
                 _probeLastArrival = Math.Max(_probeLastArrival, arrival);
             }
 
-            // of packets of one burst, one group; of a packet sent before the group, of a reordering, ignored
+            // the packets of one burst form one group; a packet sent before the group (reordered) is ignored
             if (_groupFirstSent < 0)
             {
                 _groupFirstSent = _groupSent = sent;
@@ -196,19 +198,19 @@ namespace SharpWebRTC
             int slot = sequence % RingSize;
             if (_sequences[slot] != sequence || _sentAt[slot] == 0)
                 return;
-            // of a packet told of as lost, told of again once it arrives: counted once of either
+            // a packet reported lost, then reported again once it arrives, is counted only once either way
             _lost++;
             if (_probing && _sentAt[slot] >= _probeFrom && _sentAt[slot] < _probeTo)
                 _probeLost++;
         }
 
-        // of a probe (BeginProbe to EndProbe): the packets sent from when it began, what of them arrived, the span of their
-        // arrivals, and whether the path overused of it
+        // during a probe (BeginProbe to EndProbe): the packets sent since it began, how much of them arrived, the span of
+        // their arrivals, and whether the probe made the path overuse
         private bool _probing, _probeOverused;
         private long _probeFrom, _probeTo, _probeBytes, _probeFirstArrival, _probeLastArrival;
         private int _probeReceived, _probeLost;
 
-        /// <summary>A probe begins: of the packets sent from now, what arrives is measured, until <see cref="EndProbe"/>.</summary>
+        /// <summary>Begins a probe: how much of the packets sent from now on arrives is measured, until <see cref="EndProbe"/>.</summary>
         public void BeginProbe(long nowMicroseconds)
         {
             lock (_sequences)
@@ -224,7 +226,7 @@ namespace SharpWebRTC
             }
         }
 
-        /// <summary>The probe's packets sent: of those sent from now - the media's alone - nothing measured.</summary>
+        /// <summary>The probe's packets have been sent: packets sent from now on (media only) are not measured.</summary>
         public void ProbeSent(long nowMicroseconds)
         {
             lock (_sequences)
@@ -232,9 +234,10 @@ namespace SharpWebRTC
         }
 
         /// <summary>
-        /// The probe ends, the feedback of its packets come: of no overuse of it, of no more than 2% of them lost, and of 20
-        /// of them over 100 ms at least, the rate that arrived - no more than the one probed for - is a rate the path takes,
-        /// and the estimate rises to it at once, rather than of 8% a second; else it is as it was. The rate, 0 of none.
+        /// Ends the probe once the feedback on its packets has arrived. If it caused no overuse, no more than 2% of its packets
+        /// were lost, and at least 20 arrived over at least 100 ms, the rate that arrived - capped at the rate probed for - is a
+        /// rate the path can carry, and the estimate rises to it immediately rather than at 8% a second; otherwise the estimate
+        /// stays as it was. Returns the rate, or 0 if none.
         /// </summary>
         public long EndProbe(long bitrate)
         {
@@ -264,13 +267,13 @@ namespace SharpWebRTC
             Update();
         }
 
-        // the peer's REMB, of bits each second: of 0, none
+        // the peer's REMB, in bits per second; 0 if none
         private long _remb;
         private long _feedbacks;
 
         /// <summary>
-        /// The peer's REMB (draft-alvestrand-rmcat-remb-03): the most it asks to be sent, of its own estimate - the estimate
-        /// of the transport-wide feedback is held below it; of no such feedback, it is the estimate.
+        /// Applies the peer's REMB (draft-alvestrand-rmcat-remb-03): the most it asks to be sent, based on its own estimate. The
+        /// estimate from transport-wide feedback is held below it; without such feedback, the REMB is the estimate.
         /// </summary>
         public void OnRemb(long bitrate)
         {
@@ -282,7 +285,7 @@ namespace SharpWebRTC
             }
         }
 
-        // the estimate, of the rates and the REMB, between the least and the most; told of of 5% or more
+        // the estimate from the rates and the REMB, clamped to the minimum and maximum; reported on a change of 5% or more
         private void Update()
         {
             double rate = _feedbacks > 0 ? Math.Min(_delayRate, _lossRate) : (_remb > 0 ? _remb : _delayRate);
@@ -297,7 +300,7 @@ namespace SharpWebRTC
             }
         }
 
-        // of a group done, against the one before: the delay it added, its trend over the window, and the overuse of it
+        // for a completed group, compared with the one before: the delay it added, the trend over the window, and any overuse
         private void Group(long sent, long arrived)
         {
             if (_previousSent < 0)
@@ -343,7 +346,7 @@ namespace SharpWebRTC
             Detect(_deltas * slope * TrendGain, arrived / 1000.0);
         }
 
-        // the trend against the threshold: of a trend above it for 10 ms and growing, overuse; of one below its negative, underuse
+        // compares the trend with the threshold: above it for 10 ms and growing means overuse; below its negative, underuse
         private void Detect(double trend, double nowMilliseconds)
         {
             if (trend > _threshold)
@@ -373,7 +376,7 @@ namespace SharpWebRTC
             }
             _previousTrend = trend;
 
-            // the threshold follows the trend, slower up than down (GCC 5.4); of a trend far above it, as of a spike, not
+            // the threshold follows the trend, rising more slowly than it falls (GCC 5.4), but not a trend far above it, such as a spike
             long now = (long)nowMilliseconds;
             if (_lastThresholdUpdate < 0)
                 _lastThresholdUpdate = now;
@@ -387,7 +390,7 @@ namespace SharpWebRTC
             _lastThresholdUpdate = now;
         }
 
-        // what the peer said arrived, of the last half second at least
+        // the rate the peer reported as arriving, measured over at least the last half second
         private void UpdateAcked()
         {
             if (_ackedSince < 0)
@@ -402,7 +405,7 @@ namespace SharpWebRTC
             }
         }
 
-        // of the delay (GCC 5.5): of overuse, 85% of what arrived; of a path of no queue, up 8% each second; of underuse, held
+        // delay-based (GCC 5.5): on overuse, 85% of what arrived; while no queue builds, up 8% a second; on underuse, held
         private void UpdateDelayRate()
         {
             if (_lastRateUpdate < 0)
@@ -421,10 +424,10 @@ namespace SharpWebRTC
                 case Usage.Normal:
                     if (_now < _holdUntil)
                         break;
-                    // grown to no more than half again what arrives, a rate the path has shown it takes - of a growth alone, as
-                    //  libwebrtc's AimdRateControl has it: a rate above it is kept, not cut, of a probe's that showed the path
-                    //  takes it, or of a sender that sends less than it may for a while (a camera's stream forwarded); it falls
-                    //  of overuse and of losses alone
+                    // grows to no more than 1.5 times what arrives, a rate the path has shown it can carry - this limits growth
+                    //  only, as libwebrtc's AimdRateControl does: a rate already above it is kept, not cut, whether it came from
+                    //  a probe that showed the path can carry it or the sender is sending less than it may for a while (a
+                    //  forwarded camera stream); the rate falls only on overuse and losses
                     double grown = _delayRate * Math.Pow(1.08, seconds);
                     if (_ackedRate > 0)
                         grown = Math.Min(grown, Math.Max(_delayRate, 1.5 * _ackedRate + 10_000));
@@ -436,10 +439,10 @@ namespace SharpWebRTC
 
         private long _holdUntil;
 
-        // of the losses (GCC 6), of 20 packets told of at least and once in 300 ms: of more than 10%, down by half the loss;
-        // of less than 2%, up 5%, to the delay's rate - and as the delay's, to no more than half again what arrives: of a
-        // sender that sends less than it may once its losses cut it, a rate it has not shown the path takes again is not
-        // grown back to of 5% each 300 ms, but of a probe
+        // loss-based (GCC 6), once at least 20 packets have been reported, at most once every 300 ms: above 10% loss, down by
+        // half the loss; below 2%, up 5%, up to the delay-based rate - and like that rate, to no more than 1.5 times what
+        // arrives: when a sender sends less than it may after losses cut its rate, a rate it has not shown the path can carry
+        // again is regained only through a probe, not by 5% every 300 ms
         private void UpdateLossRate()
         {
             int total = _lost + _received;
@@ -450,7 +453,7 @@ namespace SharpWebRTC
                 _lossRate *= 1 - 0.5 * loss;
             else if (loss < 0.02)
             {
-                double grown = Math.Min(_lossRate * 1.05, Math.Max(_lossRate, _delayRate)); // up to the delay's, as the estimate is the lower
+                double grown = Math.Min(_lossRate * 1.05, Math.Max(_lossRate, _delayRate)); // up to the delay-based rate, as the estimate is the lower of the two
                 if (_ackedRate > 0)
                     grown = Math.Min(grown, Math.Max(_lossRate, 1.5 * _ackedRate + 10_000));
                 _lossRate = grown;

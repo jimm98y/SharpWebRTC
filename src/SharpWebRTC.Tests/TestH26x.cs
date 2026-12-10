@@ -9,8 +9,8 @@ using System.Threading.Tasks;
 namespace SharpWebRTC.Tests
 {
     /// <summary>
-    /// H.264 and H.265 access units sent of SharpRTP's packetizer on a connection, and put together again of its depacketizer:
-    /// parameter sets aggregated, a slice larger than a packet fragmented.
+    /// H.264 and H.265 access units sent with SharpRTP's packetizer over a connection and reassembled with its depacketizer:
+    /// parameter sets aggregated, and a slice larger than a packet fragmented.
     /// </summary>
     [TestClass]
     public class TestH26x
@@ -22,14 +22,14 @@ namespace SharpWebRTC.Tests
             nal[0] = first;
             if (length > 1)
                 nal[1] = second;
-            // no start code of its own inside: of 0, 1
+            // no start code inside it: each 0 becomes 1
             for (int i = 2; i < length; i++)
                 if (nal[i] == 0)
                     nal[i] = 1;
             return nal;
         }
 
-        // of start codes of 3 or 4 bytes as given; as the depacketizer makes them, of 4
+        // with 3- or 4-byte start codes as requested; the depacketizer writes 4-byte ones
         private static byte[] AnnexB(IEnumerable<byte[]> nals, bool shortCodes = false) =>
             nals.SelectMany(n => (shortCodes ? new byte[] { 0, 0, 1 } : new byte[] { 0, 0, 0, 1 }).Concat(n)).ToArray();
 
@@ -52,7 +52,7 @@ namespace SharpWebRTC.Tests
                 await Task.Delay(20);
             }
 
-            // parameter sets and a key frame larger than a packet; a small picture after it, of short start codes
+            // parameter sets and a key frame larger than a packet; then a small picture with short start codes
             byte[][] key = h265
                 ? new[] { Nal(32 << 1, 1, 24, 1), Nal(33 << 1, 1, 40, 2), Nal(34 << 1, 1, 8, 3), Nal(19 << 1, 1, 5000, 4) }
                 : new[] { Nal(0x67, 0x42, 12, 1), Nal(0x68, 0xCE, 4, 2), Nal(0x65, 0x88, 5000, 3) };

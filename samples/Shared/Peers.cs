@@ -9,8 +9,8 @@ namespace Samples
     public static class Peers
     {
         /// <summary>
-        /// A peer connection of this machine's loopback alone, as two of one app, or two apps of one machine, connect: of the
-        /// codecs of <see cref="VideoCodecs"/>.
+        /// Creates a peer connection that uses only this machine's loopback, which is all two connections in one app, or two
+        /// apps on one machine, need; it uses the codecs in <see cref="VideoCodecs"/>.
         /// </summary>
         public static PeerConnection Create(PeerConnectionOptions options = null)
         {
@@ -22,14 +22,14 @@ namespace Samples
             return new PeerConnection(options);
         }
 
-        /// <summary>The offer of one and the answer of the other, exchanged.</summary>
+        /// <summary>Exchanges an offer from one and the answer from the other.</summary>
         public static async Task Negotiate(PeerConnection offerer, PeerConnection answerer)
         {
             string offer = await offerer.CreateOfferAsync();
             offerer.SetAnswer(await answerer.CreateAnswerAsync(offer));
         }
 
-        /// <summary>Each negotiating again with the other, as it needs to: one at a time.</summary>
+        /// <summary>Lets each renegotiate with the other whenever it needs to, one negotiation at a time.</summary>
         public static void Renegotiate(PeerConnection a, PeerConnection b)
         {
             var turn = new SemaphoreSlim(1);
@@ -49,13 +49,13 @@ namespace Samples
             b.NegotiationNeeded += async (s, e) => await Take(b, a);
         }
 
-        /// <summary>Runs on the UI's thread.</summary>
+        /// <summary>Runs an action on the UI thread.</summary>
         public static void Ui(Action action) => Application.Current?.Dispatcher.BeginInvoke(action);
     }
 
     /// <summary>
-    /// Two instances of an app signaling each other over TCP of the loopback: the first to start listens, the second connects
-    /// and offers. Each message a string.
+    /// Signaling between two instances of an app over TCP on the loopback: the first to start listens, and the second
+    /// connects and makes the offer. Each message is a string.
     /// </summary>
     public sealed class Signaling : IDisposable
     {
@@ -74,7 +74,7 @@ namespace Samples
                 {
                     while (true)
                     {
-                        // read before the handlers are: of those subscribed while it waited too
+                        // the handlers are read after the message arrives, so handlers subscribed while it waited get it too
                         string message = reader.ReadString();
                         Received?.Invoke(message);
                     }
@@ -85,7 +85,7 @@ namespace Samples
 
         public bool IsFirst { get; }
 
-        /// <summary>Of each message, on a thread of its own.</summary>
+        /// <summary>Raised for each message on a dedicated thread.</summary>
         public event Action<string> Received;
 
         public event Action Closed;
@@ -115,9 +115,9 @@ namespace Samples
         }
 
         /// <summary>
-        /// A peer connection negotiated of it, attached once its tracks are added: the second instance's offer sent, and an
-        /// offer of either as it needs to negotiate again; each answered, and each message not of SDP to
-        /// <paramref name="other"/>.
+        /// Negotiates a peer connection over this channel; attach it once its tracks are added. The second instance sends
+        /// the first offer, and either sends an offer whenever it needs to renegotiate; each offer is answered, and each
+        /// message that is not SDP goes to <paramref name="other"/>.
         /// </summary>
         public async void Attach(PeerConnection pc, Action<string> other = null)
         {

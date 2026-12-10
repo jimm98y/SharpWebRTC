@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // an MP4 file's video played, and what is played streamed to another view
+    // an MP4 file's video played, and the played video streamed to another view
     public partial class MainWindow : Window
     {
         public MainWindow()

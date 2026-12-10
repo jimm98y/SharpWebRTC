@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // a camera's raw frames processed - of the filter chosen - before they are shown, encoded and sent
+    // a camera's raw frames processed with the chosen filter before they are shown, encoded and sent
     public partial class MainWindow : Window
     {
         private readonly VideoCapture _camera = VideoCapture.Camera();

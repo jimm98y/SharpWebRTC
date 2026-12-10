@@ -4,7 +4,7 @@ using System.Windows.Controls;
 
 namespace Samples
 {
-    // two people chatting, each on a peer connection of their own, of one data channel both ways
+    // two people chatting, each on their own peer connection, over one data channel used in both directions
     public partial class MainWindow : Window
     {
         private DataChannel _alice, _bob;
@@ -34,7 +34,7 @@ namespace Samples
 
         private static void Receive(DataChannelMessageEventArgs message, TextBox log, string from)
         {
-            // valid while it is raised
+            // the message is only valid while the event is being raised
             string text = message.Text;
             Peers.Ui(() => log.AppendText($"{from}: {text}\n"));
         }

@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // a camera's video, encoded of H.264 and recorded to an MP4 file, played back
+    // a camera's video, encoded as H.264, recorded to an MP4 file and played back
     public partial class MainWindow : Window
     {
         private readonly VideoCapture _camera = VideoCapture.Camera();

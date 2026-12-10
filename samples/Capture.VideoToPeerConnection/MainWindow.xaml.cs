@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // an MP4 file's video played, and sent as it is - not encoded again - to a peer connection
+    // an MP4 file's video played and sent unchanged (not re-encoded) to a peer connection
     public partial class MainWindow : Window
     {
         public MainWindow()

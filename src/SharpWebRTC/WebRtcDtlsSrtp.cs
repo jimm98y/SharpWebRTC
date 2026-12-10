@@ -26,7 +26,7 @@ namespace SharpWebRTC
 {
     /// <summary>
     /// The SRTP protection profiles of WebRTC (RFC 8827 6.5: AES128_CM_HMAC_SHA1_80 required, AEAD_AES_128_GCM recommended),
-    /// in the order browsers offer them: not the double encryption of RFC 8723, which is PERC's, of conferences.
+    /// in the order browsers offer them. The double encryption of RFC 8723 is not included; it is for PERC conferences.
     /// </summary>
     internal static class WebRtcProtectionProfiles
     {
@@ -39,7 +39,7 @@ namespace SharpWebRTC
         };
     }
 
-    /// <summary>The DTLS-SRTP client of a WebRTC answerer that is "active": of WebRTC's protection profiles.</summary>
+    /// <summary>The DTLS-SRTP client for a WebRTC answerer that is "active", using WebRTC's protection profiles.</summary>
     internal sealed class WebRtcDtlsSrtpClient : DtlsSrtpClient
     {
         public WebRtcDtlsSrtpClient(TransportCertificate certificate) : base(certificate)
@@ -49,7 +49,7 @@ namespace SharpWebRTC
         protected override ushort[] GetSupportedProtectionProfiles() => WebRtcProtectionProfiles.Get();
     }
 
-    /// <summary>The DTLS-SRTP server of a WebRTC answerer that is "passive": of WebRTC's protection profiles, of no MKI (RFC 8827 6.5).</summary>
+    /// <summary>The DTLS-SRTP server for a WebRTC answerer that is "passive", using WebRTC's protection profiles and no MKI (RFC 8827 6.5).</summary>
     internal sealed class WebRtcDtlsSrtpServer : DtlsSrtpServer
     {
         public WebRtcDtlsSrtpServer(TransportCertificate certificate) : base(certificate)
@@ -59,7 +59,7 @@ namespace SharpWebRTC
 
         protected override ushort[] GetSupportedProtectionProfiles() => WebRtcProtectionProfiles.Get();
 
-        // no cookie round trip: ICE's checks of the password of the signaling proved the peer's address (RFC 9147 5.1)
+        // no cookie round trip: ICE checks, using the password from signaling, already proved the peer's address (RFC 9147 5.1)
         protected override void ConfigureServer(SharpDTLS.DtlsServer server)
         {
             base.ConfigureServer(server);

@@ -3,7 +3,7 @@
              xmlns:ctrl="clr-namespace:SharpMediaFoundationInterop.WPF;assembly=SharpMediaFoundationInterop.WPF"
              StartupUri="MainWindow.xaml">
     <Application.Resources>
-        <!-- live video: no bar of controls -->
+        <!-- live video: no playback controls bar -->
         <Style TargetType="ctrl:MediaControl">
             <Setter Property="IsOverlayEnabled" Value="False" />
             <Setter Property="Background" Value="Black" />

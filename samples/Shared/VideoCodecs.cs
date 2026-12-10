@@ -5,12 +5,12 @@ using SharpWebRTC.SDP;
 
 namespace Samples
 {
-    /// <summary>The picture's size of an access unit that gives it - of an SPS, a sequence header, a key frame; false of one that does not.</summary>
+    /// <summary>Reads the picture's size from an access unit that carries it (an SPS, a sequence header or a key frame); returns false for one that does not.</summary>
     public delegate bool FrameSizeReader(ReadOnlySpan<byte> au, out uint width, out uint height);
 
     /// <summary>
-    /// A codec of video of the samples: its encoder and decoder, the picture size of its access units, and - of a codec
-    /// SharpWebRTC has none of, or of one of its own in place of SharpWebRTC's - its packetizer and depacketizer.
+    /// A video codec used by the samples: its encoder and decoder, how to read the picture size from its access units, and,
+    /// for a codec SharpWebRTC does not support or one that replaces SharpWebRTC's own, its packetizer and depacketizer.
     /// </summary>
     public sealed class VideoCodecInfo
     {
@@ -25,17 +25,17 @@ namespace Samples
         public VideoCodec Codec { get; }
         public FrameSizeReader TryGetSize { get; }
 
-        /// <summary>Of none, SharpWebRTC's of the codec's name.</summary>
+        /// <summary>When null, SharpWebRTC's packetizer for the codec's name is used.</summary>
         public Func<RtpFormat, IRTPPacketizer> Packetizer { get; }
 
-        /// <summary>Of none, SharpWebRTC's of the codec's name.</summary>
+        /// <summary>When null, SharpWebRTC's depacketizer for the codec's name is used.</summary>
         public Func<RtpFormat, IRTPDepacketizer> Depacketizer { get; }
     }
 
     /// <summary>
-    /// The codecs of video the samples send and receive, of their encoding names as the rtpmap has them, of any case: at
-    /// first H.264, H.265, AV1 and VP9. Another is added - or one replaced - of <see cref="Register"/>, before the peer
-    /// connections are made of <see cref="Peers.Create"/>, which take its packetizer, its depacketizer and its format.
+    /// The video codecs the samples send and receive, keyed by their encoding names as they appear in the rtpmap, in any
+    /// case. Initially these are H.264, H.265, AV1 and VP9. Call <see cref="Register"/> to add or replace a codec before
+    /// the peer connections are created with <see cref="Peers.Create"/>, which then use its packetizer, depacketizer and format.
     /// </summary>
     public static class VideoCodecs
     {
@@ -47,10 +47,10 @@ namespace Samples
             ["VP9"] = new VideoCodecInfo(VideoCodec.VP9, TryGetVp9Size),
         };
 
-        /// <summary>The codecs, of their encoding names.</summary>
+        /// <summary>The codecs, keyed by encoding name.</summary>
         public static IReadOnlyDictionary<string, VideoCodecInfo> Codecs => _codecs;
 
-        /// <summary>A codec added, or the one of its name replaced: of the encoding name of its rtpmap.</summary>
+        /// <summary>Adds a codec, or replaces the one with the same name; the name is the encoding name in its rtpmap.</summary>
         public static void Register(string name, VideoCodecInfo codec) => _codecs[name ?? throw new ArgumentNullException(nameof(name))] = codec ?? throw new ArgumentNullException(nameof(codec));
 
         public static bool IsSupported(string name) => name != null && _codecs.ContainsKey(name);
@@ -59,8 +59,8 @@ namespace Samples
             name != null && _codecs.TryGetValue(name, out var codec) ? codec.Codec : throw new ArgumentException($"Not a codec of the samples: {name}", nameof(name));
 
         /// <summary>
-        /// The picture's size of an access unit that gives it: of H.264 and H.265 one of an SPS, of AV1 one of a sequence
-        /// header, of VP9 a key frame. False of one that does not.
+        /// Reads the picture's size from an access unit that carries it: for H.264 and H.265 one with an SPS, for AV1 one
+        /// with a sequence header, for VP9 a key frame. Returns false for one that does not.
         /// </summary>
         public static bool TryGetSize(string name, ReadOnlySpan<byte> au, out uint width, out uint height)
         {
@@ -71,8 +71,8 @@ namespace Samples
         }
 
         /// <summary>
-        /// Of the options of a peer connection, the codecs' packetizers and depacketizers of their own: the answer takes the
-        /// format of a codec of a depacketizer.
+        /// Adds the codecs' own packetizers and depacketizers to a peer connection's options; the answer then accepts the
+        /// format of each codec that has a depacketizer.
         /// </summary>
         public static void Apply(PeerConnectionOptions options)
         {
@@ -85,7 +85,7 @@ namespace Samples
             }
         }
 
-        // the largest frame of a sequence header OBU (AV1 5.5)
+        // the maximum frame size from a sequence header OBU (AV1 5.5)
         private static bool TryGetAv1Size(ReadOnlySpan<byte> tu, out uint width, out uint height)
         {
             width = height = 0;
@@ -161,7 +161,7 @@ namespace Samples
             return false;
         }
 
-        // the size of a key frame's uncompressed header (VP9 6.2): of a superframe, its first frame's
+        // the size from a key frame's uncompressed header (VP9 6.2); for a superframe, from its first frame
         private static bool TryGetVp9Size(ReadOnlySpan<byte> frame, out uint width, out uint height)
         {
             width = height = 0;

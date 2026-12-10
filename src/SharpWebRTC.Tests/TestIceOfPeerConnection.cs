@@ -8,8 +8,8 @@ using System.Threading.Tasks;
 namespace SharpWebRTC.Tests
 {
     /// <summary>
-    /// What the answer and its ICE agent make of the offer's ICE: a lite offerer, a lite answerer, end-of-candidates, a restart of
-    /// a new offer, and ICE over TCP alone.
+    /// How the answer and its ICE agent handle the offer's ICE: a lite offerer, a lite answerer, end-of-candidates, a restart in
+    /// a new offer, and ICE over TCP only.
     /// </summary>
     [TestClass]
     public class TestIceOfPeerConnection
@@ -118,7 +118,7 @@ namespace SharpWebRTC.Tests
             await answerer.CreateAnswerAsync(offerer.CreateOffer());
             Assert.IsTrue(answerer.IceAgent.RemoteGatheringComplete);
 
-            // trickled: an empty candidate, a browser's last, before the offer is answered
+            // trickled: an empty candidate, which a browser sends last, before the offer is answered
             using var trickling = new TestOfferer();
             using var other = CreateAnswerer(new ConcurrentQueue<string>());
             Assert.IsTrue(other.AddRemoteCandidate(""));
@@ -158,7 +158,7 @@ namespace SharpWebRTC.Tests
             Assert.AreEqual(PeerConnectionState.Connected, answerer.State, "the DTLS association as it was");
             await ReceivesVideo(offerer, answerer, "after the restart");
 
-            // an offer as it was: no restart, the answer of the same credentials
+            // an unchanged offer: no restart, and the answer keeps the same credentials
             string again = await answerer.CreateAnswerAsync(offerer.CreateOffer());
             Assert.AreEqual(answerer.IceAgent.LocalUfrag, SessionDescription.Parse(again).GetAttribute(media, "ice-ufrag"));
             Assert.AreEqual(1, trace.Count(line => line.Contains("ICE restart of the offer")));

@@ -9,11 +9,11 @@ using System.Threading.Tasks;
 
 namespace SharpWebRTC.Tests
 {
-    /// <summary>The losses of what is received recovered: NACKs of the gaps, and what they bring.</summary>
+    /// <summary>Recovering lost packets on the receiving side: NACKs for the gaps, and the retransmissions they bring.</summary>
     [TestClass]
     public class TestLossRecovery
     {
-        // the sequence numbers a NACK asks for, of its entries
+        // the sequence numbers a NACK asks for, decoded from its entries
         private static List<ushort> Asked(ReadOnlySpan<byte> packet, int length)
         {
             var asked = new List<ushort>();
@@ -36,7 +36,7 @@ namespace SharpWebRTC.Tests
         {
             var nacks = new NackGenerator(7);
             var packet = new byte[12 + 4 * NackGenerator.MaxEntries];
-            // across the wrap: of 65534, 65535 and 2 missing of the run, and 40 apart, of an entry of its own
+            // across the wrap: 65534, 65535 and 2 missing from the run, and a gap 40 further on that needs an entry of its own
             foreach (ushort s in new ushort[] { 65530, 65531, 65532, 65533, 0, 1, 3, 4, 43 })
                 nacks.Received(s);
             long now = 1_000_000;
@@ -81,7 +81,7 @@ namespace SharpWebRTC.Tests
                 BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(2), sequence);
                 reorder.Insert(null, sequence, packet, packet.Length, DateTime.UtcNow, now);
             }
-            // across the wrap: of 65535 late, held what is after it; of 65535 twice and 65533 too late, dropped
+            // across the wrap: while 65535 is late, what follows it is held; the duplicate 65535 and the too-late 65533 are dropped
             Insert(65533, 0);
             Insert(65534, 0);
             Insert(0, 10);
@@ -93,7 +93,7 @@ namespace SharpWebRTC.Tests
             Insert(65533, 20);
             CollectionAssert.AreEqual(new ushort[] { 65533, 65534, 65535, 0, 1 }, handed);
 
-            // of a gap not filled: held for the delay, then given up on
+            // a gap that isn't filled: packets are held for the delay, then the gap is given up on
             Insert(3, 30);
             reorder.Tick(129);
             Assert.AreEqual(5, handed.Count);
@@ -102,7 +102,7 @@ namespace SharpWebRTC.Tests
             Insert(2, 140);
             Assert.AreEqual(6, handed.Count, "given up on: too late");
 
-            // of a jump past its window, what was held handed up, and on from the jump
+            // on a jump past its window, what was held is delivered, and delivery continues from the jump
             Insert(5, 150);
             Insert(5000, 150);
             CollectionAssert.AreEqual(new ushort[] { 5, 5000 }, handed.Skip(6).ToArray());
@@ -125,7 +125,7 @@ namespace SharpWebRTC.Tests
             for (int i = 0; i < 40; i++)
                 Assert.IsTrue(offerer.SendRtp(video, new byte[] { (byte)i, 0 }, (uint)(i * 3000), true, 96));
             await TestPeers.Until(() => received.Count == 40, "every packet");
-            // each in its order, though the lost came again later, of RTX
+            // each in order, even though the lost packets arrived later over RTX
             CollectionAssert.AreEqual(Enumerable.Range(0, 40).Select(i => (byte)i).ToArray(), received.Select(r => r.First).ToArray());
             Assert.IsTrue(dropped.Count >= 5);
         }
@@ -150,7 +150,7 @@ namespace SharpWebRTC.Tests
                 Assert.AreEqual(96, e.PayloadType);
                 Assert.AreEqual(video.LocalSsrc, e.Ssrc);
             };
-            // the 5th and the 6th lost, once
+            // the 5th and the 6th packets are lost once
             var dropped = new ConcurrentDictionary<ushort, bool>();
             int sent = 0;
             ushort first = 0;
@@ -166,7 +166,7 @@ namespace SharpWebRTC.Tests
             await TestPeers.Until(() => received.Count == 20, "every packet, of the NACK of the lost");
             Assert.AreEqual(2, dropped.Count);
             Assert.IsTrue(received.Values.All(v => v == 1), "each once");
-            // sent again of RTX, undone into the packets as they were
+            // resent over RTX, and restored to the original packets
             Assert.AreEqual(2, offerer._rtxSent);
             for (int i = 0; i < 20; i++)
                 CollectionAssert.AreEqual(Enumerable.Repeat((byte)i, 100).ToArray(), payloads[unchecked((ushort)(first + i))]);

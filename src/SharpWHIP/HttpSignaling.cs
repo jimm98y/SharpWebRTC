@@ -30,8 +30,8 @@ using System.Threading.Tasks;
 namespace SharpWHIP
 {
     /// <summary>
-    /// A request to a WHIP or WHEP endpoint or session, of whatever HTTP server took it: the server routes it - the endpoint's
-    /// URL to <see cref="Resource"/>, a session's URL to <see cref="Session"/> - and hands it to
+    /// A request to a WHIP or WHEP endpoint or session, received by any HTTP server: the server routes it (the endpoint's
+    /// URL to <see cref="Resource"/>, a session's URL to <see cref="Session"/>) and passes it to
     /// <see cref="HttpSignalingEndpoint.HandleAsync"/>.
     /// </summary>
     public sealed class HttpSignalingRequest
@@ -39,19 +39,19 @@ namespace SharpWHIP
         /// <summary>"POST", "PATCH", "DELETE" or "OPTIONS".</summary>
         public string Method { get; set; }
 
-        /// <summary>The request's Content-Type, parameters and all.</summary>
+        /// <summary>The request's Content-Type, including any parameters.</summary>
         public string ContentType { get; set; }
 
-        /// <summary>The request's body: of POST the offer, of PATCH a <see cref="TrickleIceFragment"/>.</summary>
+        /// <summary>The request's body: for POST the offer, for PATCH a <see cref="TrickleIceFragment"/>.</summary>
         public string Body { get; set; }
 
-        /// <summary>The request's If-Match: of a PATCH, the session's ETag of its candidates, or "*" of an ICE restart.</summary>
+        /// <summary>The request's If-Match: for a PATCH, the session's ETag for its candidates, or "*" for an ICE restart.</summary>
         public string IfMatch { get; set; }
 
-        /// <summary>Of a request to the endpoint, what it publishes or plays: a stream's name, of the server's routing.</summary>
+        /// <summary>For a request to the endpoint, what it publishes or plays: a stream name, as determined by the server's routing.</summary>
         public string Resource { get; set; }
 
-        /// <summary>Of a request to a session's URL, the session, as the server's routing takes it of the URL; else null.</summary>
+        /// <summary>For a request to a session's URL, the session, as the server's routing extracts it from the URL; otherwise null.</summary>
         public string Session { get; set; }
     }
 
@@ -60,7 +60,7 @@ namespace SharpWHIP
     {
         public int StatusCode { get; set; }
 
-        /// <summary>Of a body, its Content-Type; else null.</summary>
+        /// <summary>The body's Content-Type if there is a body; otherwise null.</summary>
         public string ContentType { get; set; }
 
         /// <summary>The body, or null.</summary>
@@ -71,8 +71,8 @@ namespace SharpWHIP
     }
 
     /// <summary>
-    /// A session the <see cref="IHttpSignalingHandler"/> made of an offer: its URL - the Location of the response, which the
-    /// client resolves of the endpoint's URL, so it may be relative - and its answer.
+    /// A session the <see cref="IHttpSignalingHandler"/> created from an offer: its URL (the response's Location, which the
+    /// client resolves against the endpoint's URL, so it may be relative) and its answer.
     /// </summary>
     public sealed class HttpSignalingSession
     {
@@ -81,8 +81,8 @@ namespace SharpWHIP
     }
 
     /// <summary>
-    /// An HTTP error of signalling: of a handler, the response the endpoint gives - 404 of a session it does not know, 503
-    /// of no room, and so on; of a client, the response it had.
+    /// An HTTP signalling error: thrown by a handler, it is the response the endpoint gives (404 for an unknown session, 503
+    /// when there is no capacity, and so on); thrown by a client, it is the response the client received.
     /// </summary>
     public class HttpSignalingException : Exception
     {
@@ -94,28 +94,29 @@ namespace SharpWHIP
 
         public int StatusCode { get; }
 
-        /// <summary>Of a response of Retry-After, how long to wait.</summary>
+        /// <summary>If the response had a Retry-After header, how long to wait.</summary>
         public TimeSpan? RetryAfter { get; }
     }
 
     /// <summary>
-    /// The sessions of a WHIP or WHEP endpoint: of an offer, a session and its answer, its candidates trickled of PATCH, and
-    /// its end of DELETE. Each throws an <see cref="HttpSignalingException"/> of the response it gives instead - of a session
-    /// it does not know, 404.
+    /// Manages the sessions of a WHIP or WHEP endpoint: creates a session and its answer from an offer, takes candidates
+    /// trickled by PATCH, and ends the session on DELETE. To give a different response, each method throws an
+    /// <see cref="HttpSignalingException"/> with it - 404 for an unknown session.
     /// </summary>
     public interface IHttpSignalingHandler
     {
-        /// <summary>A session of the offer, for the resource the endpoint's URL names.</summary>
+        /// <summary>Creates a session from the offer, for the resource the endpoint's URL names.</summary>
         Task<HttpSignalingSession> CreateSessionAsync(string resource, string offer, CancellationToken cancellationToken);
 
         /// <summary>
-        /// The candidates the client trickles of a session: null, of a 204. Of an ICE restart - credentials other than its
-        /// offer's, of the If-Match "*" (RFC 9725 4.3.2) - the session's new credentials and candidates, of a 200: of the
-        /// client's previous offer of the fragment's (<see cref="TrickleIceFragment.ApplyTo"/>), the answer to it, as a
-        /// fragment (<see cref="TrickleIceFragment.Parse"/>). Of a restart it does not do, an
-        /// <see cref="HttpSignalingException"/> of 422; of a fragment of the credentials of before a restart, of 412.
+        /// Takes the candidates the client trickles for a session and returns null, for a 204. On an ICE restart (credentials
+        /// different from its offer's, with If-Match "*", RFC 9725 4.3.2) returns the session's new credentials and
+        /// candidates, for a 200: the answer to the client's previous offer updated with the fragment's credentials
+        /// (<see cref="TrickleIceFragment.ApplyTo"/>), as a fragment (<see cref="TrickleIceFragment.Parse"/>). If it does not
+        /// support restarts, throws an <see cref="HttpSignalingException"/> with 422; for a fragment with the credentials
+        /// from before a restart, with 412.
         /// </summary>
-        /// <param name="ifMatch">The request's If-Match: the session's ETag, "*" of a restart, or null of none.</param>
+        /// <param name="ifMatch">The request's If-Match: the session's ETag, "*" for a restart, or null if there is none.</param>
         Task<TrickleIceFragment> TrickleAsync(string session, TrickleIceFragment fragment, string ifMatch, CancellationToken cancellationToken);
 
         /// <summary>Ends a session.</summary>
@@ -123,8 +124,8 @@ namespace SharpWHIP
     }
 
     /// <summary>
-    /// The Link headers of ICE servers (RFC 9725 4.6): of each STUN and TURN server, "&lt;uri&gt;; rel="ice-server"", of a
-    /// TURN server's credentials, "; username=...; credential=...; credential-type="password"".
+    /// Link headers for ICE servers (RFC 9725 4.6): "&lt;uri&gt;; rel="ice-server"" for each STUN and TURN server, plus
+    /// "; username=...; credential=...; credential-type="password"" for a TURN server's credentials.
     /// </summary>
     public static class IceServerLinks
     {
@@ -155,8 +156,9 @@ namespace SharpWHIP
         }
 
         /// <summary>
-        /// The ICE servers of Link headers' values - each of one or more links, separated by commas - of rel="ice-server"
-        /// alone: of "stun:" and "stuns:", a STUN server; of "turn:" and "turns:", a TURN server of its credentials.
+        /// Reads the ICE servers from Link header values (each holding one or more links, separated by commas), using only
+        /// links with rel="ice-server": "stun:" and "stuns:" give a STUN server; "turn:" and "turns:" give a TURN server with
+        /// its credentials.
         /// </summary>
         public static void Parse(IEnumerable<string> links, List<string> stunServers, List<IceTurnServer> turnServers)
         {
@@ -190,7 +192,7 @@ namespace SharpWHIP
 
         private static string Quote(string value) => "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
 
-        // the links of a header's value, at the commas outside "<...>" and quotes
+        // splits a header value into links at the commas outside "<...>" and quotes
         private static IEnumerable<string> SplitLinks(string header)
         {
             int start = 0;
@@ -224,7 +226,7 @@ namespace SharpWHIP
                 yield return header.Substring(start);
         }
 
-        // "; name=value; name="value"" of the parameters of a link, the names in lower case
+        // parses a link's parameters, "; name=value; name="value"", with names matched case-insensitively
         private static Dictionary<string, string> Parameters(string text)
         {
             var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -274,7 +276,7 @@ namespace SharpWHIP
     {
         public const string Sdp = "application/sdp";
 
-        // of a Content-Type, whether it is the media type, of any parameters
+        // whether a Content-Type is the given media type, ignoring any parameters
         public static bool Is(string contentType, string mediaType)
         {
             if (contentType == null)

@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // an offer answered provisionally - early media flowing - and then finally, as the call is accepted
+    // an offer answered provisionally, with early media flowing, and then finally when the call is accepted
     public partial class MainWindow : Window
     {
         private PeerConnection _pc1;

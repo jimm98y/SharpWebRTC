@@ -25,34 +25,34 @@ using System.Text;
 
 namespace SharpWHIP
 {
-    /// <summary>A media description of a <see cref="TrickleIceFragment"/>: its candidates, of its mid.</summary>
+    /// <summary>A media description in a <see cref="TrickleIceFragment"/>: its candidates, identified by its mid.</summary>
     public sealed class TrickleIceMedia
     {
-        /// <summary>The media line after "m=", as "audio 9 UDP/TLS/RTP/SAVPF 0"; of none given, "audio 9 UDP/TLS/RTP/SAVPF 0".</summary>
+        /// <summary>The media line after "m=", such as "audio 9 UDP/TLS/RTP/SAVPF 0"; if none is given, "audio 9 UDP/TLS/RTP/SAVPF 0".</summary>
         public string MediaLine { get; set; }
 
-        /// <summary>The mid of the media description of the offer the candidates are of.</summary>
+        /// <summary>The mid of the offer's media description that the candidates belong to.</summary>
         public string Mid { get; set; }
 
-        /// <summary>The candidates, each as "candidate:..." - the form of RTCIceCandidate.candidate.</summary>
+        /// <summary>The candidates, each as "candidate:..." - the form used by RTCIceCandidate.candidate.</summary>
         public List<string> Candidates { get; } = new List<string>();
 
-        /// <summary>Whether the fragment says the candidates of it are all told ("a=end-of-candidates").</summary>
+        /// <summary>Whether the fragment says this media description has no more candidates ("a=end-of-candidates").</summary>
         public bool EndOfCandidates { get; set; }
     }
 
     /// <summary>
-    /// A fragment of SDP of trickle ICE (RFC 8840 9, "application/trickle-ice-sdpfrag"), the body of WHIP's and WHEP's PATCH
-    /// of a session: the ICE credentials of the side that sends it, and of each media description, its candidates.
+    /// A trickle ICE SDP fragment (RFC 8840 9, "application/trickle-ice-sdpfrag"), the body of a WHIP or WHEP PATCH to a
+    /// session: the ICE credentials of the side that sends it, and the candidates for each media description.
     /// </summary>
     public sealed class TrickleIceFragment
     {
         public const string ContentType = "application/trickle-ice-sdpfrag";
 
-        /// <summary>The largest fragment parsed: of more, a <see cref="FormatException"/>.</summary>
+        /// <summary>The longest fragment parsed: a longer one throws a <see cref="FormatException"/>.</summary>
         public const int MaxLength = 65536;
 
-        /// <summary>"a=ice-ufrag": of new credentials of the side that sends it, an ICE restart.</summary>
+        /// <summary>"a=ice-ufrag": new credentials from the sending side mean an ICE restart.</summary>
         public string Ufrag { get; set; }
 
         /// <summary>"a=ice-pwd".</summary>
@@ -60,7 +60,7 @@ namespace SharpWHIP
 
         public List<TrickleIceMedia> Media { get; } = new List<TrickleIceMedia>();
 
-        /// <summary>Every candidate of the fragment, of all its media descriptions.</summary>
+        /// <summary>Every candidate in the fragment, across all its media descriptions.</summary>
         public IEnumerable<string> Candidates
         {
             get
@@ -72,11 +72,11 @@ namespace SharpWHIP
         }
 
         /// <summary>
-        /// Parses a fragment. Its session level - before the first "m=" - gives the ICE credentials; of a media description,
-        /// the credentials it gives are taken of all of them, as of a bundle. Candidates of no media description are of one
-        /// with no mid. Lines it has no use for are skipped.
+        /// Parses a fragment. Its session level (before the first "m=") gives the ICE credentials; credentials given in a
+        /// media description apply to all of them, as with a bundle. Candidates outside any media description go into one
+        /// with no mid. Unused lines are skipped.
         /// </summary>
-        /// <exception cref="FormatException">Of a fragment longer than <see cref="MaxLength"/>, or of a candidate of no value.</exception>
+        /// <exception cref="FormatException">The fragment is longer than <see cref="MaxLength"/>, or a candidate has no value.</exception>
         public static TrickleIceFragment Parse(string fragment)
         {
             if (fragment == null)
@@ -143,7 +143,7 @@ namespace SharpWHIP
             return result;
         }
 
-        /// <summary>The fragment as SDP, of CRLF line ends: the credentials, then each media description of its candidates.</summary>
+        /// <summary>The fragment as SDP with CRLF line endings: the credentials, then each media description with its candidates.</summary>
         public override string ToString()
         {
             var sdp = new StringBuilder();
@@ -168,9 +168,10 @@ namespace SharpWHIP
         }
 
         /// <summary>
-        /// A description - an offer or an answer - of this fragment's ICE credentials and candidates in place of its own, of
-        /// its next version: of an ICE restart of WHIP or WHEP, the side's previous description made the one of the restart's
-        /// fragment. The candidates of a media description of a mid go to that of the description; those of none, to its first.
+        /// Returns the description (an offer or an answer) with this fragment's ICE credentials and candidates in place of its
+        /// own, as its next version: on a WHIP or WHEP ICE restart, this turns the side's previous description into the one
+        /// matching the restart's fragment. Candidates of a media description with a mid go into the description's media
+        /// description with that mid; those with no mid go into its first.
         /// </summary>
         public string ApplyTo(string description)
         {
@@ -216,7 +217,7 @@ namespace SharpWHIP
                     line = "a=ice-pwd:" + Password;
                 else if (line.StartsWith("o=", StringComparison.Ordinal))
                 {
-                    // "o=<username> <sess-id> <sess-version> ...": a description changed is of the next version (RFC 3264 8)
+                    // "o=<username> <sess-id> <sess-version> ...": a changed description gets the next version (RFC 3264 8)
                     string[] origin = line.Split(' ');
                     if (origin.Length > 2 && ulong.TryParse(origin[2], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out ulong version))
                     {

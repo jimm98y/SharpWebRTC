@@ -5,13 +5,13 @@ using System.Windows.Threading;
 
 namespace Samples
 {
-    /// <summary>Frames pushed into it, shown as they come: of one video made into another.</summary>
+    /// <summary>Shows frames as they are pushed into it, to turn one video into another.</summary>
     public sealed class FrameRelay : FrameProducer
     {
         public void Push(byte[] bgra, int width, int height) => Show(bgra, width * 4, width, height);
     }
 
-    /// <summary>A WPF element's picture, as it is drawn, of the frames a second given: a canvas's stream.</summary>
+    /// <summary>Captures a WPF element's picture as it is drawn, at the given frames per second: a canvas's stream.</summary>
     public sealed class CanvasCapture : FrameProducer
     {
         private readonly DispatcherTimer _timer;
@@ -23,7 +23,7 @@ namespace Samples
             var timer = _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.0 / fps) };
             timer.Tick += (s, e) =>
             {
-                // of a size of 16 pixels each way, as an encoder works in
+                // a multiple of 16 pixels each way, the size an encoder works in
                 int width = (int)element.ActualWidth & ~15, height = (int)element.ActualHeight & ~15;
                 if (width == 0 || height == 0)
                     return;
@@ -42,7 +42,7 @@ namespace Samples
 
     public static class Frames
     {
-        /// <summary>A frame's picture scaled to another size, of the nearest pixels.</summary>
+        /// <summary>Scales a frame's picture to another size using the nearest pixels.</summary>
         public static byte[] Resize(byte[] bgra, int width, int height, int newWidth, int newHeight)
         {
             var scaled = new byte[newWidth * newHeight * 4];
@@ -52,7 +52,7 @@ namespace Samples
             return scaled;
         }
 
-        /// <summary>The part of a frame's picture of the rectangle given.</summary>
+        /// <summary>The part of a frame's picture inside the given rectangle.</summary>
         public static byte[] Crop(byte[] bgra, int width, int x, int y, int cropWidth, int cropHeight)
         {
             var cropped = new byte[cropWidth * cropHeight * 4];

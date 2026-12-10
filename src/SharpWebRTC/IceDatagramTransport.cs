@@ -30,21 +30,21 @@ using System.Threading.Tasks;
 namespace SharpWebRTC
 {
     /// <summary>
-    /// The datagrams of DTLS (RFC 7983: of a first byte of 20 to 63) on an ICE agent's selected pair, for the DTLS handshake
-    /// and what comes of it after: what the agent receives of them is queued here, and what DTLS sends goes on the pair.
+    /// Carries DTLS datagrams (RFC 7983: first byte 20 to 63) over an ICE agent's selected pair, for the DTLS handshake
+    /// and the traffic after it: DTLS datagrams the agent receives are queued here, and what DTLS sends goes out on the pair.
     /// </summary>
     public sealed class IceDatagramTransport : DatagramTransport, SharpSRTP.DTLS.IDatagramArrival
     {
-        // RFC 8261 5: what fits a path of an MTU of 1280 bytes of IPv6, of its headers and UDP's taken off
+        // RFC 8261 5: what fits a path with the IPv6 minimum MTU of 1280 bytes, after the IPv6 and UDP headers
         public const int Mtu = 1200;
-        // what is taken of the peer's: of a datagram larger than it sends, as a browser's SCTP of 1191 bytes in DTLS is, up to
-        // what fits an Ethernet frame of IPv4
+        // the largest datagram accepted from the peer: larger than what we send, since a browser's SCTP packets are 1191 bytes
+        // inside DTLS, up to what fits in an IPv4 Ethernet frame
         private const int MaxReceived = 1472;
         private const int MaxQueued = 64;
 
         private readonly IceAgent _agent;
-        // of buffers of ArrayPool<byte>.Shared, back to it as they are read: an array of each was of every datagram received,
-        // of a data channel's a hundred thousand a second. Of ciphertext, so not cleared.
+        // buffers rented from ArrayPool<byte>.Shared and returned as they are read: previously every received datagram
+        // allocated an array, a hundred thousand a second on a data channel. They hold ciphertext, so they are not cleared.
         private readonly BlockingCollection<(byte[] Buffer, int Length)> _received = new BlockingCollection<(byte[], int)>(MaxQueued);
         private volatile bool _closed;
 
@@ -53,17 +53,17 @@ namespace SharpWebRTC
             _agent = agent ?? throw new ArgumentNullException(nameof(agent));
         }
 
-        /// <summary>Whether a datagram is of DTLS (RFC 7983 7).</summary>
+        /// <summary>Whether a datagram is DTLS (RFC 7983 7).</summary>
         public static bool IsDtls(byte firstByte) => firstByte >= 20 && firstByte <= 63;
 
-        /// <summary>A datagram of DTLS the agent received: copied, as the agent's buffer is its own again after.</summary>
+        /// <summary>Queues a DTLS datagram the agent received. It is copied, because the agent reuses its buffer afterwards.</summary>
         public void Enqueue(byte[] buffer, int offset, int count)
         {
             if (_closed)
                 return;
             byte[] datagram = ArrayPool<byte>.Shared.Rent(Math.Max(count, 1));
             Buffer.BlockCopy(buffer, offset, datagram, 0, count);
-            // of a handshake that is not read, what is queued no further: DTLS retransmits what it misses
+            // if the handshake isn't reading, drop datagrams once the queue is full: DTLS retransmits what it misses
             bool queued = false;
             try
             {
@@ -71,7 +71,7 @@ namespace SharpWebRTC
             }
             catch (InvalidOperationException)
             {
-                // closed as it came
+                // closed while it arrived
             }
             if (!queued)
                 ArrayPool<byte>.Shared.Return(datagram);
@@ -79,19 +79,19 @@ namespace SharpWebRTC
                 Interlocked.Exchange(ref _waiter, null)?.TrySetResult(true);
         }
 
-        // of a handshake awaiting a datagram: its task, completed of the next queued; null of none waiting, as after the
-        // handshake, so a datagram costs nothing of it then
+        // the task of a handshake waiting for a datagram, completed when the next one is queued; null when nothing is waiting,
+        // as after the handshake, so it adds no cost to datagrams then
         private TaskCompletionSource<bool> _waiter;
 
-        /// <summary>Of a handshake of no thread of its own (DoHandshakeAsync): completes as a datagram is queued, or after the wait.</summary>
+        /// <summary>For a handshake without a thread of its own (DoHandshakeAsync): completes when a datagram is queued, or when the wait times out.</summary>
         public Task<bool> WaitForDatagramAsync(int waitMillis)
         {
             if (_closed || _received.Count > 0)
                 return Task.FromResult(!_closed);
-            // its continuation of the pool's, not of the agent's thread that queued the datagram
+            // run its continuation on the thread pool, not on the agent's thread that queued the datagram
             var waiter = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Volatile.Write(ref _waiter, waiter);
-            // of one queued between the look and the waiter set
+            // in case one was queued between the check and setting the waiter
             if (_received.Count > 0 || _closed)
                 waiter.TrySetResult(!_closed);
             return WaitAsync(waiter, waitMillis);
@@ -137,7 +137,7 @@ namespace SharpWebRTC
                 _agent.Send(buf, off, len);
         }
 
-        // of the span where it is: the agent sends of UDP of no copy, and copies what it must of a relay or of TCP
+        // sends the span in place: the agent sends over UDP without copying, and copies only when it must, for a relay or TCP
         public void Send(ReadOnlySpan<byte> buffer)
         {
             if (buffer.Length > GetSendLimit())

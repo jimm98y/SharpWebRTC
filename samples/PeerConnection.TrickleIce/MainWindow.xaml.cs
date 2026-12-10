@@ -3,7 +3,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // the candidates of this machine's addresses, of the STUN servers and of a TURN server, as they are gathered
+    // the candidates from this machine's addresses, the STUN servers and a TURN server, shown as they are gathered
     public partial class MainWindow : Window
     {
         public MainWindow() => InitializeComponent();

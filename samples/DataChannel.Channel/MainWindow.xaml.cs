@@ -3,7 +3,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // text both ways on a data channel between two instances of this app, signaled over TCP of the loopback
+    // text sent both ways on a data channel between two instances of this app, signaled over TCP on the loopback
     public partial class MainWindow : Window
     {
         private DataChannel _channel;
@@ -15,7 +15,7 @@ namespace Samples
             Status.Text = "Waiting for the other app...";
             var signaling = await Signaling.ConnectAsync();
             var pc = Peers.Create();
-            // of the second the channel, announced to the first
+            // the second instance creates the channel, and it is announced to the first
             if (signaling.IsFirst)
                 pc.DataChannelReceived += (s, a) => Use(a.Channel);
             else
@@ -29,7 +29,7 @@ namespace Samples
             channel.Opened += (s, a) => Peers.Ui(() => Status.Text = "Connected");
             channel.MessageReceived += (s, m) =>
             {
-                // valid while it is raised
+                // the message is only valid while the event is being raised
                 string text = m.Text;
                 Peers.Ui(() => Log.AppendText("them: " + text + "\n"));
             };

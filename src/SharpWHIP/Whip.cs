@@ -26,21 +26,21 @@ using System.Net.Http;
 namespace SharpWHIP
 {
     /// <summary>
-    /// The client of a WHIP endpoint (RFC 9725), of the media it publishes: tracks that send, added to the peer connection
-    /// <see cref="HttpSignalingClient.ConnectAsync"/> offers of.
+    /// A client for a WHIP endpoint (RFC 9725), for the media it publishes: add sending tracks to the peer connection that
+    /// <see cref="HttpSignalingClient.ConnectAsync"/> offers from.
     /// </summary>
     public sealed class WhipClient : HttpSignalingClient
     {
         /// <param name="endpoint">The WHIP endpoint's URL.</param>
-        /// <param name="httpClient">Of none, one of its own, disposed of it.</param>
+        /// <param name="httpClient">If null, the client creates its own and disposes of it.</param>
         public WhipClient(Uri endpoint, HttpClient httpClient = null) : base(endpoint, httpClient)
         {
         }
     }
 
     /// <summary>
-    /// A WHIP endpoint (RFC 9725) of any HTTP server: of an offer that sends - audio or video, "sendonly" or "sendrecv" - a
-    /// session of its <see cref="IHttpSignalingHandler"/>, which receives what it publishes.
+    /// A WHIP endpoint (RFC 9725) for any HTTP server: for an offer that sends audio or video ("sendonly" or "sendrecv"),
+    /// its <see cref="IHttpSignalingHandler"/> creates a session that receives what the client publishes.
     /// </summary>
     public sealed class WhipEndpoint : HttpSignalingEndpoint
     {

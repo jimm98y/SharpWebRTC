@@ -26,10 +26,11 @@ using System.Diagnostics;
 namespace SharpWebRTC
 {
     /// <summary>
-    /// The packets of a source of the peer's, handed up in the order of their sequence numbers: one after a gap held until
-    /// the gap is filled - of a retransmission its NACK asked for - or until the first held has waited the delay, when the
-    /// gap is given up on. Of one older than what was handed up, or of one twice, dropped. What is held is copied into
-    /// buffers of the array pool, returned once handed up; of no allocation else. Handed up under its lock, one at a time.
+    /// Delivers packets from one of the peer's sources in sequence-number order: a packet after a gap is held until the gap
+    /// is filled (by a retransmission its NACK requested) or until the first held packet has waited for the delay, when the
+    /// gap is given up on. A packet older than what was already delivered, or a duplicate, is dropped. Held packets are copied
+    /// into buffers from the array pool, returned once delivered; nothing else allocates. Packets are delivered one at a
+    /// time, under its lock.
     /// </summary>
     internal sealed class ReorderBuffer : IDisposable
     {
@@ -48,8 +49,8 @@ namespace SharpWebRTC
         private int _held;
         private bool _disposed;
 
-        /// <param name="delay">How long a gap is waited for, of the Stopwatch's ticks.</param>
-        /// <param name="deliver">Hands a packet up: of its track, its buffer, its length and arrival; the buffer is the buffer's own again once it returns.</param>
+        /// <param name="delay">How long to wait for a gap to be filled, in Stopwatch ticks.</param>
+        /// <param name="deliver">Delivers a packet with its track, buffer, length and arrival time; the buffer belongs to the reorder buffer again once it returns.</param>
         public ReorderBuffer(long delay, Action<MediaTrack, byte[], int, DateTime> deliver)
         {
             _delay = delay;
@@ -58,12 +59,12 @@ namespace SharpWebRTC
                 _sequences[i] = -1;
         }
 
-        /// <summary>The packets held, of a gap before them.</summary>
+        /// <summary>The number of packets held because of a gap before them.</summary>
         public int Held { get { lock (_buffers) return _held; } }
 
         /// <summary>
-        /// A packet received, of its sequence number: handed up now, of no gap before it, or held. Of a packet of null - of a
-        /// sequence number of the source a FEC packet took - nothing handed up of it, but no gap either.
+        /// Inserts a received packet with its sequence number: it is delivered now if there is no gap before it, or held.
+        /// A null packet (a sequence number in the source's sequence used by a FEC packet) delivers nothing but leaves no gap.
         /// </summary>
         public void Insert(MediaTrack track, ushort sequence, byte[] packet, int length, DateTime arrival, long now)
         {
@@ -78,7 +79,7 @@ namespace SharpWebRTC
                     return;
                 if (unwrapped == _next && _held == 0)
                 {
-                    // of no gap, handed up as it is, of the caller's buffer
+                    // no gap: deliver it straight from the caller's buffer
                     _next++;
                     if (unwrapped > _highest)
                         _highest = unwrapped;
@@ -88,7 +89,7 @@ namespace SharpWebRTC
                 }
                 if (unwrapped - _next >= Window)
                 {
-                    // of a jump past the window: what is held handed up as it is, the gaps given up on
+                    // a jump past the window: deliver what is held as it is and give up on the gaps
                     for (long s = _next; s <= _highest; s++)
                         Release(s);
                     _next = unwrapped;
@@ -115,7 +116,7 @@ namespace SharpWebRTC
             }
         }
 
-        /// <summary>Of the time gone by: the gaps waited for long enough given up on, and what was after them handed up.</summary>
+        /// <summary>Advances time: gaps that have been waited for long enough are given up on, and the packets after them delivered.</summary>
         public void Tick(long now)
         {
             lock (_buffers)
@@ -125,7 +126,8 @@ namespace SharpWebRTC
             }
         }
 
-        // of _buffers held: what is next handed up; of a gap, the first held after it once it has waited the delay
+        // called holding the lock on _buffers: delivers the next packets in order; at a gap, skips to the first packet held
+        // after it once that one has waited for the delay
         private void Flush(long now)
         {
             while (_held > 0)
@@ -175,7 +177,7 @@ namespace SharpWebRTC
             }
         }
 
-        /// <summary>Ends it: what is held is not handed up, its buffers returned.</summary>
+        /// <summary>Stops the buffer: held packets are not delivered, and their buffers are returned.</summary>
         public void Dispose()
         {
             lock (_buffers)

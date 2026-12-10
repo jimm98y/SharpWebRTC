@@ -25,20 +25,20 @@ using System.Buffers.Binary;
 namespace SharpWebRTC
 {
     /// <summary>
-    /// The packets of a source of the peer's found missing, of the gaps of its sequence numbers, to be asked for again of a
-    /// generic NACK (RFC 4585 6.2.1): each asked for once found, and again each <see cref="RetryInterval"/> until it comes,
-    /// of <see cref="MaxRetries"/> times at most; of one older than the window, no more. Of no allocation: the missing are
-    /// kept in a ring of the window's size.
+    /// Tracks packets missing from one of the peer's sources, found from gaps in its sequence numbers, and requests them again
+    /// with a generic NACK (RFC 4585 6.2.1): each is requested as soon as it is found missing, and again every
+    /// <see cref="RetryInterval"/> until it arrives, at most <see cref="MaxRetries"/> times; once it is older than the window,
+    /// it is no longer requested. It does not allocate: the missing packets are kept in a ring the size of the window.
     /// </summary>
     internal sealed class NackGenerator
     {
         public const int Window = 512;
         public const int MaxRetries = 10;
         public const long RetryInterval = 100_000; // microseconds
-        // the entries one NACK is of at most, each a packet and a bit of each of the 16 after it
+        // the most entries in one NACK; each covers a packet plus a bit for each of the 16 after it
         public const int MaxEntries = 32;
 
-        // of each slot, the unwrapped sequence number missing, of -1 of none; when it was last asked for, and how often
+        // for each slot: the missing unwrapped sequence number (-1 if none), when it was last requested, and how many times
         private readonly long[] _missing = new long[Window];
         private readonly long[] _askedAt = new long[Window];
         private readonly byte[] _asked = new byte[Window];
@@ -54,15 +54,15 @@ namespace SharpWebRTC
 
         public uint Ssrc { get; }
 
-        /// <summary>The NACKs written.</summary>
+        /// <summary>The number of NACKs written.</summary>
         public long Sent { get { lock (_missing) return _sent; } }
 
         private long _sent;
 
-        /// <summary>The packets missing now.</summary>
+        /// <summary>The number of packets currently missing.</summary>
         public int Missing { get { lock (_missing) return _count; } }
 
-        /// <summary>A packet of the source arrived: of a gap before it, the packets of the gap missing; of one missing, found.</summary>
+        /// <summary>Records a packet arriving from the source: packets in a gap before it become missing; a missing one is marked found.</summary>
         public void Received(ushort sequence)
         {
             lock (_missing)
@@ -75,7 +75,7 @@ namespace SharpWebRTC
                 long unwrapped = _highest + (short)(ushort)(sequence - (ushort)_highest);
                 if (unwrapped - _highest >= Window)
                 {
-                    // of a jump past the window, none of what was missing is asked for any more, nor the oldest of the gap
+                    // after a jump past the window, nothing previously missing is requested any more, nor the oldest part of the gap
                     for (int i = 0; i < Window; i++)
                         _missing[i] = -1;
                     _count = 0;
@@ -85,7 +85,7 @@ namespace SharpWebRTC
                 }
                 else if (unwrapped > _highest)
                 {
-                    // what the window moved past is no longer asked for; the gap is
+                    // stop requesting what the window moved past, and start requesting the gap
                     for (long s = _highest + 1; s <= unwrapped; s++)
                         Remove(s - Window);
                     for (long s = _highest + 1; s < unwrapped; s++)
@@ -121,8 +121,8 @@ namespace SharpWebRTC
         }
 
         /// <summary>
-        /// A NACK of the packets to ask for now, into the span - of 12 bytes and 4 of each of <see cref="MaxEntries"/> entries -
-        /// of the sender's source; 0 of none.
+        /// Writes a NACK for the packets due to be requested now into the span (12 bytes plus 4 for each of up to
+        /// <see cref="MaxEntries"/> entries), from the sender's source. Returns its length, or 0 if there is nothing to request.
         /// </summary>
         public int Write(Span<byte> packet, uint senderSsrc, long nowMicroseconds)
         {
@@ -140,7 +140,7 @@ namespace SharpWebRTC
                         continue;
                     if (_asked[slot] >= MaxRetries)
                     {
-                        // asked for as often as it is to be: given up on
+                        // requested the maximum number of times: give up on it
                         Remove(s);
                         continue;
                     }

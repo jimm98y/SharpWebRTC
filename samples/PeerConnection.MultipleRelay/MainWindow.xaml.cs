@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // a camera's video sent from peer 1 to peer 2, and what peer 2 receives forwarded - as it is, not encoded again - from peer 3 to peer 4
+    // a camera's video sent from peer 1 to peer 2, and what peer 2 receives forwarded unchanged (not re-encoded) from peer 3 to peer 4
     public partial class MainWindow : Window
     {
         private readonly VideoCapture _camera = VideoCapture.Camera();
