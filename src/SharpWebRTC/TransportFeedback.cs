@@ -197,9 +197,9 @@ namespace SharpWebRTC
                 end -= packet[packet.Length - 1];
             ushort baseSequence = BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(12));
             int count = BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(14));
+            // of the peer's clock of 64 ms, of 24 bits: wrapped each 12.4 days, of whatever its clock began of - read as it is,
+            //  not of a sign, of the receiver to unwrap (BandwidthEstimator)
             int referenceTime = (packet[16] << 16) | (packet[17] << 8) | packet[18];
-            if ((referenceTime & 0x800000) != 0)
-                referenceTime -= 0x1000000;
             if (count == 0)
                 return false;
 

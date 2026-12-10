@@ -118,8 +118,40 @@ namespace SharpWebRTC
         {
         }
 
+        // the peer's arrival times are of its clock of 64 ms of 24 bits (TransportFeedback.Read): wrapped each 12.4 days, and
+        //  of whatever its clock began of. Of one count of time here, of the first read as ArrivalWrap - not less than 0 of a
+        //  reordering about it, so that the -1 of none yet, of the first arrivals of a probe and of the trend, is never one.
+        //  Of them read as signed, of a peer's clock past 6.2 days every arrival was less than 0: each the first of the probe,
+        //  of no bytes counted, and of the trend, of its times all 0
+        private const long ArrivalWrap = 0x1000000L * 64000;
+        private long _arrivalOffset, _lastArrival = -1;
+
+        private long Unwrap(long arrival)
+        {
+            if (_lastArrival < 0)
+                _arrivalOffset = ArrivalWrap - arrival;
+            arrival += _arrivalOffset;
+            if (_lastArrival >= 0)
+            {
+                long gap = arrival - _lastArrival;
+                if (gap < -ArrivalWrap / 2)
+                {
+                    _arrivalOffset += ArrivalWrap;
+                    arrival += ArrivalWrap;
+                }
+                else if (gap > ArrivalWrap / 2)
+                {
+                    _arrivalOffset -= ArrivalWrap;
+                    arrival -= ArrivalWrap;
+                }
+            }
+            _lastArrival = arrival;
+            return arrival;
+        }
+
         void IFeedbackReceiver.Received(ushort sequence, long arrival)
         {
+            arrival = Unwrap(arrival);
             int slot = sequence % RingSize;
             if (_sequences[slot] != sequence || _sentAt[slot] == 0)
                 return;
