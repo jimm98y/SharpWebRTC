@@ -131,10 +131,16 @@ namespace SharpWebRTC.Tests
             public long Now = 1_000_000;
             // of each so many packets one lost; of 0, none
             public int LostOfEach;
+            // the peer's clock, of microseconds, against this side's: its arrivals told of of it
+            private readonly long _peerClock;
             private long _pathFree, _nextFeedback = 1_050_000;
             private ushort _sequence;
 
-            public SimulatedPath(double capacityBitsPerSecond) => _capacity = capacityBitsPerSecond;
+            public SimulatedPath(double capacityBitsPerSecond, long peerClock = 0)
+            {
+                _capacity = capacityBitsPerSecond;
+                _peerClock = peerClock;
+            }
 
             public void Send(double bitsPerSecond, double seconds)
             {
@@ -146,7 +152,7 @@ namespace SharpWebRTC.Tests
                     long arrival = Math.Max(Now, _pathFree) + transmission;
                     _pathFree = arrival;
                     if (LostOfEach == 0 || _sequence % LostOfEach != 0)
-                        _arrivals.Record(_sequence, 1, arrival + 20_000);
+                        _arrivals.Record(_sequence, 1, arrival + 20_000 + _peerClock);
                     _sequence++;
                     Now += interval;
                     while (Now >= _nextFeedback)
@@ -213,6 +219,31 @@ namespace SharpWebRTC.Tests
             path.Send(500_000, 0.3);
             Assert.AreEqual(0, path.Estimator.EndProbe(4_000_000));
             Assert.IsTrue(path.Estimator.Estimate <= Math.Max(before, 1_500_000), $"{path.Estimator.Estimate}");
+        }
+
+        // the peer's clock of feedback is of 24 bits of 64 ms: of 2^23 of them, 6.2 days, and wrapped of 2^24, 12.4
+        [TestMethod]
+        [DataRow(0L, DisplayName = "of a clock just begun")]
+        [DataRow(536_870_912_000L + 1_000_000, DisplayName = "of a clock past 6.2 days")]
+        [DataRow(1_073_741_824_000L - 11_500_000, DisplayName = "of a clock wrapped of the probe")]
+        [DataRow(1_073_741_824_000L - 3_000_000, DisplayName = "of a clock wrapped before it")]
+        public void OfAnyClockOfThePeerItsFeedbackIsRead(long peerClock)
+        {
+            // a clear path: the probe taken
+            var clear = new SimulatedPath(100_000_000, peerClock);
+            clear.Send(500_000, 10);
+            clear.Estimator.BeginProbe(clear.Now);
+            clear.Send(4_000_000, 1);
+            clear.Estimator.ProbeSent(clear.Now);
+            clear.Send(500_000, 0.3);
+            long rate = clear.Estimator.EndProbe(4_000_000);
+            Assert.IsTrue(rate > 3_500_000, $"{rate}");
+
+            // a narrow one, sent more than it takes: of the queue building, the estimate below it
+            var narrow = new SimulatedPath(1_500_000, peerClock);
+            narrow.Send(1_000_000, 10);
+            narrow.Send(3_000_000, 3);
+            Assert.IsTrue(narrow.Estimator.Estimate < 1_500_000, $"{narrow.Estimator.Estimate}");
         }
 
         [TestMethod]
