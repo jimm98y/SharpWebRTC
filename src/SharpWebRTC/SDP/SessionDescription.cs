@@ -28,8 +28,8 @@ using System.Text;
 namespace SharpWebRTC.SDP
 {
     /// <summary>
-    /// A line of SDP (RFC 8866 5): its type - one letter - and its value. Of an attribute ("a="), its name and the value after the
-    /// colon, if it has one.
+    /// An SDP line (RFC 8866 5): its one-letter type and its value. For an attribute ("a="), also its name and the value after
+    /// the colon, if it has one.
     /// </summary>
     public sealed class SdpLine
     {
@@ -44,7 +44,7 @@ namespace SharpWebRTC.SDP
 
         public bool IsAttribute => Type == 'a';
 
-        /// <summary>Of "a=rtpmap:96 H264/90000", "rtpmap"; of "a=rtcp-mux", "rtcp-mux".</summary>
+        /// <summary>For "a=rtpmap:96 H264/90000", "rtpmap"; for "a=rtcp-mux", "rtcp-mux".</summary>
         public string AttributeName
         {
             get
@@ -56,7 +56,7 @@ namespace SharpWebRTC.SDP
             }
         }
 
-        /// <summary>Of "a=rtpmap:96 H264/90000", "96 H264/90000"; of a flag, null.</summary>
+        /// <summary>For "a=rtpmap:96 H264/90000", "96 H264/90000"; for a flag, null.</summary>
         public string AttributeValue
         {
             get
@@ -74,21 +74,21 @@ namespace SharpWebRTC.SDP
     }
 
     /// <summary>
-    /// An RTP payload format of a media description (RFC 8866 6.6, 6.15): its payload type, of its "a=rtpmap", "a=fmtp" and
-    /// "a=rtcp-fb" (RFC 4585) lines. A static payload type of no rtpmap is of the name RFC 3551 gives it.
+    /// An RTP payload format in a media description (RFC 8866 6.6, 6.15): its payload type, with its "a=rtpmap", "a=fmtp" and
+    /// "a=rtcp-fb" (RFC 4585) lines. A static payload type without an rtpmap gets the name RFC 3551 gives it.
     /// </summary>
     public sealed class RtpFormat
     {
         public int PayloadType { get; set; }
 
-        /// <summary>The encoding name, as the rtpmap has it: "H264", "opus", "PCMU".</summary>
+        /// <summary>The encoding name, as written in the rtpmap: "H264", "opus", "PCMU".</summary>
         public string Name { get; set; }
         public int ClockRate { get; set; }
         public int Channels { get; set; } = 1;
         public string Parameters { get; set; }
         public List<string> Feedback { get; } = new List<string>();
 
-        /// <summary>The parameters of its fmtp: "profile-level-id=42e01f;packetization-mode=1" as a dictionary, names lower case.</summary>
+        /// <summary>The fmtp parameters, such as "profile-level-id=42e01f;packetization-mode=1", as a dictionary whose names are compared case-insensitively.</summary>
         public IDictionary<string, string> GetParameters()
         {
             var parameters = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -112,8 +112,8 @@ namespace SharpWebRTC.SDP
     }
 
     /// <summary>
-    /// A media description (RFC 8866 5.14): its "m=" line - kind, port, protocol, formats - and the lines after it, until the
-    /// next.
+    /// A media description (RFC 8866 5.14): its "m=" line (kind, port, protocol, formats) and the lines after it, up to the
+    /// next one.
     /// </summary>
     public sealed class MediaDescription
     {
@@ -131,7 +131,7 @@ namespace SharpWebRTC.SDP
 
         public string Mid => GetAttribute("mid");
 
-        /// <summary>Its direction - "sendrecv", "sendonly", "recvonly", "inactive" - of its own line, else of the session's.</summary>
+        /// <summary>Its direction ("sendrecv", "sendonly", "recvonly", "inactive"), from its own line, otherwise from the session's.</summary>
         public string GetDirection(SessionDescription session)
         {
             foreach (string direction in new[] { "sendrecv", "sendonly", "recvonly", "inactive" })
@@ -147,11 +147,11 @@ namespace SharpWebRTC.SDP
             return "sendrecv";
         }
 
-        /// <summary>The RTP formats it offers, in its order - of preference.</summary>
+        /// <summary>The RTP formats it offers, in its order of preference.</summary>
         public List<RtpFormat> GetFormats()
         {
-            // the rtpmap, fmtp and rtcp-fb lines of each payload type, of one pass over the lines: of each format a pass of its
-            // own would be of the formats times the lines, which a description of thousands of each makes hours
+            // collect each payload type's rtpmap, fmtp and rtcp-fb lines in one pass over the lines: a separate pass for each
+            // format would cost formats times lines, which takes hours for a description with thousands of each
             var rtpmaps = new Dictionary<string, string>(StringComparer.Ordinal);
             var fmtps = new Dictionary<string, string>(StringComparer.Ordinal);
             var feedback = new Dictionary<string, List<string>>(StringComparer.Ordinal);
@@ -231,7 +231,7 @@ namespace SharpWebRTC.SDP
             return formats;
         }
 
-        // RFC 3551 6: the static payload types of no rtpmap a WebRTC peer may give
+        // RFC 3551 6: the static payload types a WebRTC peer may send without an rtpmap
         private static bool ApplyStaticPayloadType(RtpFormat format)
         {
             switch (format.PayloadType)
@@ -253,8 +253,8 @@ namespace SharpWebRTC.SDP
     }
 
     /// <summary>
-    /// A session description of SDP (RFC 8866): the session's lines, then each media description. Lines it does not know are kept
-    /// as they are, in their order.
+    /// An SDP session description (RFC 8866): the session-level lines, then each media description. Unknown lines are kept
+    /// as they are, in their original order.
     /// </summary>
     public sealed class SessionDescription
     {
@@ -265,10 +265,10 @@ namespace SharpWebRTC.SDP
 
         public bool HasAttribute(string name) => Lines.Any(l => l.IsAttribute && l.AttributeName == name);
 
-        /// <summary>An attribute of a media description, else of the session: the ICE credentials, the fingerprint, the setup.</summary>
+        /// <summary>An attribute from a media description, otherwise from the session; used for the ICE credentials, fingerprint and setup.</summary>
         public string GetAttribute(MediaDescription media, string name) => media?.GetAttribute(name) ?? GetAttribute(name);
 
-        /// <summary>The mids of its BUNDLE group (RFC 9143); empty of none.</summary>
+        /// <summary>The mids in its BUNDLE group (RFC 9143); empty if there is none.</summary>
         public IReadOnlyList<string> BundleGroup
         {
             get
@@ -283,11 +283,11 @@ namespace SharpWebRTC.SDP
             }
         }
 
-        /// <summary>The longest description parsed: a browser's, of every candidate, is of tens of kilobytes.</summary>
+        /// <summary>The longest description that is parsed: a browser's, with every candidate, is tens of kilobytes.</summary>
         public const int MaxLength = 1 << 20;
 
-        /// <exception cref="ArgumentException">Of a description longer than <see cref="MaxLength"/>.</exception>
-        /// <exception cref="FormatException">Of a media line not well formed.</exception>
+        /// <exception cref="ArgumentException">The description is longer than <see cref="MaxLength"/>.</exception>
+        /// <exception cref="FormatException">A media line is malformed.</exception>
         public static SessionDescription Parse(string sdp)
         {
             if (sdp == null)
@@ -312,7 +312,7 @@ namespace SharpWebRTC.SDP
                     media = new MediaDescription
                     {
                         Kind = parts[0],
-                        // "9/2": a port and a count of ports
+                        // "9/2": a port and a number of ports
                         Port = int.TryParse(parts[1].Split('/')[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int port) && port >= 0 && port <= 65535
                             ? port
                             : throw new FormatException($"Malformed media line: {text}"),

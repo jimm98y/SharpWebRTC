@@ -4,7 +4,7 @@ using System.Threading.Tasks;
 
 namespace SharpWebRTC.Tests
 {
-    /// <summary>An offer as RTSPtoWebRTC's server makes it - H.264 and Opus, bundled - read, and the answer to it.</summary>
+    /// <summary>Parsing an offer like the one RTSPtoWebRTC's server makes (H.264 and Opus, bundled), and the answer to it.</summary>
     [TestClass]
     public class TestSdp
     {
@@ -57,7 +57,7 @@ namespace SharpWebRTC.Tests
             Assert.AreEqual("1", video.GetParameters()["packetization-mode"]);
             CollectionAssert.AreEqual(new[] { "nack pli", "goog-remb" }, video.Feedback);
 
-            // Opus of its rtpmap, PCMU of its static payload type alone
+            // Opus from its rtpmap, PCMU from its static payload type alone
             var audio = offer.Media[1].GetFormats();
             Assert.AreEqual("111 opus/48000/2", audio[0].ToString());
             Assert.AreEqual("0 PCMU/8000", audio[1].ToString());
@@ -89,7 +89,7 @@ namespace SharpWebRTC.Tests
             CollectionAssert.AreEqual(new[] { "111", "0" }, answer.Media[1].FormatIds);
             Assert.IsFalse(answer.Media[1].HasAttribute("candidate"));
 
-            // the data channels taken
+            // the data channels are accepted
             Assert.AreEqual(9, answer.Media[2].Port);
             Assert.AreEqual("2", answer.Media[2].Mid);
             Assert.AreEqual("5000", answer.Media[2].GetAttribute("sctp-port"));
@@ -115,7 +115,7 @@ namespace SharpWebRTC.Tests
         [TestMethod]
         public async Task TakesAMediaDescriptionOfTheBundleAlone()
         {
-            // as Firefox offers each media description but the first of its kind: of a port of 0, and "a=bundle-only"
+            // as Firefox offers every media description except the first of its kind: with port 0 and "a=bundle-only"
             string bundleOnly = Offer.Replace("m=audio 9 ", "m=audio 0 ").Replace("a=mid:1\r\n", "a=mid:1\r\na=bundle-only\r\n");
             using var connection = new PeerConnection();
             var answer = SessionDescription.Parse(await connection.CreateAnswerAsync(bundleOnly));
@@ -124,7 +124,7 @@ namespace SharpWebRTC.Tests
             Assert.AreEqual("BUNDLE 0 1 2", answer.GetAttribute("group"));
             Assert.AreEqual(2, connection.Tracks.Count);
 
-            // of a port of 0 and no "a=bundle-only", rejected as before
+            // with port 0 and no "a=bundle-only", it is rejected as before
             using var other = new PeerConnection();
             var rejected = SessionDescription.Parse(await other.CreateAnswerAsync(Offer.Replace("m=audio 9 ", "m=audio 0 ")));
             Assert.AreEqual(0, rejected.Media[1].Port);

@@ -3,14 +3,14 @@ using System.Windows;
 
 namespace Samples
 {
-    /// <summary>What makes frames of a size it may change: its <see cref="Source"/> a new one of each, for a view to bind to.</summary>
+    /// <summary>Produces frames whose size may change; <see cref="Source"/>, which a view binds to, is replaced for each new size.</summary>
     public abstract class FrameProducer : System.ComponentModel.INotifyPropertyChanged
     {
         public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
 
         public PushVideoSource Source { get; private set; }
 
-        /// <summary>Of each frame shown, BGRA top-down, of its width and height: on the thread it was made on.</summary>
+        /// <summary>Raised for each frame shown, BGRA top-down, with its width and height, on the thread that produced it.</summary>
         public event Action<byte[], int, int> Frame;
 
         protected void Show(byte[] bgra, int stride, int width, int height)
@@ -23,7 +23,7 @@ namespace Samples
             }
             if (stride != width * 4)
             {
-                // the picture of rows of its own width
+                // repack the picture so each row is exactly its width
                 if (_packed?.Length != width * height * 4)
                     _packed = new byte[width * height * 4];
                 for (int y = 0; y < height; y++)

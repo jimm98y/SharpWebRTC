@@ -30,28 +30,29 @@ using System.Threading.Tasks;
 namespace SharpWHIP
 {
     /// <summary>
-    /// The HTTP of a WHIP or WHEP endpoint and its sessions, of any HTTP server: the server routes a request - of the
-    /// endpoint's URL, its resource; of a session's URL, the session - and sends the response this gives. Of POST to the
-    /// endpoint, an offer of "application/sdp": 201 of the session's answer and its Location. Of PATCH to a session, a
-    /// fragment of trickle ICE: 204. Of DELETE, 200. Of OPTIONS, 204 of what it accepts; of any other method, 405. CORS and
-    /// authentication are the server's.
+    /// The HTTP handling of a WHIP or WHEP endpoint and its sessions, for use with any HTTP server: the server routes a
+    /// request (the endpoint's URL to its resource, a session's URL to the session) and sends the response this returns.
+    /// POST to the endpoint with an "application/sdp" offer: 201 with the session's answer and its Location. PATCH to a
+    /// session with a trickle ICE fragment: 204. DELETE: 200. OPTIONS: 204 listing what it accepts; any other method: 405.
+    /// CORS and authentication are left to the server.
     /// </summary>
     public abstract class HttpSignalingEndpoint
     {
-        /// <summary>The STUN servers told of in the Link headers of a session made (RFC 9725 4.6), "stun:host:port".</summary>
+        /// <summary>The STUN servers listed in the Link headers when a session is created (RFC 9725 4.6), as "stun:host:port".</summary>
         public List<string> StunServers { get; } = new List<string>();
 
-        /// <summary>The TURN servers told of in the Link headers of a session made, of their credentials.</summary>
+        /// <summary>The TURN servers listed in the Link headers when a session is created, with their credentials.</summary>
         public List<IceTurnServer> TurnServers { get; } = new List<IceTurnServer>();
 
         /// <summary>
-        /// Of each response that tells of ICE servers, TURN servers of credentials made for it - of a TURN server of short-lived
-        /// ones (<c>SharpTURN.TurnRestCredentials</c>) - told of after <see cref="TurnServers"/>; of null, none.
+        /// For each response that lists ICE servers, TURN servers with credentials created for that response (for a TURN
+        /// server with short-lived credentials, <c>SharpTURN.TurnRestCredentials</c>), listed after <see cref="TurnServers"/>;
+        /// if null, none.
         /// </summary>
         public Func<IEnumerable<IceTurnServer>> TurnServersOf { get; set; }
 
-        // the Link headers of the ICE servers: of a 201, and of the endpoint's OPTIONS, that a client knows them before it
-        //  gathers its candidates of the offer it is to send
+        // adds the ICE servers' Link headers: on a 201 and on the endpoint's OPTIONS, so that a client knows them before it
+        //  gathers the candidates for the offer it will send
         private void AddIceServerLinks(HttpSignalingResponse response)
         {
             var turnServers = TurnServersOf != null ? TurnServers.Concat(TurnServersOf() ?? Enumerable.Empty<IceTurnServer>()) : TurnServers;
@@ -60,8 +61,8 @@ namespace SharpWHIP
         }
 
         /// <summary>
-        /// Of an offer, why it is not one this endpoint takes - of WHIP, one that sends nothing; of WHEP, one that receives
-        /// nothing - or null of one it takes.
+        /// Returns why this endpoint rejects an offer (for WHIP, an offer that sends nothing; for WHEP, one that receives
+        /// nothing), or null if it accepts it.
         /// </summary>
         protected abstract string CheckOffer(SessionDescription offer);
 
@@ -144,7 +145,7 @@ namespace SharpWHIP
             var session = await handler.CreateSessionAsync(request.Resource, request.Body, cancellationToken).ConfigureAwait(false);
             var response = new HttpSignalingResponse { StatusCode = 201, ContentType = MediaTypes.Sdp, Body = session.Answer };
             response.Headers.Add(new KeyValuePair<string, string>("Location", session.Location));
-            // the ICE session of the answer (RFC 9725 4.3.1): of its credentials, which an ICE restart changes
+            // the ETag identifies the answer's ICE session (RFC 9725 4.3.1) by its credentials, which an ICE restart changes
             string ufrag = IceUfrag(session.Answer);
             if (ufrag != null)
                 response.Headers.Add(new KeyValuePair<string, string>("ETag", ETagOf(ufrag)));
@@ -170,14 +171,14 @@ namespace SharpWHIP
             if (restarted == null)
                 return new HttpSignalingResponse { StatusCode = 204 };
 
-            // of an ICE restart, the session's new credentials and candidates, and the ETag of its new ICE session
+            // on an ICE restart, return the session's new credentials and candidates, and the ETag of its new ICE session
             var response = new HttpSignalingResponse { StatusCode = 200, ContentType = TrickleIceFragment.ContentType, Body = restarted.ToString() };
             if (restarted.Ufrag != null)
                 response.Headers.Add(new KeyValuePair<string, string>("ETag", ETagOf(restarted.Ufrag)));
             return response;
         }
 
-        /// <summary>The ETag of an ICE session (RFC 9725 4.3.1), of the server's ICE ufrag: "\"&lt;ufrag&gt;\"".</summary>
+        /// <summary>The ETag of an ICE session (RFC 9725 4.3.1), made from the server's ICE ufrag: "\"&lt;ufrag&gt;\"".</summary>
         public static string ETagOf(string ufrag) => "\"" + ufrag + "\"";
 
         private static HttpSignalingResponse Error(int statusCode, string message)
@@ -196,7 +197,7 @@ namespace SharpWHIP
             return null;
         }
 
-        /// <summary>Whether a media description, not rejected, of audio or video, is of one of the directions.</summary>
+        /// <summary>Whether the offer has a non-rejected audio or video media description with one of the given directions.</summary>
         protected static bool HasMedia(SessionDescription offer, params string[] directions)
             => offer.Media.Any(m => m.Port != 0 && (m.Kind == "audio" || m.Kind == "video") && directions.Contains(m.GetDirection(offer)));
     }

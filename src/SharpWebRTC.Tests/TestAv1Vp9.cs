@@ -9,8 +9,8 @@ using System.Threading.Tasks;
 namespace SharpWebRTC.Tests
 {
     /// <summary>
-    /// AV1 temporal units, VP9 frames and VP8 frames sent of SharpRTP's packetizers on a connection, put together again of
-    /// its depacketizers: OBUs aggregated and fragmented, a frame larger than a packet fragmented.
+    /// AV1 temporal units, VP9 frames and VP8 frames sent with SharpRTP's packetizers over a connection and reassembled with
+    /// its depacketizers: OBUs aggregated and fragmented, and a frame larger than a packet fragmented.
     /// </summary>
     [TestClass]
     public class TestAv1Vp9
@@ -35,7 +35,7 @@ namespace SharpWebRTC.Tests
             return bytes.ToArray();
         }
 
-        // an OBU of the low overhead bitstream format: its header, of its size field, an extension where given, the size, the payload
+        // an OBU in the low overhead bitstream format: its header (with the size field flag set), the extension if given, the size, the payload
         private static byte[] Obu(int type, byte[] payload, byte? extension = null) =>
             new[] { (byte)((type << 3) | 0x02 | (extension != null ? 0x04 : 0)) }
                 .Concat(extension != null ? new[] { extension.Value } : Array.Empty<byte>())
@@ -78,7 +78,7 @@ namespace SharpWebRTC.Tests
             using (sender)
             using (receiver)
             {
-                // a sequence header, a frame larger than a packet, one of an extension, and padding, which is not sent
+                // a sequence header, a frame larger than a packet, a frame with an extension, and padding, which is not sent
                 byte[] sequenceHeader = Obu(1, Filler(12, 1));
                 byte[] key = Obu(6, Filler(5000, 2));
                 byte[] layer = Obu(6, Filler(300, 3), extension: 0x08);
@@ -107,7 +107,7 @@ namespace SharpWebRTC.Tests
             }
         }
 
-        // a frame of VP9 of the uncompressed header of a key frame (VP9 6.2), profile 0, of its size; else of an inter frame
+        // a VP9 frame: for a key frame, the uncompressed header (VP9 6.2) with profile 0 and the frame size; otherwise an inter frame
         private static byte[] Vp9Frame(bool key, int width, int height, int length, int seed)
         {
             var frame = Filler(length, seed);
@@ -171,7 +171,7 @@ namespace SharpWebRTC.Tests
             using (sender)
             using (receiver)
             {
-                // a key frame's tag, P of 0, then the start code; a frame not a key frame, P of 1
+                // a key frame's tag with P set to 0, then the start code; an inter frame, with P set to 1
                 byte[] key = new byte[] { 0x10, 0x02, 0x00, 0x9D, 0x01, 0x2A }.Concat(Filler(5000, 1)).ToArray();
                 byte[] next = new byte[] { 0x31 }.Concat(Filler(300, 2)).ToArray();
                 var packetizer = RTPPayloadFormats.CreatePacketizer(new RTPPayloadFormat("VP8", 90000));

@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // a camera's video, both ways between two instances of this app, signaled over TCP of the loopback
+    // a camera's video sent both ways between two instances of this app, signaled over TCP on the loopback
     public partial class MainWindow : Window
     {
         public MainWindow() => InitializeComponent();

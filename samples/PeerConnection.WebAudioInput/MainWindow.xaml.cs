@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // a tone made in the app - and the microphone mixed in - sent on a peer connection, the sound received played
+    // a tone generated in the app, with the microphone optionally mixed in, sent on a peer connection, and the received sound played
     public partial class MainWindow : Window
     {
         public MainWindow() => InitializeComponent();
@@ -22,7 +22,7 @@ namespace Samples
             new Microphone().Frame += pcm => microphone = (byte[])pcm.Clone();
             new AudioGenerator(i =>
             {
-                // the tone, of its phase kept as the frequency changes, and the microphone added
+                // the tone, keeping its phase continuous as the frequency changes, plus the microphone
                 var frame = new byte[Pcm.FrameBytes];
                 for (int n = 0; n < Pcm.FrameSamples; n++)
                 {

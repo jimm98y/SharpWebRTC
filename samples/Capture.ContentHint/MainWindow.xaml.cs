@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // a video sent twice at a low bitrate: of motion, at its frame rate and a smaller picture; of detail, at its picture and fewer frames
+    // a video sent twice at a low bitrate: once for motion, keeping its frame rate with a smaller picture; once for detail, keeping its picture size with fewer frames
     public partial class MainWindow : Window
     {
         public MainWindow()

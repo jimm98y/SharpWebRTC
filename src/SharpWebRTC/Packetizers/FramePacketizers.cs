@@ -27,12 +27,12 @@ using SharpWebRTC.SDP;
 namespace SharpWebRTC
 {
     /// <summary>
-    /// The packetizers and depacketizers of <see cref="PeerConnectionOptions"/> at first: SharpRTP's, of their encoding
-    /// names, each made of the format of the SDP it was negotiated of.
+    /// The default packetizers and depacketizers of <see cref="PeerConnectionOptions"/>: SharpRTP's, keyed by encoding
+    /// name, each created from the SDP format it was negotiated with.
     /// </summary>
     internal static class FramePacketizers
     {
-        /// <summary>A format of SDP as SharpRTP takes it: of its name, clock rate, channels and parameters.</summary>
+        /// <summary>Converts an SDP format to SharpRTP's form: its name, clock rate, channels and parameters.</summary>
         internal static RTPPayloadFormat PayloadFormat(RtpFormat format) =>
             new RTPPayloadFormat(format.Name, format.ClockRate, Math.Max(1, format.Channels), format.Parameters);
 

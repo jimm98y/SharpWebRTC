@@ -26,9 +26,9 @@ using System.Buffers.Binary;
 namespace SharpWebRTC
 {
     /// <summary>
-    /// The media packets of a source of the peer's, kept a while, and the one of them a ULPFEC packet (RFC 5109) recovers:
-    /// of the packets its mask protects, one missing and the rest kept, the missing one, of the XOR of the FEC packet's
-    /// level 0 and the rest. Of no allocation but the buffers of its slots, of the array pool, made once.
+    /// Keeps the recent media packets from one of the peer's sources and recovers a lost one from a ULPFEC packet (RFC 5109):
+    /// when exactly one of the packets in the FEC packet's mask is missing and the rest are kept, the missing packet is the
+    /// XOR of the FEC packet's level 0 and the others. The only allocations are the slot buffers, rented once from the array pool.
     /// </summary>
     internal sealed class UlpfecReceiver : IDisposable
     {
@@ -48,7 +48,7 @@ namespace SharpWebRTC
 
         private long Unwrap(ushort sequence) => _highest < 0 ? sequence : _highest + (short)(ushort)(sequence - (ushort)_highest);
 
-        /// <summary>A media packet of the source, as it was before RED: kept for what a FEC packet recovers.</summary>
+        /// <summary>Keeps a media packet from the source, as it was before RED encapsulation, so FEC packets can recover others from it.</summary>
         public void Add(ushort sequence, ReadOnlySpan<byte> packet)
         {
             lock (_packets)
@@ -79,9 +79,9 @@ namespace SharpWebRTC
         }
 
         /// <summary>
-        /// Of a FEC packet's payload - its FEC header, its level 0 header and payload - the packet it recovers, of the source,
-        /// into the span: of its length, 0 of none - of none missing, of more than one, or of one longer than it protects.
-        /// The packet recovered is kept too.
+        /// Recovers the source packet that a FEC packet's payload (its FEC header, level 0 header and payload) protects, writing
+        /// it into the span. Returns its length, or 0 if nothing was recovered: none was missing, more than one was, or the
+        /// missing one is longer than the FEC packet protects. The recovered packet is also kept.
         /// </summary>
         public int Recover(ReadOnlySpan<byte> fec, uint ssrc, Span<byte> recovered)
         {
@@ -116,7 +116,7 @@ namespace SharpWebRTC
                 if (missing < 0)
                     return 0;
 
-                // of the FEC header's recovery fields and payload, XORed of each packet kept that it protects
+                // start from the FEC header's recovery fields and payload, and XOR in each kept packet it protects
                 byte first0 = fec[0], first1 = fec[1];
                 uint timestamp = BinaryPrimitives.ReadUInt32BigEndian(fec.Slice(4));
                 int length = BinaryPrimitives.ReadUInt16BigEndian(fec.Slice(8));
@@ -165,13 +165,13 @@ namespace SharpWebRTC
         }
     }
 
-    /// <summary>A RED packet (RFC 2198): its blocks, of their headers - redundant ones of 4 bytes, the primary one of 1.</summary>
+    /// <summary>Parses a RED packet (RFC 2198) into its blocks; redundant block headers are 4 bytes, the primary block header is 1.</summary>
     internal static class Red
     {
         /// <summary>
-        /// Of a RED payload: its primary block's payload type, offset and length; and of a redundant block, the last - the one
-        /// of the packet before, of audio - its payload type, timestamp offset, offset and length, of a length of -1 of none.
-        /// False of one malformed.
+        /// Reads a RED payload: the primary block's payload type, offset and length, and for the last redundant block (for
+        /// audio, the one carrying the previous packet) its payload type, timestamp offset, offset and length, with a length
+        /// of -1 if there is none. Returns false if the payload is malformed.
         /// </summary>
         public static bool Parse(ReadOnlySpan<byte> payload, out int primaryType, out int primaryOffset, out int primaryLength,
             out int redundantType, out int redundantTimestampOffset, out int redundantOffset, out int redundantLength)

@@ -1,27 +1,27 @@
 # Samples
 
-WPF apps of the scenarios of [webrtc.github.io/samples](https://webrtc.github.io/samples/), one app of each, of one window each. They run on Windows, of .NET 10:
+WPF apps for the scenarios in [webrtc.github.io/samples](https://webrtc.github.io/samples/), one single-window app for each. They run on Windows with .NET 10:
 
 ```
 dotnet build Samples.sln
 dotnet run --project PeerConnection.Basic
 ```
 
-They take the sibling checkouts of [SharpMediaFoundationInterop](https://github.com/jimm98y/SharpMediaFoundationInterop) - capture, encoding, decoding and the video control - and [SharpMP4](https://github.com/jimm98y/SharpMP4) - MP4 read and recorded - as project references, next to this repository's own.
+Besides this repository's own projects, they reference sibling checkouts of [SharpMediaFoundationInterop](https://github.com/jimm98y/SharpMediaFoundationInterop) (capture, encoding, decoding and the video control) and [SharpMP4](https://github.com/jimm98y/SharpMP4) (reading and recording MP4 files).
 
 ## Shared
-What the apps share, so that each is of a few lines: `Shared` - and `App.xaml` and `Directory.Build.props`, of which a sample's project is one line.
+The code the apps share, which keeps each app to a few lines, is in `Shared`, together with `App.xaml` and `Directory.Build.props`; thanks to them, a sample's project file is one line.
 
-- `VideoCapture` - a camera or a screen, its frames BGRA; shared with another app that holds it (Windows' Frame Server); where there is none, the bunny of `bunny.mp4` instead
-- `VideoEncoder`, `VideoSender` - frames encoded of H.264 or H.265, sent on a track (RFC 6184, RFC 7798)
-- `VideoReceiver` - a track's video received and decoded, shown of a `MediaControl` bound to its `Source`
-- `Microphone`, `Speaker`, `AudioSender`, `AudioReceiver` - sound of 8 kHz, of G.711
-- `Mp4Video`, `Mp4Recorder` - an MP4 file's video played, access units recorded to one
-- `CanvasCapture` - a WPF element's picture, as a canvas's stream
-- `Peers` - two peer connections of one app, of the loopback; `Signaling` - two instances of an app, over TCP of the loopback
+- `VideoCapture` - a camera or a screen, with BGRA frames; the camera can be shared with another app that is using it (Windows' Frame Server); if there is no camera, the bunny video in `bunny.mp4` is used instead
+- `VideoEncoder`, `VideoSender` - encode frames as H.264, H.265, AV1 or VP9 and send them on a track (RFC 6184, RFC 7798, the AV1 RTP payload format, RFC 9628); AV1 and VP9 need a GPU or extension that encodes them
+- `VideoReceiver` - receives and decodes a track's video, shown in a `MediaControl` bound to its `Source`
+- `Microphone`, `Speaker`, `AudioSender`, `AudioReceiver` - 8 kHz sound, sent as G.711
+- `Mp4Video`, `Mp4Recorder` - play an MP4 file's video, and record access units to an MP4 file
+- `CanvasCapture` - captures a WPF element's picture as a canvas stream
+- `Peers` - two peer connections in one app, over the loopback; `Signaling` - two instances of an app, over TCP on the loopback
 
 ## The samples
-Of a sample of two apps (`*.Channel`, `VideoChat`), start the app twice: the second calls the first.
+For a sample that needs two apps (`*.Channel`, `VideoChat`), start the app twice: the second instance calls the first.
 
 | webrtc.github.io | App |
 |---|---|
@@ -32,16 +32,16 @@ Of a sample of two apps (`*.Channel`, `VideoChat`), start the app twice: the sec
 | Choose camera resolution | GetUserMedia.Resolution |
 | Audio-only getUserMedia() output to local audio element | GetUserMedia.Audio |
 | Audio-only getUserMedia() displaying volume | GetUserMedia.Volume |
-| Record stream | GetUserMedia.Record - MP4 of H.264, not WebM |
+| Record stream | GetUserMedia.Record - H.264 in MP4, not WebM |
 | Screensharing with getDisplayMedia | GetUserMedia.DisplayMedia |
-| Control camera pan, tilt, and zoom | GetUserMedia.PanTiltZoom - of a camera that has them |
-| Control exposure | GetUserMedia.Exposure - and focus |
+| Control camera pan, tilt, and zoom | GetUserMedia.PanTiltZoom - on a camera that supports them |
+| Control exposure | GetUserMedia.Exposure - focus too |
 | **Devices** | |
 | Choose camera, microphone and speaker | Devices.InputOutput |
 | Choose media source and audio output | Devices.Multi |
 | **Stream capture** | |
 | Stream from a video element to a video element | Capture.VideoToVideo |
-| Stream from a video element to a peer connection | Capture.VideoToPeerConnection - the file's H.264 sent as it is |
+| Stream from a video element to a peer connection | Capture.VideoToPeerConnection - the file's H.264 sent unchanged |
 | Stream from a canvas element to a video element | Capture.CanvasToVideo |
 | Stream from a canvas element to a peer connection | Capture.CanvasToPeerConnection |
 | Record a stream from a canvas element | Capture.CanvasRecord |
@@ -53,7 +53,7 @@ Of a sample of two apps (`*.Channel`, `VideoChat`), start the app twice: the sec
 | Peer connection using Perfect Negotiation | PeerConnection.PerfectNegotiation |
 | Audio-only peer connection demo | PeerConnection.Audio |
 | Change bandwidth on the fly | PeerConnection.Bandwidth |
-| Change codecs before the call | PeerConnection.ChangeCodecs - H.264 or H.265 |
+| Change codecs before the call | PeerConnection.ChangeCodecs - H.264, H.265, AV1 or VP9 |
 | Upgrade a call and turn video on | PeerConnection.Upgrade |
 | Multiple peer connections at once | PeerConnection.Multiple |
 | Forward the output of one PC into another | PeerConnection.MultipleRelay |
@@ -66,10 +66,10 @@ Of a sample of two apps (`*.Channel`, `VideoChat`), start the app twice: the sec
 | Display peer connection states | PeerConnection.States |
 | ICE candidate gathering from STUN/TURN servers | PeerConnection.TrickleIce |
 | Do an ICE restart | PeerConnection.RestartIce |
-| Web Audio output as input to peer connection | PeerConnection.WebAudioInput - a tone made in the app |
+| Web Audio output as input to peer connection | PeerConnection.WebAudioInput - a tone generated in the app |
 | Peer connection as input to Web Audio | PeerConnection.WebAudioOutput - gain and a low-pass filter |
 | Measure how long renegotiation takes | PeerConnection.NegotiateTiming |
-| Choose scalabilityMode before call (SVC) | PeerConnection.Svc - temporal layers of H.264 |
+| Choose scalabilityMode before call (SVC) | PeerConnection.Svc - H.264 temporal layers |
 | **RTCDataChannel** | |
 | Transmit text | DataChannel.Basic |
 | Transfer a file | DataChannel.FileTransfer |
@@ -84,6 +84,6 @@ Of a sample of two apps (`*.Channel`, `VideoChat`), start the app twice: the sec
 | Video processing using MediaStream Insertable Streams | InsertableStreams.VideoProcessing |
 | Audio processing using MediaStream Insertable Streams | InsertableStreams.AudioProcessing |
 | Video cropping using MediaStream Insertable Streams in a Worker | InsertableStreams.VideoCrop |
-| Integrations with WebGPU for custom video rendering | InsertableStreams.WebGpu - of WPF's 3D |
+| Integrations with WebGPU for custom video rendering | InsertableStreams.WebGpu - using WPF's 3D |
 
 Big Buck Bunny (c) Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).

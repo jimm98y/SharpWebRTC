@@ -7,26 +7,26 @@ using System.Diagnostics;
 
 namespace Samples
 {
-    /// <summary>A camera's or a screen's frames, BGRA top-down, on a thread of their own until disposed.</summary>
+    /// <summary>Frames from a camera or a screen, BGRA top-down, captured on a dedicated thread until disposed.</summary>
     public sealed class VideoCapture : FrameProducer, IDisposable
     {
         private readonly CancellationTokenSource _stop = new CancellationTokenSource();
 
         private VideoCapture(Func<IMediaVideoSource> open, int fps) => new Thread(() => Run(open, fps)) { IsBackground = true }.Start();
 
-        /// <summary>A camera, in the largest of its sizes no larger than the one given: of 0, its largest.</summary>
+        /// <summary>Opens a camera at its largest size that is no larger than the one given; 0 means its largest size.</summary>
         public static VideoCapture Camera(MediaDevice camera = null, int fps = 30, uint maxWidth = 0, uint maxHeight = 0) =>
             new VideoCapture(() => MediaDevices.CreateCameraCapture(camera, maxWidth, maxHeight), fps);
 
         public static VideoCapture Screen(MediaDevice screen = null, int fps = 15) => new VideoCapture(() => MediaDevices.CreateScreenCapture(screen, topDown: true), fps);
 
-        /// <summary>The camera's pan, tilt, zoom, exposure and so on, once it is open: null of a screen.</summary>
+        /// <summary>The camera's pan, tilt, zoom, exposure and so on, once it is open; null for a screen.</summary>
         public ICameraControl Controls { get; private set; }
 
         /// <summary>Raised once the device is open.</summary>
         public event Action Opened;
 
-        /// <summary>Of the frames before they are shown: changed in place, of BGRA top-down, of their width and height.</summary>
+        /// <summary>Called with each frame before it is shown, to change it in place: BGRA top-down, with its width and height.</summary>
         public Action<byte[], int, int> Process { get; set; }
 
         private void Run(Func<IMediaVideoSource> open, int fps)
@@ -38,7 +38,7 @@ namespace Samples
             }
             catch (Exception)
             {
-                // of no camera: the bunny instead
+                // no camera: play the bunny video instead
                 var player = new VideoReceiver();
                 player.Frame += (bgra, width, height) =>
                 {
@@ -82,8 +82,8 @@ namespace Samples
     }
 
     /// <summary>
-    /// Frames, BGRA top-down, encoded of H.264, H.265, AV1 or VP9: the encoder made anew of a new size, a new bitrate, or a
-    /// key frame asked for.
+    /// Encodes BGRA top-down frames as H.264, H.265, AV1 or VP9. The encoder is created again when the size or bitrate
+    /// changes, or when a key frame is requested.
     /// </summary>
     public sealed class VideoEncoder : IDisposable
     {
@@ -103,19 +103,19 @@ namespace Samples
 
         public uint Fps { get; set; } = 30;
 
-        /// <summary>Temporal layers, of scalable video coding: 0 or 1 for none.</summary>
+        /// <summary>The number of temporal layers for scalable video coding; 0 or 1 means none.</summary>
         public uint TemporalLayers { get; set; }
 
-        /// <summary>Of each access unit encoded - Annex B of H.264 or H.265 - before <see cref="Encoded"/>: changed in place, of its length.</summary>
+        /// <summary>Called with each encoded access unit (Annex B for H.264 or H.265) and its length before <see cref="Encoded"/>, to change it in place.</summary>
         public Action<byte[], int> Transform { get; set; }
 
-        /// <summary>Of each access unit encoded - Annex B of H.264 or H.265, a temporal unit of AV1, a frame of VP9 - of its length and its timestamp of 90 kHz.</summary>
+        /// <summary>Raised for each encoded access unit (Annex B for H.264 or H.265, a temporal unit for AV1, a frame for VP9) with its length and its 90 kHz timestamp.</summary>
         public event Action<byte[], int, uint> Encoded;
 
-        /// <summary>Of a codec of no encoder here - AV1 or VP9 of no GPU or extension of them - its error, once; no frames sent of it.</summary>
+        /// <summary>Raised once with the error when there is no encoder for the codec on this machine (AV1 or VP9 without a GPU or extension that supports them); no frames are sent in that codec.</summary>
         public event Action<Exception> Failed;
 
-        /// <summary>The next frame a key frame.</summary>
+        /// <summary>Makes the next frame a key frame.</summary>
         public void RequestKeyFrame() => _restart = true;
 
         public void Encode(byte[] bgra, int width, int height)
@@ -140,8 +140,8 @@ namespace Samples
             int encoded = (int)_encoder.Width * (int)_encoder.Height * 4;
             if (_cropped != null)
             {
-                // of the size the encoder works in, of 16 pixels each way, the picture's top left: an encoder that does not crop
-                // would show the rest black
+                // keep the picture's top left at the size the encoder works in, a multiple of 16 pixels each way: with padding
+                // instead, an encoder that does not crop would show the rest as black
                 for (int y = 0; y < _encoder.Height; y++)
                     Buffer.BlockCopy(bgra, y * width * 4, _cropped, y * (int)_encoder.Width * 4, (int)_encoder.Width * 4);
                 bgra = _cropped;
@@ -178,7 +178,7 @@ namespace Samples
         }
     }
 
-    /// <summary>Frames, BGRA top-down, encoded of the track's codec - H.264, H.265, AV1 or VP9 - and sent on it.</summary>
+    /// <summary>Encodes BGRA top-down frames in the track's codec (H.264, H.265, AV1 or VP9) and sends them on the track.</summary>
     public sealed class VideoSender
     {
         private readonly MediaTrack _track;
@@ -206,7 +206,7 @@ namespace Samples
         }
     }
 
-    /// <summary>A track's video received, of H.264, H.265, AV1 or VP9, decoded: its frames shown of <see cref="FrameProducer.Source"/>.</summary>
+    /// <summary>Decodes the H.264, H.265, AV1 or VP9 video received on a track and shows its frames through <see cref="FrameProducer.Source"/>.</summary>
     public sealed class VideoReceiver : FrameProducer, IDisposable
     {
         private readonly PeerConnection _pc;
@@ -216,7 +216,7 @@ namespace Samples
         private string _codec;
         private uint _width, _height;
 
-        /// <summary>Of the track given, or of each video received where it is null; of no peer connection, of <see cref="Decode"/> alone.</summary>
+        /// <summary>Receives the given track, or every video track when it is null; without a peer connection, only what is passed to <see cref="Decode"/> is decoded.</summary>
         public VideoReceiver(PeerConnection pc = null, MediaTrack track = null)
         {
             _pc = pc;
@@ -225,30 +225,30 @@ namespace Samples
                 pc.FrameReceived += OnFrame;
         }
 
-        /// <summary>Of each access unit received - Annex B of H.264 or H.265 - before it is decoded: changed in place, of its length.</summary>
+        /// <summary>Called with each received access unit (Annex B for H.264 or H.265) and its length before it is decoded, to change it in place.</summary>
         public Action<byte[], int> Transform { get; set; }
 
-        /// <summary>Of each access unit received - Annex B of H.264 or H.265, a temporal unit of AV1, a frame of VP9 - of its length and RTP timestamp.</summary>
+        /// <summary>Raised for each received access unit (Annex B for H.264 or H.265, a temporal unit for AV1, a frame for VP9) with its length and RTP timestamp.</summary>
         public event Action<byte[], int, uint> Received;
 
-        /// <summary>Of each access unit received, whether to decode it: false drops it.</summary>
+        /// <summary>Decides for each received access unit whether to decode it; returning false drops it.</summary>
         public Func<byte[], int, bool> Filter { get; set; }
 
-        /// <summary>The frames decoded.</summary>
+        /// <summary>The number of frames decoded.</summary>
         public long FramesDecoded { get; private set; }
 
         private void OnFrame(object sender, EncodedFrameEventArgs e)
         {
             if (e.Track.Kind != "video" || (_track != null && e.Track != _track) || !VideoCodecs.IsSupported(e.Format.Name))
                 return;
-            // of a frame lost, the connection asks for a key frame itself; of none yet to decode of - joined in the middle - this does
+            // when a frame is lost, the connection asks for a key frame itself; when there is nothing to decode from yet (we joined in the middle), this asks
             if (!Decode(e.Buffer, e.Count, e.Format.Name, e.Timestamp))
                 _pc.RequestKeyFrame(e.Track);
         }
 
         /// <summary>
-        /// Decodes an access unit of the codec of the encoding name given - H264, H265, AV1, VP9: false until one of the
-        /// picture's size has come, of an SPS, a sequence header, a key frame.
+        /// Decodes an access unit in the codec with the given encoding name (H264, H265, AV1, VP9). Returns false until an
+        /// access unit that gives the picture's size has arrived: an SPS, a sequence header or a key frame.
         /// </summary>
         public bool Decode(byte[] au, int length, string codec, uint timestamp)
         {
@@ -263,7 +263,7 @@ namespace Samples
             }
             catch (Exception)
             {
-                return true; // not of a size that can be read: of a frame encrypted, say
+                return true; // the size could not be read, for example because the frame is encrypted
             }
             if (_decoder == null)
                 return false;
@@ -283,7 +283,7 @@ namespace Samples
         {
             Dispose();
             (_width, _height, _codec) = (width, height, codec);
-            // of the coded size, of 16 pixels each way, the picture its top left
+            // the decoder uses the coded size, rounded up to 16 pixels each way; the picture is its top left part
             _decoder = MediaCodecs.CreateVideoDecoder(VideoCodecs.Of(codec), new VideoDecoderOptions { Width = (width + 15) & ~15u, Height = (height + 15) & ~15u, LowLatency = true });
             _decoder.Initialize();
             _converter = MediaCodecs.CreateColorConverter(MediaFormats.NV12, MediaFormats.RGB32, new ColorConverterOptions { Width = _decoder.Width, Height = _decoder.Height, TopDown = true });
@@ -300,7 +300,7 @@ namespace Samples
         }
     }
 
-    /// <summary>Filters of a frame's pixels, BGRA, in place: 1 grayscale, 2 sepia, 3 inverted; else none.</summary>
+    /// <summary>Filters that change a frame's BGRA pixels in place: 1 grayscale, 2 sepia, 3 inverted; any other value does nothing.</summary>
     public static class Filters
     {
         public static void Apply(byte[] bgra, int filter)
@@ -337,8 +337,9 @@ namespace Samples
     public static class CameraSliders
     {
         /// <summary>
-        /// A slider of a camera's property, once the camera is open: of its range, setting it as it is moved; disabled of a
-        /// camera without it. Of a check box, the camera left to set it itself while checked.
+        /// Binds a slider to a camera property once the camera is open: the slider takes the property's range and sets it as
+        /// it moves, and stays disabled if the camera lacks the property. With a check box, the camera sets the property
+        /// itself while the box is checked.
         /// </summary>
         public static void Bind(this VideoCapture camera, System.Windows.Controls.Slider slider, CameraProperty property, System.Windows.Controls.CheckBox auto = null)
         {

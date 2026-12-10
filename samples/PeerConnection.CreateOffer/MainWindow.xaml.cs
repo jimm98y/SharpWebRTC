@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // the offer of the tracks and data channel chosen
+    // the offer for the chosen tracks and data channel
     public partial class MainWindow : Window
     {
         public MainWindow() => InitializeComponent();

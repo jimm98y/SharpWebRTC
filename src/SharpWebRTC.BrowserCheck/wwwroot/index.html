@@ -18,8 +18,8 @@
 <pre id="log"></pre>
 <script>
 'use strict';
-// The impolite side of perfect negotiation, against a SharpWebRTC PeerConnection of the other side of the WebSocket:
-// of an offer of the other side's while its own is under way, it ignores it. The scenarios, one after another, each a check.
+// The impolite side of perfect negotiation, against a SharpWebRTC PeerConnection on the other end of the WebSocket:
+// if the other side's offer arrives while its own is under way, it ignores it. The scenarios run one after another, each a check.
 
 const browser = navigator.userAgent.includes('Firefox/') ? 'Firefox' : navigator.userAgent.includes('Edg/') ? 'Edge' : 'Chrome';
 const ws = new WebSocket(`ws://${location.host}/ws`);
@@ -85,7 +85,7 @@ async function onMessage(message) {
   }
 }
 
-// of what comes, one at a time, in its order; the reports at once
+// handle incoming messages one at a time, in order; reports are taken immediately
 let chain = Promise.resolve();
 ws.onmessage = event => {
   const message = JSON.parse(event.data);
@@ -94,7 +94,7 @@ ws.onmessage = event => {
 };
 ws.onopen = () => { pending.splice(0).forEach(text => ws.send(text)); run(); };
 
-// a video of a canvas, drawn 30 times a second
+// a video from a canvas, drawn 30 times a second
 function canvasTrack(label, hue, width = 320, height = 180) {
   const canvas = document.createElement('canvas');
   canvas.width = width; canvas.height = height;
@@ -102,7 +102,7 @@ function canvasTrack(label, hue, width = 320, height = 180) {
   let n = 0;
   setInterval(() => {
     g.fillStyle = `hsl(${hue}, 70%, 45%)`; g.fillRect(0, 0, width, height);
-    // of movement and detail, for an encoder that does not send a still picture of a few bytes
+    // movement and detail, so that the encoder does not send a still picture of a few bytes
     g.fillStyle = '#fff'; g.font = `${height / 4}px sans-serif`; g.fillText(`${label} ${n++}`, 16 + (n * 7) % (width / 2), height / 2);
     for (let i = 0; i < 40; i++) { g.fillStyle = `hsl(${(n * 13 + i * 37) % 360}, 80%, 50%)`; g.fillRect((i * 97 + n * 5) % width, (i * 53 + n * 3) % height, width / 16, height / 16); }
   }, 33);
@@ -140,7 +140,7 @@ async function run() {
   try {
     log(`${browser}: ${navigator.userAgent}`);
 
-    // 1. two videos, of one payload type as browsers number theirs: each of its track at SharpWebRTC
+    // 1. two videos with one payload type, as browsers number theirs: each arrives on its own track at SharpWebRTC
     const first = pc.addTrack(canvasTrack('A', 210));
     const second = pc.addTrack(canvasTrack('B', 30));
     await until(() => pc.currentRemoteDescription && stable(), 15000);
@@ -153,20 +153,20 @@ async function run() {
       `mids ${mid0}/${mid1}, first payload types ${payloadTypes.join('/')}${payloadTypes[0] === payloadTypes[1] ? ' (shared)' : ''}, ` +
       `packets ${a?.packets}/${b?.packets}, sources ${a?.ssrcs}/${b?.ssrcs}, state ${report?.state}`);
 
-    // 2. a track SharpWebRTC adds mid-call, of its offer: the browser's first video sent back, decoded
+    // 2. a track SharpWebRTC adds mid-call with its own offer: the browser's first video is sent back and decoded
     send({ type: 'add-track' });
     const added = await until(async () => remote.length >= 1 && await framesDecoded(remote[0].transceiver.receiver) > 15, 20000);
     check('a track SharpWebRTC adds mid-call, of its offer, decoded', added,
       `mid ${remote[0]?.transceiver.mid}, frames decoded ${remote[0] ? await framesDecoded(remote[0].transceiver.receiver) : 0}, ` +
       `offers ${report?.offers}, packets sent back ${report?.forwarded}`);
 
-    // 3. the browser's second video stopped: of its offer, of a port of 0, stopped at SharpWebRTC
+    // 3. the browser stops its second video: its offer gives it port 0, and SharpWebRTC stops it too
     pc.getTransceivers().find(t => t.sender === second).stop();
     const stopped = await until(() => tracked(mid1)?.stopped && stable(), 15000);
     check('a video the browser stops, stopped at SharpWebRTC', stopped,
       `mid ${mid1}: stopped ${tracked(mid1)?.stopped}, direction ${tracked(mid1)?.direction}; the first still ${tracked(mid0)?.direction}`);
 
-    // 4. glare: both add a track, and offer, at once
+    // 4. glare: both sides add a track and offer at the same time
     const before = remote.length;
     send({ type: 'add-track' });
     const third = pc.addTrack(canvasTrack('C', 120));
@@ -181,7 +181,7 @@ async function run() {
       `the browser's mid ${mid2}: packets ${tracked(mid2)?.packets}; SharpWebRTC's mid ${remote[remote.length - 1]?.transceiver.mid}: ` +
       `frames ${remote.length > before ? await framesDecoded(remote[remote.length - 1].transceiver.receiver) : 0}`);
 
-    // 5. data channels: one the browser opens, of its offer, echoed; one SharpWebRTC opens, of the association as it is
+    // 5. data channels: one the browser opens with its offer, echoed back; one SharpWebRTC opens on the existing association
     let theirs = null, hello = null;
     pc.ondatachannel = ({ channel }) => { theirs = channel; channel.onmessage = e => hello = e.data; };
     const echo = pc.createDataChannel('echo');
@@ -195,22 +195,22 @@ async function run() {
     check('data channels of both sides', data && echoed[0] === 'ping' && echoed[1] === 20000 && hello === 'hello of SharpWebRTC',
       `echo ${echo.readyState}, id ${echo.id}, echoed ${echoed.join('/')}; SharpWebRTC's '${theirs?.label}', id ${theirs?.id}: ${hello}`);
 
-    // 6. congestion control of transport-wide feedback, both ways: SharpWebRTC's estimate of the browser's feedback of the
-    // video it sends back, and the browser's of SharpWebRTC's feedback of its videos
+    // 6. congestion control from transport-wide feedback, both ways: SharpWebRTC's estimate from the browser's feedback on
+    // the video it sends back, and the browser's estimate from SharpWebRTC's feedback on the browser's videos
     const outgoing = async () => {
       let bitrate = 0;
       (await pc.getStats()).forEach(s => { if (s.type === 'candidate-pair' && s.nominated && s.availableOutgoingBitrate) bitrate = s.availableOutgoingBitrate; });
       return bitrate;
     };
     const negotiated = pc.localDescription.sdp.includes('transport-cc') && pc.remoteDescription.sdp.includes('transport-cc');
-    // Firefox has no availableOutgoingBitrate of its candidate pairs: of it, SharpWebRTC's side alone
+    // Firefox reports no availableOutgoingBitrate on its candidate pairs: for Firefox, only SharpWebRTC's side is checked
     const estimated = await until(async () => report?.estimates > 0 && (browser === 'Firefox' || await outgoing() > 0), 20000);
     check('congestion control of transport-wide feedback, both ways', negotiated && estimated,
       `negotiated ${negotiated}; SharpWebRTC's estimate ${report?.estimate} b/s, changed ${report?.estimates} times; ` +
       `the browser's available outgoing bitrate ${browser === 'Firefox' ? 'not told of by Firefox' : await outgoing() + ' b/s'}`);
 
-    // 7. losses of what SharpWebRTC receives, asked for again: of 1 packet in 20 of the first video dropped as it comes,
-    // the browser's NACKs counted, and the packets sent again
+    // 7. losses in what SharpWebRTC receives, requested again: with 1 packet in 20 of the first video dropped on arrival,
+    // count the NACKs the browser receives and the packets it retransmits
     const sent = async () => {
       let out = null;
       (await first.getStats()).forEach(s => { if (s.type === 'outbound-rtp') out = s; });
@@ -227,7 +227,7 @@ async function run() {
       `dropped ${report?.dropped}, came again ${report?.recovered}; the browser's NACKs ${after7.nacks - before7.nacks}, ` +
       `packets sent again ${after7.again - before7.again}, RTX taken ${rtxTaken}; out of order ${report?.outOfOrder}`);
 
-    // 8. losses of what SharpWebRTC sends, of the browser's NACKs, sent again of RTX
+    // 8. losses in what SharpWebRTC sends, retransmitted over RTX in response to the browser's NACKs
     const receivedStats = async () => {
       let into = null;
       (await remote[0].transceiver.receiver.getStats()).forEach(s => { if (s.type === 'inbound-rtp') into = s; });
@@ -244,19 +244,19 @@ async function run() {
       `dropped ${report?.droppedOut}, sent again of RTX ${report?.rtxSent - rtxBefore}; the browser's NACKs ${after8.nacks - before8.nacks}` +
       (after8.again !== undefined ? `, retransmissions received ${after8.again - (before8.again || 0)}` : ''));
 
-    // 9. FEC of what SharpWebRTC receives: of RED and ULPFEC taken, of a lossy path of a longer round trip, the browser's
-    // FEC, and the packets it recovers
+    // 9. FEC for what SharpWebRTC receives: with RED and ULPFEC negotiated, a lossy path with a longer round trip makes the
+    // browser send FEC; count the packets it recovers
     const fecTaken = /a=rtpmap:\d+ ulpfec\//.test(pc.remoteDescription.sdp);
     const recoveredBefore = report?.fecRecovered || 0;
     send({ type: 'fec', on: true });
     const protectedByFec = await until(() => report?.fecRecovered > recoveredBefore, 15000);
     send({ type: 'fec', on: false });
-    // Chrome and Edge send no ULPFEC of this path, though it is negotiated: of them, RED taken apart alone
+    // Chrome and Edge send no ULPFEC on this path even though it is negotiated: for them, only RED unpacking is checked
     check('FEC of what SharpWebRTC receives, RED and ULPFEC', fecTaken && report?.redReceived > 0 && (protectedByFec || report?.fecReceived === 0),
       `taken ${fecTaken}; packets of RED ${report?.redReceived}, of FEC ${report?.fecReceived}` +
       (report?.fecReceived === 0 ? ' (the browser sent none)' : `, recovered of FEC ${(report?.fecRecovered || 0) - recoveredBefore}`));
 
-    // 10. simulcast: a video of three layers, each of its RID, received of SharpWebRTC each of its own source
+    // 10. simulcast: a video with three layers, each with its own RID, received by SharpWebRTC each from its own source
     const simulcast = pc.addTransceiver(canvasTrack('S', 300, 1280, 720), {
       direction: 'sendonly',
       sendEncodings: [{ rid: 'q', scaleResolutionDownBy: 4 }, { rid: 'h', scaleResolutionDownBy: 2 }, { rid: 'f' }],
@@ -271,9 +271,9 @@ async function run() {
     check('simulcast: the layers of their RIDs, each of its source', layered && t10?.rids?.join() === 'q,h,f',
       `mid ${simulcast.mid}, RIDs ${t10?.rids}, packets ${JSON.stringify(t10?.layers)}, sources ${JSON.stringify(t10?.layerSources)}`);
 
-    // 11. the stats of both sides, compared over 5 seconds of no negotiation - Firefox's begin again of each: of the
-    // browser's first video, what it sent and what SharpWebRTC received; of the first video SharpWebRTC sends back, what it
-    // sent and what the browser received; the round trip the browser finds of SharpWebRTC's reports
+    // 11. the stats of both sides, compared over 5 seconds without negotiation (Firefox resets its stats on each one): for
+    // the browser's first video, what it sent and what SharpWebRTC received; for the first video SharpWebRTC sends back,
+    // what it sent and what the browser received; and the round trip the browser measures from SharpWebRTC's reports
     const near = (a, b) => a > 0 && b > 0 && Math.abs(a - b) <= 0.1 * Math.max(a, b);
     const counts = async () => {
       let out = null, remoteIn = null, into = null;
@@ -296,8 +296,8 @@ async function run() {
       `of 5 s: the browser sent ${d('browserSent')}, SharpWebRTC received ${d('oursReceived')}; SharpWebRTC sent ${d('oursSent')}, ` +
       `the browser received ${d('browserReceived')}; round trip of SharpWebRTC ${at1.rtt} s, of the browser ${at1.browserRtt} s`);
 
-    // 12. simulcast SharpWebRTC sends: of a browser that receives none, the answer of no simulcast, and the first layer
-    // alone sent, decoded
+    // 12. simulcast that SharpWebRTC sends: a browser that receives no simulcast answers without it, and only the first
+    // layer is sent and decoded
     const beforeSimulcast = remote.length;
     send({ type: 'add-simulcast' });
     const offeredLayers = await until(() => /a=simulcast:send q;h;f/.test(pc.remoteDescription.sdp), 15000);

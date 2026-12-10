@@ -17,7 +17,7 @@ namespace Samples
             _channel = _pc1.CreateDataChannel("text");
             _pc2.DataChannelReceived += (s, a) => a.Channel.MessageReceived += (c, m) =>
             {
-                // valid while it is raised
+                // the message is only valid while the event is being raised
                 string text = m.Text;
                 Peers.Ui(() => Incoming.Text = text);
             };

@@ -3,7 +3,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // two peers that each negotiate as they need to - glare and all: the impolite ignores an offer that collides with its own, the polite rolls its own back and answers
+    // two peers that each negotiate whenever they need to, including glare: the impolite peer ignores an offer that collides with its own, and the polite peer rolls its own back and answers
     public partial class MainWindow : Window
     {
         private readonly VideoCapture _camera = VideoCapture.Camera();
@@ -20,7 +20,7 @@ namespace Samples
 
         private async void Start()
         {
-            // the first negotiation is the app's own: of a data channel; each after it of the peer that needs it
+            // the app starts the first negotiation itself, for a data channel; each later one is started by the peer that needs it
             _pc1.CreateDataChannel("chat");
             await Peers.Negotiate(_pc1, _pc2);
             Negotiate(_pc1, _pc2, "peer 1", polite: false);
@@ -35,20 +35,20 @@ namespace Samples
                 string offer;
                 using (await Operations(pc))
                 {
-                    // of an offer or an answer under way, negotiation is needed again once it is done
+                    // while an offer or an answer is under way, negotiation is needed again once it is done
                     if (pc.SignalingState != SignalingState.Stable)
                         return;
                     offer = await pc.CreateOfferAsync();
                 }
                 Write($"{name} offers");
-                // the signaling channel: one message at a time, in order
+                // the signaling channel carries one message at a time, in order
                 await _channel.WaitAsync();
                 try
                 {
                     string answer;
                     using (await Operations(other))
                     {
-                        // ignored of the impolite in a collision, rolled back to of the polite
+                        // in a collision, the impolite peer ignores the offer and the polite peer rolls back to accept it
                         if (other.SignalingState != SignalingState.Stable)
                         {
                             if (polite)
@@ -63,7 +63,7 @@ namespace Samples
                     }
                     using (await Operations(pc))
                     {
-                        // of its offer rolled back since, the answer of nothing
+                        // if its offer has been rolled back since, the answer is for nothing and is dropped
                         if (pc.SignalingState == SignalingState.HaveLocalOffer)
                             pc.SetAnswer(answer);
                     }
@@ -76,7 +76,7 @@ namespace Samples
             };
         }
 
-        // a peer's operations, one at a time: an offer, an answer, a rollback
+        // runs a peer's operations one at a time: an offer, an answer, a rollback
         private async Task<IDisposable> Operations(PeerConnection pc)
         {
             var turn = _operations.GetOrAdd(pc, _ => new SemaphoreSlim(1));

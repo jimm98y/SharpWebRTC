@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // a call's ICE restarted: new credentials offered, the candidate pairs checked again, the media going on over the pair chosen anew
+    // a call's ICE restarted: new credentials offered, the candidate pairs checked again, and the media continuing over the newly chosen pair
     public partial class MainWindow : Window
     {
         private PeerConnection _pc1, _pc2;
@@ -23,7 +23,7 @@ namespace Samples
 
         private async void Restart(object sender, RoutedEventArgs e)
         {
-            // new credentials, of the next offer: of them, the answerer restarts too
+            // the next offer carries new credentials; when the answerer sees them, it restarts too
             _pc1.IceAgent.Restart();
             await Peers.Negotiate(_pc1, _pc2);
             Write($"restarted, of the credentials {_pc1.IceAgent.LocalUfrag}");

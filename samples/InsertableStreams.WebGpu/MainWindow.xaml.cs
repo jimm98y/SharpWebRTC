@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // a video received drawn of the app's own: on the faces of a turning cube
+    // a received video drawn by the app itself on the faces of a turning cube
     public partial class MainWindow : Window
     {
         public MainWindow()

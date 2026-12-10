@@ -10,8 +10,8 @@ namespace SharpWebRTC.Tests
 {
     /// <summary>
     /// A peer connection that offers to send, answered by one that receives, over this machine's loopback: its offer, the
-    /// answer's formats and rejections, RTP of each track as it was sent, its sender reports read and receiver reports back,
-    /// a Picture Loss Indication told of, a NACK answered of the packet it lost, and a BYE as it closes.
+    /// answer's formats and rejections, each track's RTP arriving as it was sent, its sender reports read and receiver reports
+    /// sent back, a Picture Loss Indication reported, a NACK answered with the lost packet, and a BYE as it closes.
     /// </summary>
     [TestClass]
     public class TestSendingPeer
@@ -67,7 +67,7 @@ namespace SharpWebRTC.Tests
             Assert.IsTrue(m.GetAttributes("candidate").Any(), "its candidates, gathered all");
             Assert.IsTrue(m.HasAttribute("end-of-candidates"));
             CollectionAssert.AreEquivalent(new[] { "nack", "nack pli", "ccm fir", "goog-remb", "transport-cc" }, m.GetFormats().First().Feedback);
-            // of video, RTX of its format, of a payload type of its own, and its source of retransmissions (RFC 4588)
+            // for video, RTX for its format with a payload type of its own, and the SSRC for its retransmissions (RFC 4588)
             Assert.AreEqual("97 apt=96", m.GetAttributes("fmtp").Single(f => f.StartsWith("97 ")));
             StringAssert.StartsWith(m.GetAttribute("ssrc-group"), "FID " + video.LocalSsrc + " ");
             StringAssert.Contains(m.GetAttributes("ssrc").First(), video.LocalSsrc + " cname:");
@@ -78,7 +78,7 @@ namespace SharpWebRTC.Tests
             CollectionAssert.AreEqual(new[] { "transport-cc" }, a.GetFormats().Single().Feedback, "of audio, transport-wide feedback alone");
             Assert.AreNotEqual(video.LocalSsrc, audio.LocalSsrc);
 
-            // a track added while the offer is under way: of the next one
+            // a track added while the offer is under way goes into the next offer
             var later = offerer.AddTrack("video", new RtpFormat { PayloadType = 98, Name = "VP8", ClockRate = 90000 });
             Assert.IsNull(later.Mid);
             Assert.AreEqual(SignalingState.HaveLocalOffer, offerer.SignalingState);
@@ -100,12 +100,12 @@ namespace SharpWebRTC.Tests
         {
             using var offerer = new PeerConnection();
             offerer.AddTrack("video", H264());
-            // 97 is the video's RTX until the audio takes it, as a camera's 96 and 97 do
+            // 97 is the video's RTX until the audio takes it, as happens with a camera's payload types 96 and 97
             offerer.AddTrack("audio", new RtpFormat { PayloadType = 97, Name = "opus", ClockRate = 48000, Channels = 2 });
             var offer = SessionDescription.Parse(await offerer.CreateOfferAsync());
             Assert.AreEqual("98 apt=96", offer.Media[0].GetAttributes("fmtp").Single(f => f.Contains("apt=")));
             Assert.AreEqual("opus", offer.Media[1].GetFormats().Single(f => f.PayloadType == 97).Name);
-            // once offered, the RTX stays as it is
+            // once offered, the RTX payload type doesn't change
             Assert.ThrowsExactly<ArgumentException>(() => offerer.AddTrack("audio", new RtpFormat { PayloadType = 98, Name = "PCMU", ClockRate = 8000 }));
         }
 
@@ -193,7 +193,7 @@ namespace SharpWebRTC.Tests
             Assert.AreSame(video, requested.Single());
             await Task.Delay(150);
 
-            // a Full Intra Request (RFC 5104 4.3.1), of the source in its entry
+            // a Full Intra Request (RFC 5104 4.3.1), with the media SSRC in its entry
             byte[] fir = new byte[20];
             fir[0] = 0x80 | 4;
             fir[1] = (byte)PacketType.PayloadFeedback;
@@ -203,7 +203,7 @@ namespace SharpWebRTC.Tests
             Assert.IsTrue(answerer.SendRtcp(RTCPUtilities.CreateCompoundPacket(RTCPUtilities.CreateReceiverReport(new ReceiverReport { SSRC = 0x01020304 }), fir)));
             await Until(() => requested.Count == 2, "the Full Intra Request");
 
-            // asked again and again: told of once of a tenth of a second
+            // requested again and again: raised at most once per tenth of a second
             await Task.Delay(150);
             for (int i = 0; i < 20; i++)
                 answerer.RequestKeyFrame(answerer.Tracks[0]);
@@ -221,10 +221,10 @@ namespace SharpWebRTC.Tests
             var sequences = new ConcurrentQueue<ushort>();
             answerer.RtpPacketReceived += (s, e) => sequences.Enqueue(e.SequenceNumber);
 
-            // of an answerer that asks for nothing of its own: the NACK below the test's
+            // the answerer sends no NACKs of its own, so the only NACK is the test's, below
             offerer.SetAnswer(await answerer.CreateAnswerAsync((await offerer.CreateOfferAsync()).Replace("a=rtcp-fb:96 nack\r\n", "")));
             await Until(() => offerer.State == PeerConnectionState.Connected && answerer.State == PeerConnectionState.Connected, "both to connect\r\n" + string.Join("\r\n", trace));
-            // the third and the fifth lost on the way
+            // the third and the fifth packets are lost on the way
             ushort first = 0;
             int sent = 0;
             offerer.DropOutgoing = sequence =>
@@ -239,7 +239,7 @@ namespace SharpWebRTC.Tests
             await Until(() => sequences.Count == 4, "the packets not lost");
             CollectionAssert.DoesNotContain(sequences.ToArray(), (ushort)(first + 2));
 
-            // a generic NACK of the third, and of the fifth of its bit 1 (RFC 4585 6.2.1)
+            // a generic NACK for the third packet, and for the fifth through bit 1 of its bitmask (RFC 4585 6.2.1)
             byte[] nack = new byte[16];
             nack[0] = 0x80 | 1;
             nack[1] = (byte)PacketType.TransportFeedback;
@@ -289,7 +289,7 @@ namespace SharpWebRTC.Tests
             {
                 Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlled),
                 Trace = message => trace.Enqueue("answerer: " + message),
-                // video alone, of H.264 alone
+                // only video, and only H.264
                 AcceptFormat = (kind, format) => kind == "video" && format.Name == "H264",
             });
             var video = offerer.AddTrack("video", new RtpFormat { PayloadType = 98, Name = "VP8", ClockRate = 90000 }, H264());

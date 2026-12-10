@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // a camera opened in the largest of its sizes no larger than the one chosen
+    // a camera opened at its largest size that is no larger than the one chosen
     public partial class MainWindow : Window
     {
         private VideoCapture _camera;

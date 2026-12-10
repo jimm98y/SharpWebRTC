@@ -8,9 +8,9 @@ using System.Text;
 namespace SharpWebRTC.Tests
 {
     /// <summary>
-    /// Which track of the bundle an RTP packet is of: of its source bound, of its MID header extension, of the sources the
-    /// peer's description signals, of a payload type of one track alone; and the header extensions read of a packet, of
-    /// either form, its lengths checked.
+    /// Which track of the bundle an RTP packet belongs to: by its bound SSRC, its MID header extension, the SSRCs the peer's
+    /// description signals, or a payload type that only one track has; and reading a packet's header extensions in either
+    /// form, with their lengths checked.
     /// </summary>
     [TestClass]
     public class TestRtpDemux
@@ -31,7 +31,7 @@ namespace SharpWebRTC.Tests
             return media;
         }
 
-        // an RTP packet of the source and payload type, of the extension given - its profile and its elements - and of CSRCs
+        // an RTP packet with the given SSRC and payload type, the given extension (its profile and its elements), and CSRCs
         private static byte[] Packet(uint ssrc, int payloadType, ushort profile = 0, byte[] elements = null, int csrcs = 0)
         {
             elements = elements ?? Array.Empty<byte>();
@@ -51,7 +51,7 @@ namespace SharpWebRTC.Tests
             return packet;
         }
 
-        // the one-byte element of a MID
+        // the one-byte form element for a MID
         private static byte[] Mid(int id, string mid)
         {
             byte[] value = Encoding.ASCII.GetBytes(mid);
@@ -102,7 +102,7 @@ namespace SharpWebRTC.Tests
 
             Assert.AreSame(second, demux.Route(Packet(5555, 96, 0xBEDE, Mid(3, "2"))));
             Assert.AreSame(second, demux.Route(Packet(5555, 96)), "its source bound, of the packets after it of no MID");
-            // a MID other than the source was bound to, or than the one signaled of it: the MID's (RFC 9143 9.2)
+            // a MID different from the one the SSRC was bound to, or signaled for: the MID wins (RFC 9143 9.2)
             Assert.AreSame(second, demux.Route(Packet(1111, 96, 0xBEDE, Mid(3, "2"))));
             Assert.AreSame(second, demux.Route(Packet(1111, 96)));
             Assert.IsNull(demux.Route(Packet(6666, 96, 0xBEDE, Mid(3, "9"))), "of a MID of none of the tracks");
@@ -126,7 +126,7 @@ namespace SharpWebRTC.Tests
             var second = Track("video", "2", 97);
             var demux = RtpDemux.Create(new[] { (video, Remote("video", "ssrc:1111 cname:a")), (second, Remote("video", "ssrc:1111 cname:a")) });
 
-            // of neither of the signaling: of its payload type, which is of one alone
+            // the signaling routes it to neither: it goes by its payload type, which only one track has
             Assert.AreSame(second, demux.Route(Packet(1111, 97)));
         }
 
@@ -139,13 +139,13 @@ namespace SharpWebRTC.Tests
             Assert.AreSame(video, first.Route(Packet(1111, 96)));
             Assert.AreSame(audio, first.Route(Packet(2222, 0)));
 
-            // the video of a payload type of another track now, its source as it was bound; the audio no longer received
+            // another track now shares the video's payload type, but its SSRC stays bound; the audio is no longer received
             var other = Track("video", "2", 96);
             var second = RtpDemux.Create(new[] { (video, Remote("video")), (other, Remote("video")) }, first);
             Assert.AreSame(video, second.Route(Packet(1111, 96)));
             Assert.IsNull(second.Route(Packet(2222, 0)));
 
-            // a source signaled now of another track than it was bound to: the signaling's
+            // an SSRC now signaled for a different track than the one it was bound to: the signaling wins
             var third = RtpDemux.Create(new[] { (video, Remote("video")), (other, Remote("video", "ssrc:1111 cname:a")) }, second);
             Assert.AreSame(other, third.Route(Packet(1111, 96)));
         }
@@ -162,7 +162,7 @@ namespace SharpWebRTC.Tests
         [TestMethod]
         public void ReadsTheExtensionsOfTheOneByteForm()
         {
-            // padding, an element of ID 1 of 2 bytes, padding, the MID of ID 3
+            // padding, a 2-byte element with ID 1, padding, the MID with ID 3
             byte[] elements = new byte[] { 0, 0x11, 0xAA, 0xBB, 0 }.Concat(Mid(3, "abc")).ToArray();
             byte[] packet = Packet(1, 96, 0xBEDE, elements, csrcs: 2);
 
@@ -177,7 +177,7 @@ namespace SharpWebRTC.Tests
         [TestMethod]
         public void ReadsTheExtensionsOfTheTwoByteForm()
         {
-            // padding, an element of ID 20 of no data, the MID of ID 3
+            // padding, an element with ID 20 and no data, the MID with ID 3
             byte[] elements = { 0, 20, 0, 3, 2, (byte)'1', (byte)'0' };
             byte[] packet = Packet(1, 96, 0x1000, elements);
 
@@ -190,28 +190,28 @@ namespace SharpWebRTC.Tests
         [TestMethod]
         public void ReadsNothingOfAnExtensionNotWellFormed()
         {
-            // of no extension bit
+            // no extension bit
             byte[] packet = Packet(1, 96, 0xBEDE, Mid(3, "0"));
             packet[0] &= 0xEF;
             Assert.IsFalse(RtpHeader.TryFindExtension(packet, 3, out _));
 
-            // of a length past the packet's end
+            // a length past the packet's end
             packet = Packet(1, 96, 0xBEDE, Mid(3, "0"));
             BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(14), 100);
             Assert.IsFalse(RtpHeader.TryFindExtension(packet, 3, out _));
 
-            // of an element past the extension's end: of 16 bytes, in an extension of 4
+            // an element past the extension's end: 16 bytes long, in a 4-byte extension
             packet = Packet(1, 96, 0xBEDE, new byte[] { 0x3F, (byte)'a', (byte)'b', (byte)'c' });
             Assert.IsFalse(RtpHeader.TryFindExtension(packet, 3, out _));
 
-            // of ID 15 before it: what follows is not read
+            // ID 15 before it: nothing after it is read
             packet = Packet(1, 96, 0xBEDE, new byte[] { 0xF0, 0 }.Concat(Mid(3, "0")).ToArray());
             Assert.IsFalse(RtpHeader.TryFindExtension(packet, 3, out _));
 
-            // of CSRCs past the packet's end
+            // CSRCs past the packet's end
             Assert.IsFalse(RtpHeader.TryFindExtension(new byte[] { 0x9F, 96, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 }, 3, out _));
 
-            // of a profile of neither form
+            // a profile that matches neither form
             Assert.IsFalse(RtpHeader.TryFindExtension(Packet(1, 96, 0x1234, Mid(3, "0")), 3, out _));
         }
 

@@ -3,7 +3,7 @@ using System.Windows.Threading;
 
 namespace Samples
 {
-    // a camera's video sent of the width and frame rate chosen - scaled, frames dropped - and the statistics of both sides
+    // a camera's video sent at the chosen width and frame rate (scaled, with frames dropped), and both sides' statistics
     public partial class MainWindow : Window
     {
         private readonly VideoCapture _camera = VideoCapture.Camera();

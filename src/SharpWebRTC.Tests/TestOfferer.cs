@@ -17,9 +17,9 @@ using System.Threading;
 namespace SharpWebRTC.Tests
 {
     /// <summary>
-    /// The peer the tests answer: an offerer of WebRTC as a gateway is one - its ICE agent controlling, the DTLS server of an
-    /// "actpass" offer - that sends H.264 and PCMU, and sender reports, protected by SRTP; and reads the receiver reports that
-    /// come back. Of SharpICE and SharpSRTP, as the answerer is, but of the other side of each.
+    /// The peer the tests answer: a WebRTC offerer such as a gateway (its ICE agent controlling, and the DTLS server for an
+    /// "actpass" offer) that sends H.264, PCMU and sender reports protected by SRTP, and reads the receiver reports that come
+    /// back. Built on SharpICE and SharpSRTP, as the answerer is, but playing the other side of each.
     /// </summary>
     internal sealed class TestOfferer : IDisposable
     {
@@ -33,10 +33,10 @@ namespace SharpWebRTC.Tests
         private Thread _dtlsThread;
         private ISrtpContext _srtp;
         private string _answerFingerprint;
-        // of each source, from 0, as a sender's random first may be: what SRTP's replay window once refused
+        // per SSRC, starting at 0, which a sender's random first sequence number can also be: SRTP's replay window once refused it
         private readonly ConcurrentDictionary<uint, ushort> _sequences = new ConcurrentDictionary<uint, ushort>();
 
-        /// <summary>Of the ICE options given - lite, of TCP - or else of the loopback's, controlling.</summary>
+        /// <summary>Uses the ICE options given (lite, or TCP), or else the loopback options, controlling.</summary>
         public TestOfferer(IceAgentOptions ice = null)
         {
             _ice = new IceAgent(ice ?? LoopbackIce(IceRole.Controlling));
@@ -46,7 +46,7 @@ namespace SharpWebRTC.Tests
             Fingerprint = DtlsCertificateUtils.Fingerprint(_certificate.Certificate);
         }
 
-        /// <summary>Its ICE options, of this machine's loopback alone.</summary>
+        /// <summary>ICE options that use only this machine's loopback.</summary>
         public static IceAgentOptions LoopbackIce(IceRole role) => new IceAgentOptions
         {
             Role = role,
@@ -59,35 +59,35 @@ namespace SharpWebRTC.Tests
         /// <summary>Whether its offer says its candidates are complete: "a=end-of-candidates".</summary>
         public bool EndOfCandidates { get; set; }
 
-        /// <summary>Restarts its ICE: the next offer is of new credentials.</summary>
+        /// <summary>Restarts its ICE: the next offer carries new credentials.</summary>
         public void RestartIce() => _ice.Restart();
 
         public uint VideoSsrc { get; } = 0x11111111;
         public uint AudioSsrc { get; } = 0x22222222;
         public uint SecondVideoSsrc { get; } = 0x33333333;
 
-        /// <summary>Whether it offers a second video, of mid "2", of the first's payload type: as a browser's two cameras are.</summary>
+        /// <summary>Whether it offers a second video with mid "2" and the first video's payload type, as a browser offers two cameras.</summary>
         public bool SecondVideo { get; set; }
 
-        /// <summary>Whether its offer signals the source of each media description: "a=ssrc".</summary>
+        /// <summary>Whether its offer signals the SSRC of each media description with "a=ssrc".</summary>
         public bool SignalSsrcs { get; set; }
 
-        /// <summary>The ID of the MID header extension its offer has of each media description; 0 of none.</summary>
+        /// <summary>The ID of the MID header extension its offer gives in each media description; 0 for none.</summary>
         public int MidExtensionId { get; set; }
 
-        /// <summary>The fingerprint of its certificate; another, of the offer, to have the answerer refuse it.</summary>
+        /// <summary>The fingerprint of its certificate; set a different one in the offer to have the answerer refuse it.</summary>
         public string Fingerprint { get; set; }
 
-        /// <summary>Whether the DTLS handshake is done, and its keys are of SRTP.</summary>
+        /// <summary>Whether the DTLS handshake is done and its keys are in use for SRTP.</summary>
         public bool IsConnected => _srtp != null;
 
-        /// <summary>Whether the DTLS handshake failed: of a peer that refused it.</summary>
+        /// <summary>Whether the DTLS handshake failed because the peer refused it.</summary>
         public bool HandshakeFailed { get; private set; }
 
-        /// <summary>The receiver reports of the answerer, of its SRTCP undone.</summary>
+        /// <summary>The SSRCs in the answerer's receiver reports, read after its SRTCP is unprotected.</summary>
         public ConcurrentQueue<uint> ReceiverReportSources { get; } = new ConcurrentQueue<uint>();
 
-        /// <summary>The Picture Loss Indications of the answerer: the source each asks a key frame of.</summary>
+        /// <summary>The answerer's Picture Loss Indications: the SSRC each one asks for a key frame on.</summary>
         public ConcurrentQueue<uint> PictureLossIndications { get; } = new ConcurrentQueue<uint>();
 
         public string CreateOffer()
@@ -171,7 +171,7 @@ namespace SharpWebRTC.Tests
                 ReceiverReportSources.Enqueue(block.SSRC);
             foreach (var (at, size) in RTCPUtilities.SplitCompoundPacket(packet.AsSpan(0, length)))
             {
-                // of a Picture Loss Indication: its type, of FMT 1, and the source it asks a key frame of
+                // a Picture Loss Indication: its packet type with FMT 1, and the SSRC it asks for a key frame on
                 if (packet[at + 1] == PacketType.PayloadFeedback && (packet[at] & 0x1F) == 1 && size >= 12)
                     PictureLossIndications.Enqueue(BinaryPrimitives.ReadUInt32BigEndian(packet.AsSpan(at + 8)));
             }
@@ -187,20 +187,20 @@ namespace SharpWebRTC.Tests
             Assert.IsTrue(_ice.Send(buffer, 0, length));
         }
 
-        /// <summary>An RTP packet of the payload given: of the video's or the sound's source, its sequence counting up.</summary>
+        /// <summary>Sends an RTP packet with the given payload on the video's or the audio's SSRC, its sequence number counting up.</summary>
         public void SendRtp(int payloadType, byte[] payload, uint timestamp, bool marker)
             => SendRtp(payloadType == VideoPayloadType ? VideoSsrc : AudioSsrc, payloadType, payload, timestamp, marker);
 
         /// <summary>
-        /// An RTP packet of the source given, its sequence counting up of it; of a MID given, of its header extension too - of
-        /// the one-byte form (RFC 8285 4.2) and of the ID of <see cref="MidExtensionId"/>.
+        /// Sends an RTP packet on the given SSRC, with a sequence number counting up for that SSRC; when a MID is given, it is
+        /// sent in a header extension too, in the one-byte form (RFC 8285 4.2) with the ID <see cref="MidExtensionId"/>.
         /// </summary>
         public void SendRtp(uint ssrc, int payloadType, byte[] payload, uint timestamp, bool marker, string mid = null)
         {
             byte[] extension = Array.Empty<byte>();
             if (mid != null)
             {
-                // its element - ID, length less one, the MID - padded to 32 bits
+                // its element (the ID, the length minus one, the MID), padded to 32 bits
                 byte[] value = Encoding.ASCII.GetBytes(mid);
                 int words = (1 + value.Length + 3) / 4;
                 extension = new byte[4 + 4 * words];
@@ -221,11 +221,11 @@ namespace SharpWebRTC.Tests
             SendProtected(packet, false);
         }
 
-        /// <summary>An RTP packet of the source given, its sequence counting up of it, of the header extensions given, of the one-byte form.</summary>
+        /// <summary>Sends an RTP packet on the given SSRC, with a sequence number counting up for that SSRC and the given header extensions in the one-byte form.</summary>
         public ushort SendRtp(uint ssrc, int payloadType, byte[] payload, uint timestamp, bool marker, params (int Id, string Value)[] extensions)
             => SendRtp(ssrc, payloadType, payload, timestamp, marker, extensions.Select(e => (e.Id, Encoding.ASCII.GetBytes(e.Value))).ToArray());
 
-        /// <summary>As the one of strings, of the extensions' bytes.</summary>
+        /// <summary>Like the overload that takes strings, but with the extensions' values as bytes.</summary>
         public ushort SendRtp(uint ssrc, int payloadType, byte[] payload, uint timestamp, bool marker, params (int Id, byte[] Value)[] extensions)
         {
             var elements = new System.Collections.Generic.List<byte>();
@@ -251,7 +251,7 @@ namespace SharpWebRTC.Tests
             return sequence;
         }
 
-        /// <summary>A sender report of a source: its NTP time at an RTP timestamp, of the packets sent of it.</summary>
+        /// <summary>Sends a sender report for an SSRC: its NTP time at an RTP timestamp, and the number of packets sent on it.</summary>
         public void SendSenderReport(uint ssrc, DateTime ntpTime, uint rtpTimestamp, uint packetCount)
         {
             byte[] packet = new byte[28];
@@ -267,7 +267,7 @@ namespace SharpWebRTC.Tests
             SendProtected(packet, true);
         }
 
-        /// <summary>Ends the session as a peer that leaves does: its DTLS close_notify.</summary>
+        /// <summary>Ends the session as a departing peer does, with a DTLS close_notify.</summary>
         public void CloseDtls() => _dtlsTransport?.Close();
 
         public void Dispose()

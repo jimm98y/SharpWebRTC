@@ -26,23 +26,23 @@ using System.Net.Http;
 namespace SharpWHIP
 {
     /// <summary>
-    /// The client of a WHEP endpoint (draft-ietf-wish-whep), of the media it plays: tracks that receive - of
-    /// <see cref="SharpWebRTC.MediaDirection.RecvOnly"/> - added to the peer connection
-    /// <see cref="HttpSignalingClient.ConnectAsync"/> offers of. Its signalling is WHIP's (<see cref="HttpSignalingClient"/>).
+    /// A client for a WHEP endpoint (draft-ietf-wish-whep), for the media it plays: add receiving tracks
+    /// (<see cref="SharpWebRTC.MediaDirection.RecvOnly"/>) to the peer connection that
+    /// <see cref="HttpSignalingClient.ConnectAsync"/> offers from. Its signalling is the same as WHIP's (<see cref="HttpSignalingClient"/>).
     /// </summary>
     public sealed class WhepClient : HttpSignalingClient
     {
         /// <param name="endpoint">The WHEP endpoint's URL.</param>
-        /// <param name="httpClient">Of none, one of its own, disposed of it.</param>
+        /// <param name="httpClient">If null, the client creates its own and disposes of it.</param>
         public WhepClient(Uri endpoint, HttpClient httpClient = null) : base(endpoint, httpClient)
         {
         }
     }
 
     /// <summary>
-    /// A WHEP endpoint (draft-ietf-wish-whep) of any HTTP server: of an offer that receives - audio or video, "recvonly" or
-    /// "sendrecv" - a session of its <see cref="IHttpSignalingHandler"/>, which sends it the stream it plays. Its HTTP is
-    /// WHIP's (<see cref="HttpSignalingEndpoint"/>).
+    /// A WHEP endpoint (draft-ietf-wish-whep) for any HTTP server: for an offer that receives audio or video ("recvonly" or
+    /// "sendrecv"), its <see cref="IHttpSignalingHandler"/> creates a session that sends the stream being played. Its HTTP
+    /// handling is the same as WHIP's (<see cref="HttpSignalingEndpoint"/>).
     /// </summary>
     public sealed class WhepEndpoint : HttpSignalingEndpoint
     {

@@ -30,14 +30,14 @@ using System.Threading.Tasks;
 namespace SharpWebRTC.BrowserCheck
 {
     /// <summary>
-    /// A check of SharpWebRTC against a browser: a page of this machine's, that negotiates with a PeerConnection of the
-    /// other side over a WebSocket - the browser impolite, this side polite - and plays its scenarios: two videos of one
-    /// payload type, a track this side adds mid-call and sends the browser's video back on, a video the browser stops,
-    /// glare, and data channels of both sides. The page tells of each check; of them all passed, the exit code is 0.
+    /// A check of SharpWebRTC against a browser: a page served from this machine negotiates with a PeerConnection on this
+    /// side over a WebSocket (the browser impolite, this side polite) and runs its scenarios: two videos with one payload
+    /// type, a track this side adds mid-call and sends the browser's video back on, a video the browser stops, glare, and
+    /// data channels from both sides. The page reports each check; if all of them pass, the exit code is 0.
     /// </summary>
     /// <remarks>
-    /// <c>dotnet run -- edge|chrome|firefox</c> starts the browser headless, of a profile of its own that is deleted after;
-    /// <c>dotnet run -- none</c> prints the page's address, for a browser of one's own.
+    /// <c>dotnet run -- edge|chrome|firefox</c> starts the browser headless with its own profile, which is deleted
+    /// afterwards; <c>dotnet run -- none</c> prints the page's address so you can open it in a browser yourself.
     /// </remarks>
     internal static class Program
     {
@@ -122,7 +122,7 @@ namespace SharpWebRTC.BrowserCheck
                     break;
                 case "firefox":
                     start = new ProcessStartInfo(Path.Combine(programs, "Mozilla Firefox", "firefox.exe"));
-                    // a profile of its own: of autoplay allowed, of muted video alone anyway
+                    // its own profile, with autoplay allowed, although the page only plays muted video anyway
                     File.WriteAllText(Path.Combine(profile, "user.js"), "user_pref(\"media.autoplay.default\", 0);\nuser_pref(\"browser.shell.checkDefaultBrowser\", false);\n");
                     foreach (string arg in new[] { "-headless", "-no-remote", "-profile", profile, url })
                         start.ArgumentList.Add(arg);
@@ -134,14 +134,14 @@ namespace SharpWebRTC.BrowserCheck
             start.RedirectStandardOutput = true;
             start.RedirectStandardError = true;
             var process = Process.Start(start);
-            // of its output, none wanted: read, so that it does not block on a full pipe
+            // its output is not needed, but is read so that the browser does not block on a full pipe
             _ = process.StandardOutput.ReadToEndAsync();
             _ = process.StandardError.ReadToEndAsync();
             return process;
         }
 
-        // of the processes of the profile that are not of the tree killed - Firefox starts itself again of a new profile, its
-        // first process gone - those whose command line is of the profile, of its name of its own: of no browser else
+        // stops the profile's processes that were not in the killed tree (on a new profile Firefox restarts itself and its
+        // first process exits): those whose command line contains the profile's unique name, so no other browser is affected
         private static void StopProcessesOf(string profile)
         {
             string name = Path.GetFileName(profile);
@@ -171,7 +171,7 @@ namespace SharpWebRTC.BrowserCheck
                 }
                 catch (Exception)
                 {
-                    // of files the browser holds still, a moment more
+                    // the browser may still hold files open; wait a moment and retry
                     Thread.Sleep(500);
                 }
             }

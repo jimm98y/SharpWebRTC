@@ -41,7 +41,7 @@ using System.Threading.Tasks;
 
 namespace SharpWebRTC
 {
-    /// <summary>The state of a peer connection, as WebRTC's RTCPeerConnectionState names them.</summary>
+    /// <summary>The state of a peer connection, named as in WebRTC's RTCPeerConnectionState.</summary>
     public enum PeerConnectionState
     {
         New,
@@ -52,7 +52,7 @@ namespace SharpWebRTC
         Closed
     }
 
-    /// <summary>The direction of a media description (RFC 8866 6.7), from this connection's side.</summary>
+    /// <summary>The direction of a media description (RFC 8866 6.7), seen from this connection's side.</summary>
     public enum MediaDirection
     {
         SendRecv,
@@ -61,21 +61,21 @@ namespace SharpWebRTC
         Inactive
     }
 
-    /// <summary>Where a connection's offer and answer are, as WebRTC's RTCSignalingState names them (RFC 8829 3.2).</summary>
+    /// <summary>The progress of a connection's offer/answer exchange, named as in WebRTC's RTCSignalingState (RFC 8829 3.2).</summary>
     public enum SignalingState
     {
-        /// <summary>Of no offer under way: it may offer, or answer the peer's.</summary>
+        /// <summary>No offer is under way: the connection may make an offer, or answer the peer's.</summary>
         Stable,
 
-        /// <summary>Its offer is the peer's to answer: of <see cref="PeerConnection.SetAnswer"/>.</summary>
+        /// <summary>The connection's offer is waiting for the peer's answer, set with <see cref="PeerConnection.SetAnswer"/>.</summary>
         HaveLocalOffer,
 
-        /// <summary>The peer's first offer is being answered: of its candidates, gathered.</summary>
+        /// <summary>The peer's first offer is being answered while its candidates are gathered.</summary>
         HaveRemoteOffer,
 
         /// <summary>
-        /// Its offer answered provisionally (RFC 8829 4.1.10.1): of the answer, media and ICE as of a final one, the offer still
-        /// the peer's to answer, finally, of <see cref="PeerConnection.SetAnswer(string, bool)"/>.
+        /// The connection's offer was answered provisionally (RFC 8829 4.1.10.1): media and ICE run as for a final answer, but
+        /// the peer still has to answer the offer finally, set with <see cref="PeerConnection.SetAnswer(string, bool)"/>.
         /// </summary>
         HaveRemotePrAnswer,
 
@@ -83,9 +83,9 @@ namespace SharpWebRTC
     }
 
     /// <summary>
-    /// A media description of the session, of either direction: one added - <see cref="PeerConnection.AddTrack(string, MediaDirection, RtpFormat[])"/> -
-    /// that is offered, or that answers a media description of the peer's offer of its kind; or one the peer's offer made, that
-    /// receives. Of the formats negotiated, once answered.
+    /// A media description of the session, in either direction: either one added with <see cref="PeerConnection.AddTrack(string, MediaDirection, RtpFormat[])"/>,
+    /// which is offered or answers a media description of the same kind in the peer's offer; or one created from the peer's
+    /// offer, which receives. Once answered, it holds the negotiated formats.
     /// </summary>
     public sealed class MediaTrack
     {
@@ -105,30 +105,30 @@ namespace SharpWebRTC
         /// <summary>"audio" or "video".</summary>
         public string Kind { get; }
 
-        /// <summary>Its media description's: of one added, null until it is offered or answers one.</summary>
+        /// <summary>The MID of its media description; for an added track, null until it is offered or answers one.</summary>
         public string Mid { get; internal set; }
 
         /// <summary>
-        /// Its formats: of one added, those given until negotiated; then those negotiated, of the payload types of the offer -
-        /// of one that answered, the offerer's, which it is to send of.
+        /// Its formats: for an added track, the ones given until negotiation; after that, the negotiated ones, with the offer's
+        /// payload types - for a track that answered, the offerer's, which it must send with.
         /// </summary>
         public IReadOnlyList<RtpFormat> Formats { get; internal set; }
 
-        // its formats of RTX (RFC 4588): of each, the payload type it retransmits of ("a=fmtp:<pt> apt=<pt>"); as negotiated,
-        // or of one added, those it offers
+        // its RTX formats (RFC 4588), each with the payload type it retransmits ("a=fmtp:<pt> apt=<pt>"); the negotiated ones,
+        // or for an added track, the ones it offers
         internal (int PayloadType, int Apt, RtpFormat Format)[] Rtx { get; private set; } = Array.Empty<(int, int, RtpFormat)>();
 
         internal void SetRtx(IEnumerable<RtpFormat> formats)
             => Rtx = formats.Select(f => (f.PayloadType, PeerConnection.Apt(f), f)).Where(r => r.Item2 >= 0).ToArray();
 
         /// <summary>
-        /// Of simulcast received (RFC 8853), the RIDs of its layers, as the peer's offer names them - each of a source of its
-        /// own, told of by <see cref="RtpPacketEventArgs.Rid"/>; else none.
+        /// For received simulcast (RFC 8853), the RIDs of its layers as named in the peer's offer - each layer has its own
+        /// source, identified by <see cref="RtpPacketEventArgs.Rid"/>; otherwise empty.
         /// </summary>
         public IReadOnlyList<string> Rids => Layers.Select(l => l.Name).ToList();
 
-        // of simulcast received, of each layer, its RID - of its bytes, as the header extension has it - and its source, once
-        // bound; and of each source of retransmissions, the one it repairs
+        // for received simulcast: each layer's RID - as bytes, as the header extension carries it - and its source once
+        // bound; and for each retransmission source, the source it repairs
         internal (byte[] Rid, string Name)[] Layers { get; private set; } = Array.Empty<(byte[], string)>();
         private readonly Dictionary<uint, string> _layerOfSsrc = new Dictionary<uint, string>();
         private readonly Dictionary<string, uint> _ssrcOfLayer = new Dictionary<string, uint>();
@@ -139,7 +139,7 @@ namespace SharpWebRTC
             Layers = rids.Select(r => (System.Text.Encoding.ASCII.GetBytes(r), r)).ToArray();
         }
 
-        // the layer of the RID's bytes, of none, null
+        // the layer with the given RID bytes, or null if there is none
         private string LayerOf(ReadOnlySpan<byte> rid)
         {
             var layers = Layers;
@@ -151,7 +151,7 @@ namespace SharpWebRTC
             return null;
         }
 
-        // of a packet of a RID, its source the layer's; bound once
+        // binds the source of a packet carrying a RID to that layer; bound only once
         internal void BindLayer(ReadOnlySpan<byte> rid, uint ssrc)
         {
             lock (_layerOfSsrc)
@@ -166,7 +166,7 @@ namespace SharpWebRTC
             }
         }
 
-        // the layer of a source, of null of none
+        // the layer of a source, or null if there is none
         internal string RidOf(uint ssrc)
         {
             if (Layers.Length == 0)
@@ -175,7 +175,7 @@ namespace SharpWebRTC
                 return _layerOfSsrc.TryGetValue(ssrc, out string layer) ? layer : null;
         }
 
-        // of a source of retransmissions, the source it repairs: of its repaired RID, once, bound
+        // for a retransmission source, the source it repairs: bound once, from its repaired RID
         internal bool TryGetRepaired(uint rtxSsrc, ReadOnlySpan<byte> repairedRid, out uint media)
         {
             lock (_layerOfSsrc)
@@ -190,7 +190,7 @@ namespace SharpWebRTC
             }
         }
 
-        // its formats of FEC as negotiated, of what it receives: RED (RFC 2198) and ULPFEC (RFC 5109), their payload types
+        // its negotiated FEC formats for what it receives: RED (RFC 2198) and ULPFEC (RFC 5109), and their payload types
         internal RtpFormat[] Fec { get; private set; } = Array.Empty<RtpFormat>();
         internal int RedPayloadType { get; private set; } = -1;
         internal int UlpfecPayloadType { get; private set; } = -1;
@@ -204,7 +204,7 @@ namespace SharpWebRTC
 
         internal bool IsFec(int payloadType) => payloadType == RedPayloadType || payloadType == UlpfecPayloadType;
 
-        // of an RTX payload type, the one it retransmits of; -1 of none
+        // for an RTX payload type, the payload type it retransmits; -1 if none
         internal int AptOf(int payloadType)
         {
             var rtx = Rtx;
@@ -216,7 +216,7 @@ namespace SharpWebRTC
             return -1;
         }
 
-        // of a payload type, the RTX one of it; -1 of none
+        // for a payload type, its RTX payload type; -1 if none
         internal int RtxOf(int payloadType)
         {
             var rtx = Rtx;
@@ -229,9 +229,9 @@ namespace SharpWebRTC
         }
 
         /// <summary>
-        /// The direction this connection asks for it, in the descriptions it writes. Of a new one, it is negotiated of the next
-        /// offer or answer - <see cref="PeerConnection.NegotiationNeeded"/> - and <see cref="CurrentDirection"/> is as it was
-        /// until then.
+        /// The direction this connection requests for the track in the descriptions it writes. A new direction is negotiated in
+        /// the next offer or answer - <see cref="PeerConnection.NegotiationNeeded"/> - and <see cref="CurrentDirection"/> keeps
+        /// its old value until then.
         /// </summary>
         public MediaDirection Direction
         {
@@ -245,7 +245,7 @@ namespace SharpWebRTC
             }
         }
 
-        /// <summary>The direction last negotiated of it: null until its offer is answered; of one rejected or stopped, inactive.</summary>
+        /// <summary>The last negotiated direction: null until its offer is answered; inactive if it was rejected or stopped.</summary>
         public MediaDirection? CurrentDirection { get; internal set; }
 
         /// <summary>Whether it is negotiated to send: sendrecv or sendonly, and neither rejected nor stopped.</summary>
@@ -255,15 +255,15 @@ namespace SharpWebRTC
         public bool IsReceiving => !IsStopped && (CurrentDirection == MediaDirection.SendRecv || CurrentDirection == MediaDirection.RecvOnly);
 
         /// <summary>
-        /// Whether it is stopped, for good: of <see cref="Stop"/>, of an answer that rejected it, or of an offer of the peer's
-        /// of its media description of a port of 0. It neither sends nor receives; its media description is of a port of 0 in
-        /// the offers and answers after.
+        /// Whether it is permanently stopped: by <see cref="Stop"/>, by an answer that rejected it, or by a peer's offer that
+        /// set its media description's port to 0. It neither sends nor receives; its media description has port 0 in all later
+        /// offers and answers.
         /// </summary>
         public bool IsStopped { get => _stopped; internal set => _stopped = value; }
 
         /// <summary>
-        /// Stops it, for good: it sends nothing more - a BYE of its source, of one that sent - and receives nothing more; its
-        /// media description is of a port of 0 in the next offer or answer (<see cref="PeerConnection.NegotiationNeeded"/>).
+        /// Stops the track permanently: it sends nothing more - except a BYE for its source, if it was sending - and receives
+        /// nothing more; its media description has port 0 in the next offer or answer (<see cref="PeerConnection.NegotiationNeeded"/>).
         /// </summary>
         public void Stop()
         {
@@ -273,33 +273,33 @@ namespace SharpWebRTC
             Stopping?.Invoke(this);
         }
 
-        // of its connection: told of a new direction, and of its stopping
+        // set by its connection: notified of a new direction and of the track stopping
         internal Action<MediaTrack> DirectionChanged;
         internal Action<MediaTrack> Stopping;
 
-        /// <summary>The source of the packets it sends, of its own from the first, whether it sends yet or not.</summary>
+        /// <summary>The source (SSRC) of the packets it sends; assigned from the start, whether it is sending yet or not.</summary>
         public uint LocalSsrc => Sender?.Ssrc ?? 0;
 
-        /// <summary>Of one offered, whether the answer rejected it: of its port 0, of none of its formats, or of no direction left. It is stopped too.</summary>
+        /// <summary>For an offered track, whether the answer rejected it: with port 0, with none of its formats, or with no direction left. It is then stopped too.</summary>
         public bool IsRejected { get; internal set; }
 
         internal RtpSender Sender { get; }
 
-        // of simulcast sent (RFC 8853), its layers: the first of its own source, the rest each of one of theirs; of each, the
-        // extensions of its packets - its RID - and of its retransmissions - of the repaired RID - and whether the peer takes it
+        // for sent simulcast (RFC 8853), its layers: the first uses the track's own source, the others each have their own; for
+        // each, the extensions of its packets (its RID) and of its retransmissions (the repaired RID), and whether the peer accepts it
         internal SendLayer[] SendLayers { get; set; } = Array.Empty<SendLayer>();
 
-        // its sources that send: of each layer, else its own
+        // its sending sources: one per layer, otherwise its own
         internal int SenderCount => SendLayers.Length > 0 ? SendLayers.Length : (Sender != null ? 1 : 0);
 
         internal RtpSender SenderAt(int index) => SendLayers.Length > 0 ? SendLayers[index].Sender : Sender;
 
-        // whether a source of its own is the one given, of its packets or its retransmissions
+        // whether the given source is one of its own, for its packets or its retransmissions
         internal bool UsesSsrc(uint ssrc)
         {
             for (int i = 0; i < SenderCount; i++)
             {
-                // of a layer's source not made yet, none
+                // a layer's source may not be created yet
                 var sender = SenderAt(i);
                 if (sender != null && (sender.Ssrc == ssrc || sender.RtxSsrc == ssrc))
                     return true;
@@ -307,31 +307,31 @@ namespace SharpWebRTC
             return false;
         }
 
-        /// <summary>Of simulcast sent, the RIDs of its layers; of those the peer takes, <see cref="IsLayerSending"/>.</summary>
+        /// <summary>For sent simulcast, the RIDs of its layers; whether the peer accepted each is given by <see cref="IsLayerSending"/>.</summary>
         public IReadOnlyList<string> SendRids => SendLayers.Select(l => l.Rid).ToList();
 
-        /// <summary>Of simulcast sent, whether the peer's description took the layer of the RID.</summary>
+        /// <summary>For sent simulcast, whether the peer's description accepted the layer with the given RID.</summary>
         public bool IsLayerSending(string rid) => SendLayers.Any(l => l.Rid == rid && l.Active);
 
-        // when a key frame was last asked of it, of the Stopwatch's ticks
+        // when a key frame was last requested from it, in Stopwatch ticks
         internal long KeyFrameRequestedAt;
 
-        // of one added, the formats given, which an offer's are matched against; null of one the offer made
+        // for an added track, the formats given, which an offer's formats are matched against; null for one created from an offer
         internal IReadOnlyList<RtpFormat> LocalFormats { get; }
 
-        // the header extensions its packets carry, of its media description as negotiated; swapped whole of each negotiation
+        // the header extensions its packets carry, as negotiated for its media description; replaced whole on each negotiation
         internal volatile RtpExtensions Extensions = RtpExtensions.None;
 
-        // what "a=msid" names it of, of one that sends
+        // the ID that "a=msid" names it by, for a sending track
         internal string Id { get; } = Guid.NewGuid().ToString("N");
 
-        /// <summary>The sources whose packets came on it, as they came.</summary>
+        /// <summary>The sources whose packets arrived on it, in order of arrival.</summary>
         public IReadOnlyList<uint> Ssrcs { get { lock (_ssrcs) return _ssrcs.ToList(); } }
         internal readonly List<uint> _ssrcs = new List<uint>();
 
         public RtpFormat GetFormat(int payloadType)
         {
-            // of each packet, twice: of no closure
+            // called twice per packet, so no closure is allocated
             var formats = Formats;
             for (int i = 0; i < formats.Count; i++)
             {
@@ -344,7 +344,7 @@ namespace SharpWebRTC
         public override string ToString() => $"{Kind} {Mid}: {string.Join(", ", Formats)}";
     }
 
-    // of a track of simulcast sent, a layer of it
+    // a layer of a track that sends simulcast
     internal sealed class SendLayer
     {
         public string Rid;
@@ -355,11 +355,11 @@ namespace SharpWebRTC
     }
 
     /// <summary>
-    /// An encoded frame received whole, of <see cref="PeerConnection.FrameReceived"/>: of H.264, H.265 and H.266 Annex B, of
-    /// start codes of 4 bytes; of AV1 a temporal unit, its OBUs of their size fields, a temporal delimiter first; of VP9 a
-    /// frame, or a superframe; of VP8 a frame; of Opus, G.711 and G.722 a packet's payload - as SharpRTP's depacketizers make
-    /// them. It and its buffer are the connection's own again once the event returns, of the next frame: what is kept of
-    /// them is to be copied.
+    /// A complete encoded frame, raised by <see cref="PeerConnection.FrameReceived"/>: for H.264, H.265 and H.266, Annex B with
+    /// 4-byte start codes; for AV1 a temporal unit, its OBUs with size fields and a temporal delimiter first; for VP9 a frame
+    /// or a superframe; for VP8 a frame; for Opus, G.711 and G.722 a packet's payload - as SharpRTP's depacketizers produce
+    /// them. Once the event returns, the object and its buffer are reused by the connection for the next frame: copy anything
+    /// you want to keep.
     /// </summary>
     public sealed class EncodedFrameEventArgs : EventArgs
     {
@@ -392,16 +392,16 @@ namespace SharpWebRTC
         /// <summary>Its RTP timestamp.</summary>
         public uint Timestamp { get; private set; }
 
-        /// <summary>The source it came of.</summary>
+        /// <summary>The source it came from.</summary>
         public uint Ssrc { get; private set; }
 
-        /// <summary>Of simulcast received, the RID of the layer it is of (RFC 8853); else null.</summary>
+        /// <summary>For received simulcast, the RID of the layer it belongs to (RFC 8853); otherwise null.</summary>
         public string Rid { get; private set; }
     }
 
     /// <summary>
-    /// An RTP packet received, its SRTP undone: the whole packet, its header with it. It and its buffer are the connection's
-    /// own again once the event returns, of the next packet: what is kept of them is to be copied.
+    /// A received RTP packet with its SRTP protection removed: the whole packet, including its header. Once the event
+    /// returns, the object and its buffer are reused by the connection for the next packet: copy anything you want to keep.
     /// </summary>
     public sealed class RtpPacketEventArgs : EventArgs
     {
@@ -424,7 +424,7 @@ namespace SharpWebRTC
             SequenceNumber = BinaryPrimitives.ReadUInt16BigEndian(span.Slice(2));
             Timestamp = BinaryPrimitives.ReadUInt32BigEndian(span.Slice(4));
             Ssrc = BinaryPrimitives.ReadUInt32BigEndian(span.Slice(8));
-            // of its CSRCs and extensions, the payload after them; of padding, the payload before it (RFC 3550 5.1)
+            // the payload starts after the CSRCs and extensions and ends before any padding (RFC 3550 5.1)
             int offset = 12 + 4 * (span[0] & 0x0F);
             if ((span[0] & 0x10) != 0 && span.Length >= offset + 4)
                 offset += 4 + 4 * BinaryPrimitives.ReadUInt16BigEndian(span.Slice(offset + 2));
@@ -446,29 +446,29 @@ namespace SharpWebRTC
         public uint Timestamp { get; private set; }
         public uint Ssrc { get; private set; }
 
-        /// <summary>Of simulcast received, the RID of the layer it is of (RFC 8853); else null.</summary>
+        /// <summary>For received simulcast, the RID of the layer it belongs to (RFC 8853); otherwise null.</summary>
         public string Rid { get; internal set; }
 
-        /// <summary>Of audio of the audio level negotiated, its level (RFC 6464): of -dBov, of 0, the loudest, to 127; else null.</summary>
+        /// <summary>For audio with the audio level extension negotiated, its level (RFC 6464) in -dBov, from 0 (loudest) to 127; otherwise null.</summary>
         public int? AudioLevel { get; internal set; }
 
-        /// <summary>Of audio of the audio level negotiated, whether the sender found voice in it; else null.</summary>
+        /// <summary>For audio with the audio level extension negotiated, whether the sender detected voice in it; otherwise null.</summary>
         public bool? VoiceActivity { get; internal set; }
 
-        /// <summary>Of video of its orientation negotiated, the rotation it is to be shown of, of degrees clockwise; else null.</summary>
+        /// <summary>For video with video orientation negotiated, the rotation to display it with, in degrees clockwise; otherwise null.</summary>
         public int? VideoRotation { get; internal set; }
 
         /// <summary>Where its payload begins in the buffer: after its header, its CSRCs and its header extensions.</summary>
         public int PayloadOffset { get; private set; }
 
-        /// <summary>The bytes of its payload, its padding not of them.</summary>
+        /// <summary>The length of its payload in bytes, excluding padding.</summary>
         public int PayloadCount { get; private set; }
     }
 
     /// <summary>
-    /// A compound RTCP packet received, its SRTCP undone: its sender reports, and its report blocks - of a sender, what the
-    /// peer says of how its packets arrive. It, its buffer, its lists and their reports are the connection's own again once
-    /// the event returns, of the next packet: what is kept of them is to be copied.
+    /// A received compound RTCP packet with its SRTCP protection removed: its sender reports and its report blocks - for a
+    /// sender, what the peer reports about how its packets arrive. Once the event returns, the object, its buffer, its lists
+    /// and their reports are reused by the connection for the next packet: copy anything you want to keep.
     /// </summary>
     public sealed class RtcpPacketEventArgs : EventArgs
     {
@@ -492,24 +492,24 @@ namespace SharpWebRTC
         public int Count { get; private set; }
         public IReadOnlyList<SenderReport> SenderReports => _senderReports;
 
-        /// <summary>The report blocks of its receiver and sender reports, each of the source it reports - of a sender, its own.</summary>
+        /// <summary>The report blocks of its receiver and sender reports, each paired with the reporting source - for a sender report, the sender's own.</summary>
         public IReadOnlyList<(uint Reporter, ReportBlock Block)> ReportBlocks => _reportBlocks;
         public DateTime Arrival { get; private set; }
     }
 
     /// <summary>
-    /// A certificate of DTLS for any number of connections, as RTCCertificate is: generated once and given to each in
-    /// <see cref="PeerConnectionOptions.Certificate"/>, the cost of its key paid once rather than of each connection. Its
-    /// fingerprint is then of all of them alike, as a browser's are of one origin.
+    /// A DTLS certificate shared by any number of connections, like RTCCertificate: generated once and given to each in
+    /// <see cref="PeerConnectionOptions.Certificate"/>, so the cost of generating its key is paid once rather than per
+    /// connection. All those connections then have the same fingerprint, as a browser's connections from one origin do.
     /// </summary>
     public sealed class PeerConnectionCertificate
     {
         internal SharpDTLS.TransportCertificate Certificate { get; }
 
-        /// <summary>The SHA-256 fingerprint of it, as <see cref="PeerConnection.LocalFingerprint"/> has it.</summary>
+        /// <summary>Its SHA-256 fingerprint, in the same form as <see cref="PeerConnection.LocalFingerprint"/>.</summary>
         public string Fingerprint { get; }
 
-        /// <summary>When it is no longer valid: a connection set up after then is not.</summary>
+        /// <summary>When it expires: a connection set up after that time is not valid.</summary>
         public DateTime Expires { get; }
 
         private PeerConnectionCertificate(SharpDTLS.TransportCertificate certificate, DateTime expires)
@@ -519,7 +519,7 @@ namespace SharpWebRTC
             Expires = expires;
         }
 
-        /// <summary>A new one of ECDSA P-256, as each connection makes without one: valid for <paramref name="validity"/>, 30 days by default.</summary>
+        /// <summary>Generates a new ECDSA P-256 certificate, like the one each connection makes when given none: valid for <paramref name="validity"/>, 30 days by default.</summary>
         public static PeerConnectionCertificate Generate(TimeSpan? validity = null)
         {
             DateTime expires = DateTime.UtcNow + (validity ?? TimeSpan.FromDays(30));
@@ -530,34 +530,35 @@ namespace SharpWebRTC
     public sealed class PeerConnectionOptions
     {
         /// <summary>
-        /// The certificate of DTLS of the connection, of others too; of none, the default, the connection makes its own.
+        /// The connection's DTLS certificate, which other connections may share; if none is set (the default), the connection
+        /// makes its own.
         /// </summary>
         public PeerConnectionCertificate Certificate { get; set; }
 
-        /// <summary>The video codecs whose formats an answer takes, of the names of their rtpmap.</summary>
+        /// <summary>The video codecs whose formats an answer accepts, by their rtpmap names.</summary>
         public static readonly string[] DefaultVideoCodecs = { "H264", "H265", "AV1", "VP9", "VP8" };
 
-        /// <summary>The audio codecs whose formats an answer takes.</summary>
+        /// <summary>The audio codecs whose formats an answer accepts.</summary>
         public static readonly string[] DefaultAudioCodecs = { "opus", "PCMU", "PCMA", "G722" };
 
-        /// <summary>The ICE agent's options: its STUN servers, its addresses. Its role is the answerer's - see the remarks of PeerConnection.</summary>
+        /// <summary>The ICE agent's options: its STUN servers and its addresses. Its role follows the answerer's - see the remarks on PeerConnection.</summary>
         public IceAgentOptions Ice { get; set; } = new IceAgentOptions();
 
         /// <summary>
-        /// Of <see cref="PeerConnection.SendFrame(MediaTrack, ReadOnlySpan{byte}, uint, int)"/>, the packetizers of codecs, of
-        /// their encoding names of any case, each made of the format it sends: at first those of SharpRTP's
-        /// <see cref="RTPPayloadFormats.Packetizers"/> - H264, H265, H266, AV1, VP9 and VP8, opus, PCMU, PCMA and G722 a frame
-        /// a packet, and the others it has. One set adds a codec, or replaces the one of its name; one removed sends no frames
-        /// of it. Of those set before the connection sends.
+        /// The codec packetizers used by <see cref="PeerConnection.SendFrame(MediaTrack, ReadOnlySpan{byte}, uint, int)"/>, keyed
+        /// by encoding name (case-insensitive), each created for the format it sends: initially those of SharpRTP's
+        /// <see cref="RTPPayloadFormats.Packetizers"/> - H264, H265, H266, AV1, VP9 and VP8, opus, PCMU, PCMA and G722 with one
+        /// frame per packet, and the others it has. Setting one adds a codec or replaces the one with that name; removing one
+        /// means no frames are sent for that codec. Changes take effect only if made before the connection sends.
         /// </summary>
         public IDictionary<string, Func<RtpFormat, IRTPPacketizer>> Packetizers { get; } = FramePacketizers.CreatePacketizers();
 
         /// <summary>
-        /// Of <see cref="PeerConnection.FrameReceived"/>, the depacketizers of codecs, of their encoding names of any case, each
-        /// made of the format it receives, one a source: at first those of SharpRTP's <see cref="RTPPayloadFormats.Depacketizers"/>,
-        /// of the codecs of <see cref="Packetizers"/>. One set adds a codec, or replaces the one of its name; one removed raises
-        /// no frames of it. Of those set before the connection receives. A depacketizer that is an
-        /// <see cref="IRTPHeaderExtensionReader"/> is given each packet's header extension before its payload.
+        /// The codec depacketizers used by <see cref="PeerConnection.FrameReceived"/>, keyed by encoding name (case-insensitive),
+        /// each created for the format it receives, one per source: initially those of SharpRTP's <see cref="RTPPayloadFormats.Depacketizers"/>
+        /// for the codecs in <see cref="Packetizers"/>. Setting one adds a codec or replaces the one with that name; removing one
+        /// means no frames are raised for that codec. Changes take effect only if made before the connection receives. A
+        /// depacketizer that is an <see cref="IRTPHeaderExtensionReader"/> is given each packet's header extension before its payload.
         /// </summary>
         public IDictionary<string, Func<RtpFormat, IRTPDepacketizer>> Depacketizers { get; } = FramePacketizers.CreateDepacketizers();
 
@@ -570,134 +571,136 @@ namespace SharpWebRTC
         }
 
         /// <summary>
-        /// Whether the answer takes a format of the offer: of the kind - "audio", "video" - and the format. Of the default, a
-        /// format of <see cref="DefaultVideoCodecs"/> of video, of <see cref="DefaultAudioCodecs"/> of audio, or of any kind a
-        /// format of a codec of <see cref="Depacketizers"/> - as they are when the offer is answered: one added there is taken.
+        /// Whether the answer accepts a format from the offer, given the kind ("audio" or "video") and the format. By default it
+        /// accepts a format in <see cref="DefaultVideoCodecs"/> for video, in <see cref="DefaultAudioCodecs"/> for audio, or, for
+        /// any kind, a codec in <see cref="Depacketizers"/> as it is when the offer is answered: a codec added there is accepted.
         /// </summary>
         public Func<string, RtpFormat, bool> AcceptFormat { get; set; }
 
         /// <summary>
-        /// How often RTCP reports are sent: of the tracks that send, a sender report of each (RFC 3550 6.4.1); else a receiver
+        /// How often RTCP reports are sent: a sender report for each sending track (RFC 3550 6.4.1); otherwise a receiver
         /// report, which keeps the sender from timing the session out.
         /// </summary>
         public TimeSpan ReportInterval { get; set; } = TimeSpan.FromSeconds(1);
 
         /// <summary>
-        /// The packets of each track that sends kept as they went, to send again of the peer's NACK (RFC 4585 6.2.1); of 0,
-        /// none: a NACK is not answered.
+        /// How many sent packets each sending track keeps, to retransmit when the peer sends a NACK (RFC 4585 6.2.1); with 0,
+        /// none are kept and NACKs are not answered.
         /// </summary>
         public int RetransmissionHistory { get; set; } = 512;
 
         /// <summary>
-        /// The packets of each track sent again at most each second, of all the NACKs: of a peer that asks of more, the rest are
-        /// not sent, as a NACK of a few bytes is to cost no more than a lossy path does.
+        /// The most packets each track retransmits per second, across all NACKs: if a peer asks for more, the rest are not
+        /// sent, so that a NACK of a few bytes costs no more than a lossy path would.
         /// </summary>
         public int MaxRetransmissionsPerSecond { get; set; } = 200;
 
         /// <summary>
-        /// The estimate of what the path takes, of bits each second, before the peer's transport-wide feedback has told of it
+        /// The estimated path capacity, in bits per second, used before the peer's transport-wide feedback provides one
         /// (draft-ietf-rmcat-gcc-02): see <see cref="PeerConnection.EstimatedBitrate"/>.
         /// </summary>
         public long StartBitrate { get; set; } = 600_000;
 
-        /// <summary>The least the estimate falls to, of bits each second.</summary>
+        /// <summary>The lowest the estimate can fall to, in bits per second.</summary>
         public long MinBitrate { get; set; } = 30_000;
 
-        /// <summary>The most the estimate grows to, of bits each second.</summary>
+        /// <summary>The highest the estimate can grow to, in bits per second.</summary>
         public long MaxBitrate { get; set; } = 10_000_000;
 
         /// <summary>
-        /// Whether the packets of video are paced: sent at 2.5 times the estimate, rather than a frame at once, of a track of
-        /// the transport-wide sequence number negotiated. Of a pace too slow for what is sent, a queue of up to 2048 packets
-        /// builds, and what comes past it goes at once.
+        /// Whether video packets are paced: sent at 2.5 times the estimate rather than a whole frame at once, on tracks with
+        /// the transport-wide sequence number negotiated. If the pace is too slow for what is sent, a queue of up to 2048
+        /// packets builds up, and anything beyond it is sent immediately.
         /// </summary>
         public bool Pacing { get; set; } = true;
 
         /// <summary>
-        /// Of a source of a rate of its own - a camera's stream forwarded, of no encoder to follow the estimate - the packets of
-        /// video paced no slower than they come (of the pacing's 2.5 times), rather than held for an estimate below it, which of
-        /// such a source only delays them, up to 2 s. False by default: of an encoder that follows the estimate, a fall of it is
-        /// kept to at once rather than once the encoder follows.
+        /// For a source with its own fixed rate - a forwarded camera stream, with no encoder to follow the estimate - pace video
+        /// packets no slower than they arrive (at the pacing's 2.5 times), rather than holding them for an estimate below that
+        /// rate, which for such a source only delays them, by up to 2 s. False by default: with an encoder that follows the
+        /// estimate, a drop in the estimate is respected immediately rather than only once the encoder catches up.
         /// </summary>
         public bool PaceAtSourceRate { get; set; }
 
         /// <summary>
         /// Whether transport-wide congestion control is negotiated - its header extension and "transport-cc" feedback
-        /// (draft-holmer-rmcat-transport-wide-cc-extensions-01) - of what <see cref="PeerConnection.EstimatedBitrate"/> is
-        /// estimated of. True by default. Of false, neither offered nor answered: of a sender of nothing to adapt - one
-        /// stream forwarded - the peer's feedback of 20 packets a second, and the 4 bytes of each packet sent, for nothing.
-        /// The estimate is then of the peer's REMB alone, of abs-send-time, if it sends any.
+        /// (draft-holmer-rmcat-transport-wide-cc-extensions-01) - from which <see cref="PeerConnection.EstimatedBitrate"/> is
+        /// estimated. True by default. If false, it is neither offered nor answered: for a sender with nothing to adapt (a
+        /// single forwarded stream), the peer's 20 feedback packets a second and the 4 bytes added to each sent packet would be
+        /// wasted. The estimate then comes only from the peer's REMB, based on abs-send-time, if it sends any.
         /// </summary>
         public bool TransportFeedback { get; set; } = true;
 
         /// <summary>
-        /// Of more than zero, the packets of each source received are handed up in the order of their sequence numbers: one
-        /// after a gap held until the gap is filled - of the retransmission a NACK asks for - or for this long at most, when
-        /// the gap is given up on; one older than what was handed up, or one twice, dropped. Of zero, the default, each as it
-        /// comes.
+        /// If greater than zero, packets from each received source are delivered in sequence-number order: a packet after a
+        /// gap is held until the gap is filled - by the retransmission a NACK requests - or for at most this long, after which
+        /// the gap is given up; a packet older than one already delivered, or a duplicate, is dropped. If zero (the default),
+        /// each packet is delivered as it arrives.
         /// </summary>
         public TimeSpan ReorderDelay { get; set; } = TimeSpan.Zero;
 
-        /// <summary>What it does, a line at a time, of anything given: of its ICE agent too, of none given it.</summary>
+        /// <summary>If set, receives a line-by-line trace of what the connection does, including its ICE agent's if that has no trace of its own.</summary>
         public Action<string> Trace { get; set; }
     }
 
     /// <summary>
-    /// A WebRTC peer connection (RFC 8829, 8834, 8835) of either side: one that answers an offer to receive - of the media the
-    /// offer sends, those of formats it takes - or one that offers to send, as a server of media does - of the tracks added to
-    /// it. One ICE transport for all of them - BUNDLE (RFC 9143) and rtcp-mux (RFC 5761) - as WebRTC has it; its keys of
-    /// DTLS-SRTP (RFC 5764) of a handshake whose peer certificate is the one the peer's fingerprint is of (RFC 8122).
+    /// A WebRTC peer connection (RFC 8829, 8834, 8835) for either side: one that answers an offer in order to receive - the
+    /// offered media whose formats it accepts - or one that offers to send, as a media server does - the tracks added to it.
+    /// All of them share one ICE transport - BUNDLE (RFC 9143) and rtcp-mux (RFC 5761) - as in WebRTC; its keys come from
+    /// DTLS-SRTP (RFC 5764), from a handshake whose peer certificate must match the peer's fingerprint (RFC 8122).
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The first offer and answer fix the roles. Answering: the ICE agent is controlled, unless the offerer is ICE lite; lite
-    /// itself, of its options, the answer says so; its DTLS role the client's, "active", unless the offer says it is the active
-    /// one itself. Offering: the ICE agent controlling, unless lite; DTLS "actpass", its role the one the answer leaves it.
+    /// The first offer and answer fix the roles. When answering, the ICE agent is controlled, unless the offerer is ICE lite;
+    /// if the agent is itself lite (per its options), the answer says so; its DTLS role is the client's, "active", unless the
+    /// offer says the offerer is active itself. When offering, the ICE agent is controlling unless lite; DTLS is "actpass",
+    /// and the role is whichever one the answer leaves it.
     /// </para>
     /// <para>
-    /// After it, either side offers again - <see cref="CreateOfferAsync"/> and <see cref="SetAnswer"/> - or answers -
-    /// <see cref="CreateAnswerAsync"/> - one negotiation at a time (<see cref="SignalingState"/>): tracks added, stopped, or of
-    /// another direction (<see cref="NegotiationNeeded"/>, <see cref="TrackAdded"/>), each media description in its place, ICE
-    /// and the DTLS association as they were; of an offer of new ICE credentials, ICE restarts (RFC 8445 9).
+    /// After that, either side can offer again - <see cref="CreateOfferAsync"/> and <see cref="SetAnswer"/> - or answer -
+    /// <see cref="CreateAnswerAsync"/> - one negotiation at a time (<see cref="SignalingState"/>): tracks can be added, stopped,
+    /// or change direction (<see cref="NegotiationNeeded"/>, <see cref="TrackAdded"/>), with each media description kept in
+    /// its place and ICE and the DTLS association left as they were; an offer with new ICE credentials restarts ICE (RFC 8445 9).
     /// </para>
     /// <para>
-    /// RTP and RTCP are handed up as they come, their SRTP undone, each packet of its track; reports go once a second - a
-    /// sender report of each track that sent, else a receiver report - and a Picture Loss Indication of
-    /// <see cref="RequestKeyFrame"/>. <see cref="SendRtp(MediaTrack, ReadOnlySpan{byte}, uint, bool, int)"/> sends a payload
-    /// of a track, of an RTP header of its source, protected by SRTP; a NACK is answered of the packets kept, and a Picture Loss
-    /// Indication or a Full Intra Request is <see cref="KeyFrameRequested"/>.
+    /// RTP and RTCP are delivered as they arrive, with SRTP removed, each packet with its track; reports are sent once a
+    /// second - a sender report for each track that sent, otherwise a receiver report - and <see cref="RequestKeyFrame"/>
+    /// sends a Picture Loss Indication. <see cref="SendRtp(MediaTrack, ReadOnlySpan{byte}, uint, bool, int)"/> sends a payload
+    /// on a track, with an RTP header for its source, protected by SRTP; a NACK is answered from the kept packets, and a
+    /// Picture Loss Indication or a Full Intra Request raises <see cref="KeyFrameRequested"/>.
     /// </para>
-    /// The peer's end-of-candidates - of its description, or trickled - is the agent's, of either side.
+    /// The peer's end-of-candidates - from its description or trickled - is passed to the agent, on either side.
     /// </remarks>
     public sealed class PeerConnection : IDisposable
     {
         private readonly PeerConnectionOptions _options;
         private readonly object _sync = new object();
         private readonly SharpDTLS.TransportCertificate _certificate;
-        // of each RTP packet, its track: of the descriptions last negotiated, swapped whole of each new one
+        // maps each RTP packet to its track, per the last negotiated descriptions; replaced whole on each new negotiation
         private volatile RtpDemux _demux = RtpDemux.Empty;
         private readonly Dictionary<uint, ReceptionStatistics> _statistics = new Dictionary<uint, ReceptionStatistics>();
-        // of each source received, its counts for the stats; of _sync held
+        // the stats counters of each received source; guarded by _sync
         private readonly Dictionary<uint, InboundCounters> _inbound = new Dictionary<uint, InboundCounters>();
-        // of each source received of video of NACK negotiated, what it is missing; of _sync held
+        // for each received video source with NACK negotiated, the packets it is missing; guarded by _sync
         private readonly Dictionary<uint, NackGenerator> _nacks = new Dictionary<uint, NackGenerator>();
-        // of a reorder delay, of each source received, its packets in order: of _sync held; and all of them, for the timer
+        // with a reorder delay, a buffer per received source that puts its packets in order (guarded by _sync); and a list
+        // of all of them, for the timer
         private readonly Dictionary<uint, ReorderBuffer> _reorders = new Dictionary<uint, ReorderBuffer>();
         private volatile ReorderBuffer[] _reorderList = Array.Empty<ReorderBuffer>();
         private Timer _reorderTimer;
         private Action<MediaTrack, byte[], int, DateTime> _deliver;
-        // of each source received of ULPFEC negotiated, its media packets kept for what FEC recovers; of audio of RED, the
-        // last sequence number of each source, of what its redundancy recovers; of _sync held
+        // for each received source with ULPFEC negotiated, its media packets kept for FEC recovery; for audio with RED, the
+        // last sequence number of each source, to tell what its redundancy recovers; guarded by _sync
         private readonly Dictionary<uint, UlpfecReceiver> _fecs = new Dictionary<uint, UlpfecReceiver>();
         private readonly Dictionary<uint, ushort> _redLast = new Dictionary<uint, ushort>();
-        // of the tests and the browser check: the packets of RED received, those recovered of FEC and of RED's redundancy
+        // for the tests and the browser check: RED packets received, and packets recovered by FEC and by RED's redundancy
         internal int _redReceived;
         internal int _fecReceived;
         internal int _fecRecovered;
         internal int _redRecovered;
 
-        // of the browser check: of a report's delay, of a round trip the peer finds longer, its FEC, as of a path of 150 ms;
-        // of no NACKs, the losses the reports tell of, that its FEC is of
+        // for the browser check: delaying reports makes the peer measure a longer round trip and use FEC, as on a 150 ms path;
+        // with NACKs off, the reports show the losses that its FEC responds to
         internal TimeSpan ReportDelay { get; set; }
         internal bool Nacking { get; set; } = true;
         private readonly List<MediaTrack> _tracks = new List<MediaTrack>();
@@ -705,7 +708,7 @@ namespace SharpWebRTC
         private readonly List<string> _pendingCandidates = new List<string>();
         private const int MaxPendingCandidates = 100;
         private const int MaxCandidateLength = 1024;
-        // of an offer: what a conference of many tracks has, far from what makes answering it cost seconds and megabytes
+        // per offer: enough for a conference with many tracks, and far below the count that makes answering cost seconds and megabytes
         private const int MaxMediaDescriptions = 256;
         private readonly uint _ssrc;
         private readonly string _cname;
@@ -715,32 +718,32 @@ namespace SharpWebRTC
 
         private IceAgent _agent;
         private IceDatagramTransport _dtls;
-        // of the peer's first flight, come before the pair was selected here: up to two handshake datagrams, for the DTLS of it
+        // the peer's first DTLS flight, if it arrives before the pair is selected here: up to two handshake datagrams, kept for DTLS
         private List<byte[]> _earlyDtls;
         private IDtlsTransport _dtlsTransport;
-        // of the handshake done: what comes of DTLS read as it comes, on the thread it comes of (DrainDtls), not of a thread
-        // waiting on each connection
+        // once the handshake is done, incoming DTLS data is read as it arrives, on the thread it arrives on (DrainDtls), rather
+        // than by a thread waiting on each connection
         private volatile bool _dtlsUp;
         private byte[] _dtlsBuffer;
-        // of DrainDtls: the calls made of it, of one reading at a time and none missed
+        // counts calls to DrainDtls, so that only one reads at a time and none is missed
         private int _dtlsDrains;
         private ISrtpContext _srtp;
-        // the connection's own, taken while a packet is handled and given back after: not of each thread, as the agent's
-        // receiving loops go from one thread of the pool to another; a second loop at once makes its own
+        // owned by the connection, taken while a packet is handled and returned afterwards: not per thread, because the agent's
+        // receive loops move between thread-pool threads; a second loop running concurrently creates its own
         private RtpPacketEventArgs _rtpPacket;
 
-        // of SendFrame, the packetizer of each track, layer and payload type, of the codec it was made of; of FrameReceived,
-        // the frames of each source
+        // for SendFrame, the packetizer of each track, layer and payload type, with the codec it was created for; for
+        // FrameReceived, the frame state of each source
         private readonly ConcurrentDictionary<(MediaTrack Track, string Rid, int PayloadType), FrameWriter> _packetizers =
             new ConcurrentDictionary<(MediaTrack, string, int), FrameWriter>();
         private readonly ConcurrentDictionary<uint, FrameSource> _frameSources = new ConcurrentDictionary<uint, FrameSource>();
         private static readonly long KeyFrameRequestInterval = System.Diagnostics.Stopwatch.Frequency / 10;
 
-        /// <summary>The largest payload of a packet a packetizer is to make: <see cref="IRTPPayloadWriter.MaxPayload"/>.</summary>
+        /// <summary>The largest packet payload a packetizer may produce: <see cref="IRTPPayloadWriter.MaxPayload"/>.</summary>
         internal const int MaxFramePayload = 1100;
 
-        // of a track, a layer and a payload type, its packetizer, of the codec it was made of, and where its payloads go: of a
-        //  payload in parts - a payload format's header, then the frame's data - each copied straight into the packet
+        // the packetizer for a track, layer and payload type, with the codec it was created for, and the target of its payloads:
+        //  a payload may come in parts - a payload format header, then the frame's data - each copied straight into the packet
         private sealed class FrameWriter : IRTPPayloadPartsWriter
         {
             private readonly PeerConnection _connection;
@@ -766,8 +769,8 @@ namespace SharpWebRTC
                 _connection.SendParts(_track, _rid, header, data, timestamp, marker, _payloadType);
         }
 
-        // of a source, its depacketizer, of the payload type it was made of, and where its frames go: of the packet being
-        // depacketized, of its handler
+        // a source's depacketizer, with the payload type it was created for, and the target of its frames: raised with the
+        // packet being depacketized, to its handler
         private sealed class FrameSource : IRTPFrameSink
         {
             private readonly PeerConnection _connection;
@@ -806,27 +809,27 @@ namespace SharpWebRTC
         private bool _isDtlsClient;
         private string _remoteFingerprintAlgorithm;
         private string _remoteFingerprint;
-        // of the handshake begun: once, of the pair selected
+        // whether the handshake has begun: only once, when the pair is selected
         private bool _dtlsStarted;
         private Timer _reportTimer;
-        // of congestion control: the peer's packets' arrivals told of, the estimate of the peer's feedback, the pace of video
+        // for congestion control: arrivals of the peer's packets to report, the estimate from the peer's feedback, and the video pacer
         private readonly TransportFeedback _arrivals = new TransportFeedback();
         private readonly BandwidthEstimator _estimator;
         private Pacer _pacer;
-        // of the first RTP packet received: of a connection that only sends, nothing of 20 a second to tell of
+        // started by the first RTP packet received: a connection that only sends has nothing to report 20 times a second
         private Timer _feedbackTimer;
         private bool _feedbackStopped;
         private const int FeedbackIntervalMilliseconds = 50;
         private const double PacingFactor = 2.5;
         private volatile bool _closed;
         private int _unprotectFailures;
-        // the data channels' SCTP association over DTLS (RFC 8261), of the first channel created or offered
+        // the data channels' SCTP association over DTLS (RFC 8261), created with the first channel created or offered
         private SctpAssociation _sctp;
         private DataChannelTransport _channels;
-        // of a packet of SCTP in a DTLS record of a datagram of IceDatagramTransport.Mtu
+        // so that an SCTP packet in a DTLS record fits in a datagram of IceDatagramTransport.Mtu
         private const int SctpPacketSize = IceDatagramTransport.Mtu - 100;
         private const string DataChannelFormat = "webrtc-datachannel";
-        // this side's SCTP port, SctpAssociationOptions.LocalPort's, as browsers have it
+        // this side's SCTP port, matching SctpAssociationOptions.LocalPort, as browsers use
         private const string SctpPort = "5000";
 
         public PeerConnection(PeerConnectionOptions options = null)
@@ -844,30 +847,30 @@ namespace SharpWebRTC
             _cname = Convert.ToBase64String(random, 4, 12);
         }
 
-        /// <summary>The SHA-256 fingerprint of its certificate, as the answer has it: "AB:CD:...".</summary>
+        /// <summary>The SHA-256 fingerprint of its certificate, in the form the answer uses: "AB:CD:...".</summary>
         public string LocalFingerprint { get; }
 
         public PeerConnectionState State { get; private set; } = PeerConnectionState.New;
 
         /// <summary>
-        /// What the path to the peer takes, of bits each second, as the peer's transport-wide feedback tells of the packets
-        /// sent (draft-ietf-rmcat-gcc-02): of the delay it builds, and of the losses. What the encoders are to send of, all
-        /// tracks together; of no feedback, <see cref="PeerConnectionOptions.StartBitrate"/>.
+        /// The estimated capacity of the path to the peer, in bits per second, based on the peer's transport-wide feedback on
+        /// the packets sent (draft-ietf-rmcat-gcc-02): from the delay that builds up and from the losses. This is the rate the
+        /// encoders should target, for all tracks together; without feedback, <see cref="PeerConnectionOptions.StartBitrate"/>.
         /// </summary>
         public long EstimatedBitrate => _estimator.Estimate;
 
-        /// <summary>The round trip of the peer's last report of a source sent, null of none yet: as of <see cref="GetStats"/>, of no stats made.</summary>
+        /// <summary>The round trip from the peer's last report on a sent source, or null if none yet: the same as <see cref="GetStats"/> gives, without building stats.</summary>
         public TimeSpan? RoundTripTime { get { long ticks = Interlocked.Read(ref _roundTripTicks); return ticks > 0 ? TimeSpan.FromTicks(ticks) : (TimeSpan?)null; } }
 
         private long _roundTripTicks;
 
-        /// <summary>The packets of video the pacer holds: as of <see cref="GetStats"/>, of no stats made.</summary>
+        /// <summary>The video packets the pacer holds: the same as <see cref="GetStats"/> gives, without building stats.</summary>
         public int PacedPackets => _pacer?.Queued ?? 0;
 
         /// <summary>
-        /// The estimate changed, of 5% or more: of bits each second, raised on the thread of the feedback. Of a peer's REMB
-        /// (draft-alvestrand-rmcat-remb-03), the estimate is held below what it asks for - and of a peer of no transport-wide
-        /// feedback, is it.
+        /// The estimate changed by 5% or more: in bits per second, raised on the thread that handled the feedback. If the peer
+        /// sends REMB (draft-alvestrand-rmcat-remb-03), the estimate is kept below the rate it asks for - and for a peer without
+        /// transport-wide feedback, the estimate is that rate.
         /// </summary>
         public event EventHandler<long> BitrateEstimateChanged;
 
@@ -876,8 +879,8 @@ namespace SharpWebRTC
         public SessionDescription LocalDescription { get; private set; }
 
         /// <summary>
-        /// The tracks: those negotiated, in the order of their media descriptions - those stopped too - then those added and
-        /// not negotiated yet.
+        /// The tracks: the negotiated ones in the order of their media descriptions (stopped ones included), then those added
+        /// but not negotiated yet.
         /// </summary>
         public IReadOnlyList<MediaTrack> Tracks { get { lock (_sync) return _tracks.ToList(); } }
 
@@ -886,32 +889,33 @@ namespace SharpWebRTC
 
         public event EventHandler<PeerConnectionState> StateChanged;
 
-        /// <summary>A local candidate, as it is gathered: to be trickled to the peer, if the signalling does.</summary>
+        /// <summary>A local candidate, raised as it is gathered: to be trickled to the peer, if the signalling supports it.</summary>
         public event EventHandler<IceCandidate> LocalCandidate;
 
         public event EventHandler<RtpPacketEventArgs> RtpPacketReceived;
 
         /// <summary>
-        /// An encoded frame received whole, of the packets of a source, of the depacketizer of its codec of
-        /// <see cref="PeerConnectionOptions.Depacketizers"/>; of a codec of none, no frames. A frame of a packet lost is
-        /// dropped, and of a video track a key frame asked for (<see cref="RequestKeyFrame"/>), at most once a source in 100
-        /// ms. Of VP8, VP9 and AV1, the frames before the first key frame - of a source joined in the middle - are dropped
-        /// too, as lost; of H.264, H.265 and H.266, one that cannot be decoded for want of what came before it is the
-        /// receiver's to ask a key frame for.
+        /// A complete encoded frame, assembled from a source's packets by its codec's depacketizer in
+        /// <see cref="PeerConnectionOptions.Depacketizers"/>; a codec with no depacketizer raises no frames. A frame with a
+        /// lost packet is dropped, and on a video track a key frame is requested (<see cref="RequestKeyFrame"/>), at most once
+        /// per source every 100 ms. For VP8, VP9 and AV1, frames before the first key frame - when joining a source midway -
+        /// are dropped too, as lost; for H.264, H.265 and H.266, if a frame cannot be decoded because what came before it is
+        /// missing, it is up to the receiver to request a key frame.
         /// </summary>
         public event EventHandler<EncodedFrameEventArgs> FrameReceived;
 
         public event EventHandler<RtcpPacketEventArgs> RtcpPacketReceived;
 
-        /// <summary>A track that sends is asked for a key frame: of the peer's Picture Loss Indication (RFC 4585 6.3.1) or Full Intra Request (RFC 5104 4.3.1).</summary>
+        /// <summary>A sending track is asked for a key frame: by the peer's Picture Loss Indication (RFC 4585 6.3.1) or Full Intra Request (RFC 5104 4.3.1).</summary>
         public event EventHandler<MediaTrack> KeyFrameRequested;
 
         /// <summary>A data channel the peer opened.</summary>
         public event EventHandler<DataChannelEventArgs> DataChannelReceived;
 
         /// <summary>
-        /// A data channel (RFC 8831): offered of an "application" media description of its own, of the first one; it opens
-        /// once DTLS and SCTP are up. Of one created once negotiated, a negotiation is needed of none negotiated yet.
+        /// Creates a data channel (RFC 8831): the first one is offered in an "application" media description of its own; it
+        /// opens once DTLS and SCTP are up. If created after negotiation and no data channel has been negotiated yet, a
+        /// negotiation is needed.
         /// </summary>
         public DataChannel CreateDataChannel(string label, DataChannelOptions options = null)
         {
@@ -929,7 +933,7 @@ namespace SharpWebRTC
             return channel;
         }
 
-        // the data channels, made of the first; of _sync held
+        // the data channels, created on first use; called with _sync held
         private DataChannelTransport DataChannels()
         {
             if (_channels == null)
@@ -951,7 +955,7 @@ namespace SharpWebRTC
             return _channels;
         }
 
-        // of a data channel media description negotiated and DTLS up: SCTP connects, of both sides (RFC 8841 9.3)
+        // once a data channel media description is negotiated and DTLS is up, SCTP connects, from both sides (RFC 8841 9.3)
         private void ConnectSctp()
         {
             lock (_sync)
@@ -962,9 +966,9 @@ namespace SharpWebRTC
             _sctp.ConnectAsync().ContinueWith(t => Trace($"SCTP not connected: {t.Exception.InnerException?.Message}"), TaskContinuationOptions.OnlyOnFaulted);
         }
 
-        // of the peer's data channel media description: its SCTP port (RFC 8841 5.2, or of "a=sctpmap" of the drafts before
-        // it), 5000 of none given, set until SCTP connects; the largest message it takes (RFC 8841 6), 64 KiB of none given. Of
-        // _sync held
+        // from the peer's data channel media description: its SCTP port (RFC 8841 5.2, or "a=sctpmap" from the earlier
+        // drafts), 5000 if none is given, settable until SCTP connects; the largest message it accepts (RFC 8841 6), 64 KiB
+        // if none is given. Called with _sync held
         private void SetRemoteSctp(MediaDescription media)
         {
             var channels = DataChannels();
@@ -975,8 +979,8 @@ namespace SharpWebRTC
                 channels.MaxMessageSize = size;
         }
 
-        // of a data channel media description of the drafts before RFC 8841 - "m=application 9 DTLS/SCTP 5000" and
-        // "a=sctpmap:5000 webrtc-datachannel 1024" - its port, of its format; else null
+        // for a data channel media description in the style of the drafts before RFC 8841 - "m=application 9 DTLS/SCTP 5000"
+        // and "a=sctpmap:5000 webrtc-datachannel 1024" - its port, taken from its format; otherwise null
         private static string SctpMapPort(MediaDescription media)
         {
             foreach (string map in media.GetAttributes("sctpmap"))
@@ -992,8 +996,8 @@ namespace SharpWebRTC
 
         #region Offer and answer
 
-        // a media description of the session, as the last negotiation left it: of a track, or rejected - of the peer's media
-        // this side took none of, or of a track stopped - its place kept in every offer after (RFC 8829 5.2.2)
+        // a media description of the session, as the last negotiation left it: with a track, or rejected - peer media this
+        // side accepted none of, or a stopped track - its place kept in every later offer (RFC 8829 5.2.2)
         private sealed class MediaLine
         {
             public string Kind;
@@ -1001,23 +1005,23 @@ namespace SharpWebRTC
             public string Mid;
             public IReadOnlyList<string> FormatIds;
             public MediaTrack Track;
-            // of the data channels, negotiated or offered: of no track
+            // the data channels' description, negotiated or offered: it has no track
             public bool IsData;
         }
 
-        // the header extensions negotiated, of their IDs, kept in the offers after (RFC 8285 6); of _sync held
+        // the negotiated header extensions and their IDs, kept in later offers (RFC 8285 6); guarded by _sync
         private readonly Dictionary<string, int> _extensionIds = new Dictionary<string, int>();
 
-        // of a media description negotiated of a track - the peer's offer, or its answer - its extensions, of what the track's
-        // packets carry; of _sync held
+        // from a media description negotiated for a track - the peer's offer or its answer - sets the extensions the track's
+        // packets carry; called with _sync held
         private void Negotiated(MediaTrack track, MediaDescription media)
         {
             bool transportSequence = _options.TransportFeedback;
             foreach (var (id, uri) in RtpExtensions.Answered(media, transportSequence))
                 _extensionIds[uri] = id;
             track.Extensions = RtpExtensions.Of(media, track.Mid, transportSequence: transportSequence);
-            // of simulcast sent: the layers the peer's description takes (RFC 8853 5.3), of "a=simulcast:recv"; of none, the
-            // first alone, as one stream
+            // for sent simulcast: the layers the peer's description accepts (RFC 8853 5.3) in "a=simulcast:recv"; if none,
+            // only the first, as a single stream
             if (track.SendLayers.Length > 0)
             {
                 var taken = SimulcastOf(media, "recv");
@@ -1031,28 +1035,28 @@ namespace SharpWebRTC
             }
         }
 
-        // the media descriptions of the session, of the last negotiation; of the offer under way, those it offers
+        // the session's media descriptions from the last negotiation; and, for the offer under way, the ones it offers
         private List<MediaLine> _lines = new List<MediaLine>();
         private List<MediaLine> _offeredLines;
-        // one negotiation at a time: of a second begun while one is, an InvalidOperationException
+        // one negotiation at a time: starting a second while one is under way throws InvalidOperationException
         private int _negotiating;
-        // of a change of the tracks since the last offer, to be told of as NegotiationNeeded once stable
+        // set when the tracks changed since the last offer, to be raised as NegotiationNeeded once stable
         private bool _negotiationNeeded;
-        // of the offer under way: the local description before it, and whether a negotiation was needed then
+        // for the offer under way: the local description before it, and whether a negotiation was needed then
         private SessionDescription _stableLocalDescription;
         private bool _neededAtOffer;
 
-        /// <summary>Where its offer and answer are (RFC 8829 3.2): stable of none under way.</summary>
+        /// <summary>The progress of its offer/answer exchange (RFC 8829 3.2): stable when none is under way.</summary>
         public SignalingState SignalingState { get; private set; } = SignalingState.Stable;
 
         /// <summary>
-        /// A change of the tracks the peer is to be told of, of a new offer: a track added, its direction changed, or stopped.
-        /// Of once the first offer and answer are done, and when stable: of a change while an offer is under way, once it is
-        /// answered. Raised on a thread of the pool, after the call that made the change.
+        /// The tracks changed in a way the peer must learn about through a new offer: a track was added, changed direction, or was
+        /// stopped. Raised only after the first offer and answer are done, and only when stable: for a change made while an
+        /// offer is under way, once it is answered. Raised on a thread-pool thread, after the call that made the change.
         /// </summary>
         public event EventHandler NegotiationNeeded;
 
-        /// <summary>A track that receives now, and did not: of an offer or an answer of the peer's, before the call returns.</summary>
+        /// <summary>A track that now receives and did not before: raised for the peer's offer or answer, before the call returns.</summary>
         public event EventHandler<MediaTrack> TrackAdded;
 
         private void BeginNegotiation()
@@ -1066,19 +1070,19 @@ namespace SharpWebRTC
         private void EndNegotiation() => Volatile.Write(ref _negotiating, 0);
 
         /// <summary>
-        /// Answers an offer. Of each of its media descriptions, a track: the one negotiated of its mid; else the first track
-        /// added and not negotiated of its kind, of a format of the offer's and a direction left; else, of one the offer sends,
-        /// one made of it that receives, of the formats the options accept. What it takes none of, it rejects (RFC 8829 5.3.1:
-        /// a port of 0). The first gathers the candidates - in the answer itself, and told of as <see cref="LocalCandidate"/>
-        /// too - and begins ICE with the offer's candidates. A later one, of either side, may add media descriptions, stop
-        /// some - of a port of 0 - and change their directions and formats; of new ICE credentials, ICE restarts, and the
-        /// answer is of the agent's new ones.
+        /// Answers an offer. Each of its media descriptions gets a track: the one negotiated for its mid; otherwise the first
+        /// added, not yet negotiated track of its kind that has a format in the offer and a direction left; otherwise, if the
+        /// offer sends, a new receiving track with the formats the options accept. A media description it accepts nothing from is rejected
+        /// (RFC 8829 5.3.1: port 0). The first answer gathers the candidates - included in the answer itself, and also raised
+        /// as <see cref="LocalCandidate"/> - and starts ICE with the offer's candidates. A later offer, from either side, may
+        /// add media descriptions, stop some (with port 0) and change their directions and formats; with new ICE credentials,
+        /// ICE restarts and the answer carries the agent's new credentials.
         /// </summary>
-        /// <exception cref="InvalidOperationException">Of an offer of its own under way: glare, of which one side rolls back.</exception>
+        /// <exception cref="InvalidOperationException">When an offer of its own is under way: glare, which one side resolves by rolling back.</exception>
         /// <exception cref="NotSupportedException">
-        /// Of a first offer of none of the media accepted; of an offer of ICE lite to a lite answerer; or of a later offer that
-        /// reorders or drops the media descriptions negotiated, of another fingerprint, or that turns the DTLS roles, which
-        /// would be a new DTLS association. Of any of them, nothing of the connection changed.
+        /// When a first offer has none of the accepted media; when an ICE lite offer is made to a lite answerer; or when a
+        /// later offer reorders or drops negotiated media descriptions, has a different fingerprint, or swaps the DTLS roles,
+        /// which would need a new DTLS association. In any of these cases, nothing in the connection changes.
         /// </exception>
         public async Task<string> CreateAnswerAsync(string offer, CancellationToken cancellationToken = default)
         {
@@ -1104,13 +1108,13 @@ namespace SharpWebRTC
                 if (first)
                 {
                     SetRemoteFingerprint(fingerprint);
-                    // RFC 8842 5.3: "active" of the offer leaves the answerer passive, the DTLS server; else - "actpass",
-                    // "passive" - the answerer is the client
+                    // RFC 8842 5.3: an offer of "active" makes the answerer passive, the DTLS server; otherwise ("actpass",
+                    // "passive") the answerer is the client
                     _isDtlsClient = setup != "active";
                     if (_channels != null)
                         _channels.IsDtlsClient = _isDtlsClient;
 
-                    // RFC 8445 6.1.1: of a lite peer, the full agent controls; of two lite ones, neither would check
+                    // RFC 8445 6.1.1: with a lite peer, the full agent controls; with two lite agents, neither would check
                     if (remoteLite && _options.Ice.Lite)
                         throw new NotSupportedException("The offerer is ICE lite, and so is this answerer: neither would check a pair.");
                     _options.Ice.Role = IceRole.Controlled;
@@ -1138,7 +1142,7 @@ namespace SharpWebRTC
                 else
                 {
                     CheckFingerprint(fingerprint, "offer");
-                    // the DTLS association as it is: of "actpass", the roles kept; of the role this side has, a new one
+                    // keep the DTLS association: "actpass" keeps the roles; claiming the role this side has would need a new one
                     if ((setup == "active" && _isDtlsClient) || (setup == "passive" && !_isDtlsClient))
                         throw new NotSupportedException("The offer turns the DTLS roles: a new DTLS association is not done.");
                     if (remoteLite && _agent.IsLite)
@@ -1168,12 +1172,12 @@ namespace SharpWebRTC
             {
                 EndNegotiation();
             }
-            // of the negotiation done: a handler may offer, or answer, of its own
+            // raised after the negotiation is done, so a handler may make its own offer or answer
             Negotiated(added);
             return result;
         }
 
-        // the ICE credentials and the fingerprint of a description, of its first media description that is not rejected
+        // the ICE credentials and fingerprint of a description, from its first media description that is not rejected
         private static (string Ufrag, string Password, string Fingerprint) ReadTransport(SessionDescription remote, MediaDescription transport, string what, string parameter)
         {
             string ufrag = remote.GetAttribute(transport, "ice-ufrag");
@@ -1181,7 +1185,7 @@ namespace SharpWebRTC
             string fingerprint = remote.GetAttribute(transport, "fingerprint");
             if (ufrag == null || password == null || fingerprint == null)
                 throw new ArgumentException($"The {what} has no ICE credentials, or no fingerprint.", parameter);
-            // "<hash> <value>" (RFC 8122 5), checked before anything is changed of it
+            // "<hash> <value>" (RFC 8122 5), checked before anything is changed
             int space = fingerprint.IndexOf(' ');
             if (space <= 0 || fingerprint.Substring(space + 1).Trim().Length == 0)
                 throw new ArgumentException($"The {what}'s fingerprint is not of a hash and a value.", parameter);
@@ -1195,7 +1199,7 @@ namespace SharpWebRTC
             _remoteFingerprint = fingerprint.Substring(space + 1).Trim().ToUpperInvariant();
         }
 
-        // of a later description: the fingerprint of the DTLS association as it is
+        // for a later description: checks the fingerprint matches the current DTLS association
         private void CheckFingerprint(string fingerprint, string what)
         {
             int space = fingerprint.IndexOf(' ');
@@ -1203,8 +1207,9 @@ namespace SharpWebRTC
                 throw new NotSupportedException($"The {what} is of another fingerprint: a new DTLS association is not done.");
         }
 
-        // of a later offer: each media description negotiated of a track in its place, of its mid and kind; one rejected may
-        // be of another (RFC 8829 5.2.2: recycled); new ones after them; no mid twice. Of _sync held
+        // for a later offer: each media description negotiated for a track must stay in its place, with its mid and kind; a
+        // rejected one may be reused for another (RFC 8829 5.2.2: recycled); new ones come after them; no mid twice. Called
+        // with _sync held
         private void CheckLines(SessionDescription offer)
         {
             if (offer.Media.Count < _lines.Count)
@@ -1221,7 +1226,7 @@ namespace SharpWebRTC
                 throw new NotSupportedException("The offer is of a mid of two media descriptions.");
         }
 
-        // of the first description of the peer: its credentials and candidates, those trickled before it, and ICE begun
+        // on the peer's first description: sets its credentials and candidates, adds those trickled before it, and starts ICE
         private void Begin(SessionDescription remote, string ufrag, string password)
         {
             _agent.SetRemoteCredentials(ufrag, password);
@@ -1238,9 +1243,9 @@ namespace SharpWebRTC
             SetState(PeerConnectionState.Connecting);
         }
 
-        // of the answer to an offer: of each of its media descriptions, its track - made of it, or one added - of the formats
-        // and direction taken; of one negotiated it rejects now, its track stopped; the tracks in the order of the media
-        // descriptions, the rest after. The tracks that receive now and did not. Of _sync held
+        // applies the answer to an offer: each media description gets its track - a new one, or an added one - with the
+        // accepted formats and direction; a negotiated one that is now rejected has its track stopped; tracks are ordered
+        // like the media descriptions, the rest after. Returns the tracks that now receive and did not. Called with _sync held
         private List<MediaTrack> Commit(SessionDescription offer, List<Answered> answered, bool first)
         {
             var receiving = new HashSet<MediaTrack>(_tracks.Where(t => t.IsReceiving));
@@ -1276,7 +1281,7 @@ namespace SharpWebRTC
                 }
                 else if (previous?.Track != null && previous.Mid == media.Mid)
                 {
-                    // of a port of 0, or of none of its formats now: stopped, of the peer
+                    // port 0, or none of its formats left: stopped by the peer
                     track = previous.Track;
                     if (!track.IsStopped)
                     {
@@ -1298,8 +1303,8 @@ namespace SharpWebRTC
             return _tracks.Where(t => t.IsReceiving && !receiving.Contains(t)).ToList();
         }
 
-        // of a negotiation done: the tracks that receive now told of; of a change since the offer, or of tracks added that no
-        // media description took, a negotiation needed
+        // after a negotiation: raises TrackAdded for the tracks that now receive; if something changed since the offer, or
+        // added tracks were not taken by any media description, a negotiation is needed
         private void Negotiated(List<MediaTrack> added)
         {
             foreach (var track in added)
@@ -1315,7 +1320,7 @@ namespace SharpWebRTC
                 RaiseNegotiationNeededLater();
         }
 
-        // of a track of this connection's: its direction changed, or stopped, told of
+        // for a track of this connection: subscribes to its direction changes and its stopping
         private void Own(MediaTrack track)
         {
             track.DirectionChanged = t => NeedNegotiation();
@@ -1324,7 +1329,7 @@ namespace SharpWebRTC
 
         private void OnStopping(MediaTrack track)
         {
-            // its BYE (RFC 3550 6.6), of a source that sent
+            // a BYE (RFC 3550 6.6) for each source that has sent
             for (int i = 0; i < track.SenderCount; i++)
             {
                 var sender = track.SenderAt(i);
@@ -1338,7 +1343,7 @@ namespace SharpWebRTC
         {
             lock (_sync)
             {
-                // before the first offer or answer, it is of that one
+                // before the first offer or answer, the change is simply part of it
                 if (_closed || LocalDescription == null)
                     return;
                 _negotiationNeeded = true;
@@ -1371,8 +1376,8 @@ namespace SharpWebRTC
             _agent.SelectedPairChanged += (s, pair) => StartDtls();
         }
 
-        // of a media description of the offer, what the answer takes of it: its track - null of one to be made of it - its
-        // formats, of the offer's payload types, and the direction left of the offer's and the track's
+        // what the answer accepts of a media description in the offer: its track (null if one is to be created for it), its
+        // formats with the offer's payload types, and the direction left from the offer's and the track's
         private sealed class Answered
         {
             public MediaDescription Media;
@@ -1382,14 +1387,15 @@ namespace SharpWebRTC
             public List<RtpFormat> Fec;
             public List<string> Rids;
             public MediaDirection Direction;
-            // of the data channels: of no track
+            // the data channels' description: it has no track
             public bool IsData;
         }
 
         /// <summary>
-        /// Of each media description of the offer, what the answer takes of it, of null rejected: the track negotiated of its
-        /// mid; else the first track added and not negotiated, of its kind, of a format of it and of a direction left; else, of
-        /// one the offer sends, a track to be made of it, of the formats the options accept. Of a mid of a track stopped, none.
+        /// For each media description in the offer, the part of it the answer accepts, or null if rejected: the track negotiated
+        /// for its mid; otherwise the first added, not yet negotiated track of its kind that has one of its formats and a
+        /// direction left; otherwise, if the offer sends, a track to be created with the formats the options accept. None for
+        /// the mid of a stopped track.
         /// </summary>
         private List<Answered> Match(SessionDescription offer, IReadOnlyList<MediaTrack> tracks)
         {
@@ -1397,7 +1403,7 @@ namespace SharpWebRTC
             var used = new HashSet<MediaTrack>();
             foreach (var media in offer.Media)
             {
-                // of the first data channel media description (RFC 8841 5.1)
+                // only the first data channel media description (RFC 8841 5.1)
                 if (!IsRejected(media) && media.Kind == "application" && media.Protocol != null && media.Protocol.Contains("SCTP")
                     && (media.FormatIds.Contains(DataChannelFormat) || SctpMapPort(media) != null) && !answered.Any(a => a != null && a.IsData))
                 {
@@ -1410,7 +1416,7 @@ namespace SharpWebRTC
                     answered.Add(null);
                     continue;
                 }
-                // of this side, what the offer leaves it: of an offer that sends, to receive
+                // the direction the offer leaves this side: if the offer sends, this side receives
                 var offered = Reverse(ParseDirection(media.GetDirection(offer)));
                 var formats = media.GetFormats();
 
@@ -1444,8 +1450,8 @@ namespace SharpWebRTC
             return answered;
         }
 
-        // of a media description of the peer's of simulcast it sends (RFC 8853 5.2): its RIDs of "a=simulcast:send", each of
-        // an "a=rid:<rid> send", the first of each alternative, those paused too; else none
+        // for a peer media description that sends simulcast (RFC 8853 5.2): its RIDs from "a=simulcast:send", each declared
+        // by an "a=rid:<rid> send", the first of each set of alternatives, paused ones included; otherwise none
         private static List<string> SimulcastOf(MediaDescription media, string direction = "send")
         {
             string simulcast = media.GetAttribute("simulcast");
@@ -1466,8 +1472,8 @@ namespace SharpWebRTC
             return rids;
         }
 
-        // of a track and a media description of the offer: the offer's formats of the track's - of one the offer made, those
-        // the options accept - and the direction left; of no format, null
+        // for a track and a media description in the offer: the offer's formats that match the track's (for a track created
+        // from the offer, those the options accept) and the direction left; null if no format matches
         private Answered Take(MediaTrack track, MediaDescription media, List<RtpFormat> offered, MediaDirection direction)
         {
             var formats = track.LocalFormats == null
@@ -1476,16 +1482,16 @@ namespace SharpWebRTC
             if (formats.Count == 0)
                 return null;
             var answered = Intersect(track.Direction, direction);
-            // of FEC, of what it receives
+            // FEC only for what it receives
             var fec = Receives(answered) ? FecOf(media.Kind, offered, formats) : new List<RtpFormat>();
             return new Answered { Media = media, Track = track, Formats = formats, Fec = fec, Rtx = RtxOf(offered, formats.Concat(fec)), Rids = Receives(answered) ? SimulcastOf(media) : new List<string>(), Direction = answered };
         }
 
-        // of the name, the clock rate and the channels; of H.264, of the packetization mode too (RFC 6184 8.1), which is
-        // another payload format
-        // Of H264, the offer's formats of the profile of a local one first, in the local ones' order (a stable sort): the track
-        //  sends of the first format answered, and of a browser's Constrained Baseline first in its offer, a camera's High
-        //  profile was sent as Constrained Baseline. Of another codec, the offer's order.
+        // same name, clock rate and channels; for H.264, also the same packetization mode (RFC 6184 8.1), since a different
+        // one is another payload format
+        // For H264, the offer's formats whose profile matches a local format come first, in the local formats' order (a
+        //  stable sort): the track sends with the first answered format, and when a browser listed Constrained Baseline first
+        //  in its offer, a camera's High profile was sent as Constrained Baseline. For other codecs, the offer's order.
         private static int Preference(IReadOnlyList<RtpFormat> local, RtpFormat offered)
         {
             if (!IsNamed(offered, "H264"))
@@ -1499,7 +1505,7 @@ namespace SharpWebRTC
             return local.Count;
         }
 
-        // the profile_idc of "profile-level-id"; of none, Baseline's (RFC 6184 8.1: of none, 420010)
+        // the profile_idc from "profile-level-id"; if absent, Baseline's (RFC 6184 8.1: the default is 420010)
         private static string H264Profile(RtpFormat format)
             => format.GetParameters().TryGetValue("profile-level-id", out string id) && id != null && id.Length >= 2 ? id.Substring(0, 2).ToLowerInvariant() : "42";
 
@@ -1512,19 +1518,19 @@ namespace SharpWebRTC
             return PacketizationMode(local) == PacketizationMode(offered);
         }
 
-        // of an RTX format, the payload type it retransmits of (RFC 4588 8.6); -1 of another format
+        // for an RTX format, the payload type it retransmits (RFC 4588 8.6); -1 for any other format
         internal static int Apt(RtpFormat format)
             => string.Equals(format.Name, "rtx", StringComparison.OrdinalIgnoreCase) && format.GetParameters().TryGetValue("apt", out string apt)
                 && int.TryParse(apt, NumberStyles.None, CultureInfo.InvariantCulture, out int value) ? value : -1;
 
-        // of an offer's formats, those of RTX of the formats taken
+        // the offer's RTX formats for the accepted formats
         private static List<RtpFormat> RtxOf(IEnumerable<RtpFormat> offered, IEnumerable<RtpFormat> taken)
             => offered.Where(f => Apt(f) >= 0 && taken.Any(t => t.PayloadType == Apt(f))).ToList();
 
         private static bool IsNamed(RtpFormat format, string name) => string.Equals(format.Name, name, StringComparison.OrdinalIgnoreCase);
 
-        // of an offer's formats, those of FEC this side receives of: of video, RED and ULPFEC both; of audio, RED of
-        // redundancy of the formats taken alone ("a=fmtp:<pt> 111/111", RFC 2198 5)
+        // the offer's FEC formats this side receives: for video, RED and ULPFEC together; for audio, RED whose redundancy
+        // uses only the accepted formats ("a=fmtp:<pt> 111/111", RFC 2198 5)
         private static List<RtpFormat> FecOf(string kind, IEnumerable<RtpFormat> offered, List<RtpFormat> taken)
         {
             var red = offered.FirstOrDefault(f => IsNamed(f, "red"));
@@ -1544,11 +1550,11 @@ namespace SharpWebRTC
 
         private static string PacketizationMode(RtpFormat format) => format.GetParameters().TryGetValue("packetization-mode", out string mode) ? mode : "0";
 
-        // the tracks the answer receives, each of its media description of the offer
+        // the tracks the answer receives, each with its media description from the offer
         private static IEnumerable<(MediaTrack, MediaDescription)> Received(IEnumerable<Answered> answered)
             => answered.Where(a => a != null && !a.IsData && Receives(a.Direction)).Select(a => (a.Track, a.Media)).ToList();
 
-        // the candidates of an offer, and its end-of-candidates (RFC 8840 4.4), of the session or of a media description
+        // adds a description's candidates and its end-of-candidates (RFC 8840 4.4), at session or media level
         private void AddRemoteCandidates(SessionDescription remote)
         {
             bool complete = false;
@@ -1564,22 +1570,22 @@ namespace SharpWebRTC
         }
 
         /// <summary>
-        /// A candidate the peer trickled (RFC 8838): "candidate:..." of its "a=candidate" line; of "end-of-candidates", or of an
-        /// empty one - a browser's last - the peer has no more. One that comes before the peer's description - its offer
-        /// answered, or its answer set - is kept until it is, as a peer trickles as soon as it gathers.
+        /// Adds a candidate the peer trickled (RFC 8838): "candidate:..." from its "a=candidate" line; "end-of-candidates", or
+        /// an empty one - a browser's last - means the peer has no more. One that arrives before the peer's description (its
+        /// offer answered, or its answer set) is kept until then, since a peer trickles as soon as it gathers.
         /// </summary>
         public bool AddRemoteCandidate(string candidate)
         {
             if (string.IsNullOrWhiteSpace(candidate))
                 candidate = "end-of-candidates";
-            // a candidate line is of a hundred characters or so: one far longer is none
+            // a candidate line is about a hundred characters: one far longer is not a candidate
             if (candidate.Length > MaxCandidateLength)
                 return false;
             lock (_sync)
             {
                 if (_agent == null || RemoteDescription == null)
                 {
-                    // kept until the description comes, of a number: a peer that trickles without end holds no more
+                    // kept until the description arrives, up to a limit: past it, nothing more is kept from a peer that trickles endlessly
                     if (_pendingCandidates.Count >= MaxPendingCandidates)
                         return false;
                     _pendingCandidates.Add(candidate);
@@ -1589,25 +1595,26 @@ namespace SharpWebRTC
             return _agent.AddRemoteCandidate(candidate);
         }
 
-        /// <summary>A track to send, send-only: see <see cref="AddTrack(string, MediaDirection, RtpFormat[])"/>.</summary>
+        /// <summary>Adds a send-only track: see <see cref="AddTrack(string, MediaDirection, RtpFormat[])"/>.</summary>
         public MediaTrack AddTrack(string kind, params RtpFormat[] formats) => AddTrack(kind, MediaDirection.SendOnly, formats);
 
         /// <summary>
-        /// A track: of the kind - "audio", "video" - the direction asked for, and its formats, in the order of preference. Of a
-        /// payload type another track has, of the same codec alone (RFC 9143 7.5). Offered, of a media description of its own;
-        /// or answering, of the first media description of an offer of its kind and of a format of its - of the name, clock
-        /// rate and channels, and of H.264 its packetization mode - that no other track took, and of a direction left of the
-        /// offer's and its own. Of video, of no feedback given, "nack", "nack pli" and "ccm fir" are offered of each format.
-        /// Once the first offer and answer are done, a negotiation is needed of it: <see cref="NegotiationNeeded"/>.
+        /// Adds a track with the given kind ("audio" or "video"), requested direction, and formats in order of preference. A
+        /// payload type shared with another track must be the same codec (RFC 9143 7.5). When offering, it gets a media
+        /// description of its own; when answering, it takes the first media description in an offer that is of its kind, has
+        /// one of its formats (same name, clock rate and channels, and for H.264 the same packetization mode), was not taken by
+        /// another track, and leaves a direction from the offer's and its own. For video with no feedback given, "nack",
+        /// "nack pli" and "ccm fir" are offered for each format. Once the first offer and answer are done, adding a track
+        /// needs a negotiation: <see cref="NegotiationNeeded"/>.
         /// </summary>
         public MediaTrack AddTrack(string kind, MediaDirection direction, params RtpFormat[] formats) => AddTrack(kind, direction, null, formats);
 
         /// <summary>
-        /// A track of video of simulcast (RFC 8853): of the RIDs of its layers, of 1 to 16 letters and digits each, in the
-        /// order of the offer - "a=rid:&lt;rid&gt; send", "a=simulcast:send" - each layer of a source of its own, its packets of
-        /// its RID, sent of <see cref="SendRtp(MediaTrack, string, ReadOnlySpan{byte}, uint, bool, int)"/>. Of a peer that
-        /// takes no simulcast, as a browser that receives does not, the first layer alone is sent, as one stream. Else as
-        /// <see cref="AddTrack(string, MediaDirection, RtpFormat[])"/>.
+        /// Adds a simulcast video track (RFC 8853) with the given layer RIDs, each 1 to 16 letters and digits, in the order
+        /// they are offered ("a=rid:&lt;rid&gt; send", "a=simulcast:send"); each layer has its own source, its packets carry its
+        /// RID, and it is sent with <see cref="SendRtp(MediaTrack, string, ReadOnlySpan{byte}, uint, bool, int)"/>. If the peer
+        /// accepts no simulcast, as a receiving browser does not, only the first layer is sent, as a single stream. Otherwise
+        /// the same as <see cref="AddTrack(string, MediaDirection, RtpFormat[])"/>.
         /// </summary>
         public MediaTrack AddTrack(string kind, MediaDirection direction, string[] rids, params RtpFormat[] formats)
         {
@@ -1633,7 +1640,7 @@ namespace SharpWebRTC
                         || others.Any(o => o.PayloadType == format.PayloadType && !IsSameCodec(o, format)))
                         throw new ArgumentException($"The payload type {format.PayloadType} is not one of its own.", nameof(formats));
                 }
-                // an RTX payload type this side chose makes way for a format given, while its track is not yet offered
+                // an RTX payload type this side chose gives way to a given format, as long as its track is not yet offered
                 foreach (var other in _tracks.Where(t => t.Rtx.Any(r => own.Contains(r.PayloadType))))
                 {
                     if (other.Mid != null)
@@ -1645,7 +1652,7 @@ namespace SharpWebRTC
 
                 var given = formats.ToList();
                 track = new MediaTrack(kind, null, given, direction, NewSender(), given);
-                // of video, an RTX format of each, offered (RFC 4588), of payload types no track has
+                // for video, an RTX format is offered for each format (RFC 4588), with payload types no track uses
                 if (kind == "video")
                 {
                     var used = new HashSet<int>(others.Select(o => o.PayloadType).Concat(_tracks.SelectMany(t => t.Rtx.Select(r => r.PayloadType))).Concat(own));
@@ -1660,7 +1667,7 @@ namespace SharpWebRTC
                     }
                     track.SetRtx(rtx);
                 }
-                // of simulcast, a source of each layer, the first the track's
+                // for simulcast, a source per layer, the first being the track's own
                 if (rids != null)
                     track.SendLayers = rids.Select((rid, i) => new SendLayer { Rid = rid, Sender = i == 0 ? track.Sender : null, Active = i == 0 }).ToArray();
                 Own(track);
@@ -1672,7 +1679,7 @@ namespace SharpWebRTC
             return track;
         }
 
-        // a source of its own, of a random first sequence number (RFC 3550 5.1); of _sync held
+        // a new source of its own, with a random first sequence number (RFC 3550 5.1); called with _sync held
         private RtpSender NewSender()
         {
             byte[] random = new byte[6];
@@ -1698,13 +1705,13 @@ namespace SharpWebRTC
         }
 
         /// <summary>
-        /// An offer of the tracks: of the media descriptions negotiated, each in its place - of a track stopped, or rejected, of
-        /// a port of 0 - and of each track added since, a new one after them; its DTLS "actpass". The first gathers the
-        /// candidates - in the offer itself, and told of as <see cref="LocalCandidate"/> too - its ICE agent controlling unless
-        /// lite; a later one, of either side, is of the candidates gathered and the credentials as they are. The answer is of
-        /// <see cref="SetAnswer"/>.
+        /// Creates an offer for the tracks: the negotiated media descriptions, each in its place - with port 0 for a stopped or
+        /// rejected track - followed by a new one for each track added since; its DTLS setup is "actpass". The first offer
+        /// gathers the candidates - included in the offer itself, and also raised as <see cref="LocalCandidate"/> - with its ICE
+        /// agent controlling unless lite; a later one, from either side, uses the candidates already gathered and the current
+        /// credentials. Set the answer with <see cref="SetAnswer"/>.
         /// </summary>
-        /// <exception cref="InvalidOperationException">Of a first offer of no tracks nor data channels, or of an offer or an answer under way.</exception>
+        /// <exception cref="InvalidOperationException">When a first offer has no tracks or data channels, or when an offer or answer is under way.</exception>
         public async Task<string> CreateOfferAsync(CancellationToken cancellationToken = default)
         {
             BeginNegotiation();
@@ -1727,7 +1734,7 @@ namespace SharpWebRTC
                         CreateAgent();
                     }
                     _offeredLines = lines;
-                    // what a rollback goes back to
+                    // the state a rollback returns to
                     _stableLocalDescription = LocalDescription;
                     _neededAtOffer = _negotiationNeeded;
                     _negotiationNeeded = false;
@@ -1761,18 +1768,19 @@ namespace SharpWebRTC
         }
 
         /// <summary>
-        /// Rolls its offer back, unanswered (RFC 8829 4.1.10.2): stable again, of the descriptions and tracks as they were before
-        /// it - the tracks it was the first offer of, of no media description again; the changes it was of to be offered again,
-        /// <see cref="NegotiationNeeded"/>. Of glare - an offer of the peer's that came while its own is under way - the polite
-        /// side rolls back and answers the peer's (<see cref="CreateAnswerAsync"/>); the other side ignores the peer's. Of a
-        /// first offer rolled back, its ICE agent is closed: the next offer or answer is of a new one, of its role.
+        /// Rolls back its unanswered offer (RFC 8829 4.1.10.2): the connection is stable again, with the descriptions and tracks
+        /// as they were before it - tracks first offered in it have no media description again; the changes it carried are to
+        /// be offered again (<see cref="NegotiationNeeded"/>). On glare - a peer offer that arrives while this side's own is
+        /// under way - the polite side rolls back and answers the peer's (<see cref="CreateAnswerAsync"/>); the other side
+        /// ignores the peer's offer. If a first offer is rolled back, its ICE agent is closed: the next offer or answer creates
+        /// a new one, with the matching role.
         /// </summary>
         /// <remarks>
-        /// The pattern is of a signaling channel that keeps the order of what each side sends, as a WebSocket does: the polite
-        /// side's answer is to come before the offer it makes after it, of what it rolled back - else the other side, its own
-        /// offer unanswered yet, ignores that offer too, and neither offers again.
+        /// The pattern assumes a signaling channel that preserves the order of what each side sends, as a WebSocket does: the
+        /// polite side's answer must arrive before the offer it makes afterwards for what it rolled back - otherwise the other
+        /// side, whose own offer is still unanswered, ignores that offer too, and neither side offers again.
         /// </remarks>
-        /// <exception cref="InvalidOperationException">Of no offer of its own under way, or of an answer being made.</exception>
+        /// <exception cref="InvalidOperationException">When no offer of its own is under way, or when an answer is being made.</exception>
         public void Rollback()
         {
             BeginNegotiation();
@@ -1791,8 +1799,8 @@ namespace SharpWebRTC
                 RaiseNegotiationNeededLater();
         }
 
-        // of the offer under way, nothing left: the mids of the tracks it was the first of, the description before it, the
-        // changes it was of to be offered again; of the first offer, its agent closed
+        // undoes the offer under way: clears the mids of tracks first offered in it, restores the previous description, marks
+        // its changes to be offered again; for the first offer, closes its agent
         private void UndoOffer()
         {
             IceAgent closed = null;
@@ -1809,7 +1817,7 @@ namespace SharpWebRTC
                 _negotiationNeeded |= _neededAtOffer || _tracks.Any(t => t.Mid == null && !t.IsStopped);
                 if (RemoteDescription == null)
                 {
-                    // of the first offer: no answer to it, nor a negotiation done of which to tell of one needed
+                    // the first offer: there was no answer, and no completed negotiation after which another could be needed
                     closed = _agent;
                     _agent = null;
                     _negotiationNeeded = false;
@@ -1819,7 +1827,7 @@ namespace SharpWebRTC
             closed?.Close();
         }
 
-        // the media descriptions negotiated, then one of each track not offered yet, of a mid of its own; of _sync held
+        // the negotiated media descriptions, then one for each track not offered yet, with a mid of its own; called with _sync held
         private List<MediaLine> OfferLines()
         {
             var lines = _lines.Select(l => new MediaLine { Kind = l.Kind, Protocol = l.Protocol, Mid = l.Mid, FormatIds = l.FormatIds, Track = l.Track, IsData = l.IsData }).ToList();
@@ -1831,7 +1839,7 @@ namespace SharpWebRTC
                 track.Mid = next.ToString(CultureInfo.InvariantCulture);
                 lines.Add(new MediaLine { Kind = track.Kind, Protocol = "UDP/TLS/RTP/SAVPF", Mid = track.Mid, Track = track });
             }
-            // of the data channels, of none negotiated yet: one after them (RFC 8841 5.1)
+            // for the data channels, if none is negotiated yet: one after them (RFC 8841 5.1)
             if (_channels != null && !lines.Any(l => l.IsData))
             {
                 int next = 0;
@@ -1843,22 +1851,23 @@ namespace SharpWebRTC
         }
 
         /// <summary>
-        /// The peer's answer to the offer: its ICE credentials, candidates and fingerprint; of the first, the DTLS role it
-        /// leaves this one of (RFC 8842 5.3: of "active", the server; of "passive", the client), and ICE begins; of a later
-        /// one, the same fingerprint and roles. Of each track offered, the formats it took and the direction left of its own
-        /// and the answer's; of one it rejected - of a port of 0, of none of its formats, or of no direction left - stopped.
+        /// Sets the peer's answer to the offer: its ICE credentials, candidates and fingerprint; for the first answer, the DTLS
+        /// role it leaves this side (RFC 8842 5.3: "active" makes it the server, "passive" the client), and ICE starts; a later
+        /// one must keep the same fingerprint and roles. Each offered track gets the formats the answer accepted and the
+        /// direction left from its own and the answer's; one it rejected - port 0, none of its formats, or no direction left -
+        /// is stopped.
         /// </summary>
-        /// <exception cref="InvalidOperationException">Of no offer under way.</exception>
+        /// <exception cref="InvalidOperationException">When no offer is under way.</exception>
         /// <exception cref="NotSupportedException">
-        /// Of a first answer that takes none of the tracks, of a lite answer to a lite offer, or of a later answer of another
-        /// fingerprint or that turns the DTLS roles. Of any of them, nothing of the connection changed.
+        /// When a first answer accepts none of the tracks, when a lite answer is given to a lite offer, or when a later answer
+        /// has a different fingerprint or swaps the DTLS roles. In any of these cases, nothing in the connection changes.
         /// </exception>
         public void SetAnswer(string answer) => SetAnswer(answer, false);
 
         /// <summary>
-        /// The peer's answer to the offer, as <see cref="SetAnswer(string)"/>: of <paramref name="provisional"/>, a pranswer -
-        /// taken as a final one is, its media begun, the offer still under way of <see cref="SignalingState.HaveRemotePrAnswer"/>,
-        /// for the final answer, or another provisional one.
+        /// Sets the peer's answer to the offer, as <see cref="SetAnswer(string)"/> does; with <paramref name="provisional"/>, a
+        /// pranswer - applied like a final one, with its media started, but the offer stays under way in
+        /// <see cref="SignalingState.HaveRemotePrAnswer"/>, awaiting the final answer or another provisional one.
         /// </summary>
         public void SetAnswer(string answer, bool provisional)
         {
@@ -1873,7 +1882,7 @@ namespace SharpWebRTC
                 var transport = remote.Media.FirstOrDefault(m => m.Port != 0) ?? throw new NotSupportedException("The answer rejects every track.");
                 var (ufrag, password, fingerprint) = ReadTransport(remote, transport, "answer", nameof(answer));
                 bool first = RemoteDescription == null;
-                // an answer of no "setup" is of the default of an actpass offer's answerer: "active" (RFC 8842 5.2)
+                // an answer without "setup" takes the default for an answer to an actpass offer: "active" (RFC 8842 5.2)
                 string setup = remote.GetAttribute(transport, "setup") ?? "active";
                 if (!first)
                 {
@@ -1885,10 +1894,10 @@ namespace SharpWebRTC
                 if (remoteLite && _agent.IsLite)
                     throw new NotSupportedException("The answerer is ICE lite, and so is this offerer: neither would check a pair.");
 
-                // of each track offered, the media description of its mid, or of its place; what is left of it
+                // for each offered track, the answer's media description with its mid, or in its place, and what it accepted
                 var taken = new List<(MediaTrack Track, MediaDescription Media, List<RtpFormat> Formats, List<RtpFormat> Rtx, List<RtpFormat> Fec, MediaDirection Direction)>();
                 var lines = _offeredLines;
-                // of the data channels offered, the answer's media description of their mid, of none rejected
+                // for the offered data channels, the answer's media description with their mid; null if rejected
                 MediaDescription data = null;
                 for (int i = 0; i < lines.Count; i++)
                 {
@@ -1901,12 +1910,12 @@ namespace SharpWebRTC
                     if (track == null || track.IsStopped)
                         continue;
                     var media = remote.Media.FirstOrDefault(m => m.Mid == lines[i].Mid) ?? (i < remote.Media.Count ? remote.Media[i] : null);
-                    // of the answerer's direction, the one left of this side's: of none left, rejected as of its port 0
+                    // the direction left from the answerer's and this side's: if none is left, rejected as if its port were 0
                     var negotiated = media == null ? MediaDirection.Inactive : Intersect(track.Direction, Reverse(ParseDirection(media.GetDirection(remote))));
                     var formats = media == null || IsRejected(media) || negotiated == MediaDirection.Inactive
                         ? new List<RtpFormat>()
                         : media.GetFormats().Where(f => track.Formats.Any(o => o.PayloadType == f.PayloadType) && IsCodec(f)).ToList();
-                    // of the FEC and RTX offered, what the answer kept of the formats it took
+                    // the offered FEC and RTX formats the answer kept for the formats it accepted
                     var fec = media == null ? new List<RtpFormat>() : media.GetFormats().Where(f => track.Fec.Any(o => o.PayloadType == f.PayloadType)).ToList();
                     var rtx = media == null ? new List<RtpFormat>() : RtxOf(media.GetFormats().Where(f => track.Rtx.Any(o => o.PayloadType == f.PayloadType)), formats.Concat(fec));
                     taken.Add((track, media, formats, rtx, fec, negotiated));
@@ -1956,7 +1965,7 @@ namespace SharpWebRTC
                         Track = l.Track,
                         IsData = l.IsData && data != null,
                     }).ToList();
-                    // of a provisional answer, the offer kept for the final one
+                    // for a provisional answer, the offer is kept for the final one
                     if (!provisional)
                         _offeredLines = null;
                     _demux = RtpDemux.Create(received, first ? null : _demux);
@@ -1988,38 +1997,38 @@ namespace SharpWebRTC
 
         #region Descriptions written
 
-        // a media description this connection writes, of a track it offers or of a media description of the peer's offer
+        // a media description this connection writes, for a track it offers or for a media description in the peer's offer
         private sealed class MediaSection
         {
             public string Kind;
             public string Protocol;
             public string Mid;
-            // of one rejected: its port 0, of the formats of the offer as they were (RFC 8866 5.14)
+            // for a rejected one: port 0, with the offer's formats unchanged (RFC 8866 5.14)
             public bool IsRejected;
             public IReadOnlyList<string> RejectedFormatIds;
             public IReadOnlyList<RtpFormat> Formats;
-            // its formats of FEC and of RTX, after the others
+            // its FEC and RTX formats, listed after the others
             public IReadOnlyList<RtpFormat> Fec;
             public IReadOnlyList<RtpFormat> Rtx;
-            // of simulcast received, the RIDs of its layers; of simulcast sent, those of its layers it offers or the answer takes
+            // for received simulcast, the RIDs of its layers; for sent simulcast, the layers it offers or the answer accepts
             public IReadOnlyList<string> Rids;
             public IReadOnlyList<string> SendRids;
             public Func<RtpFormat, IEnumerable<string>> Feedback;
             public string Setup;
             public MediaDirection Direction;
             public bool ReducedSize;
-            // its header extensions, "a=extmap" of each (RFC 8285)
+            // its header extensions, an "a=extmap" for each (RFC 8285)
             public List<(int Id, string Uri)> Extensions;
-            // of one that sends, its source and its "a=msid"
+            // for a sending one, its source and its "a=msid"
             public MediaTrack Track;
-            // of the data channels: "a=sctp-port" and "a=max-message-size", of no formats nor direction
+            // for the data channels: "a=sctp-port" and "a=max-message-size", with no formats or direction
             public bool IsData;
-            // of an answer to an offer of "a=sctpmap": of the port as its format, and "a=sctpmap" of it
+            // for an answer to an offer using "a=sctpmap": the port as its format, and an "a=sctpmap" for it
             public bool SctpMap;
         }
 
-        // of a port of 0, rejected - unless of "a=bundle-only" (RFC 8843 6): of the BUNDLE transport alone, as Firefox offers
-        // each media description but the first of its kind, of its bundle policy "balanced" (RFC 8829 4.1.1)
+        // port 0 means rejected - unless it has "a=bundle-only" (RFC 8843 6): it uses only the BUNDLE transport, as Firefox
+        // offers every media description except the first of each kind, under its "balanced" bundle policy (RFC 8829 4.1.1)
         private static bool IsRejected(MediaDescription media) => media.Port == 0 && !media.HasAttribute("bundle-only");
 
         private static bool Sends(MediaDirection direction) => direction == MediaDirection.SendRecv || direction == MediaDirection.SendOnly;
@@ -2029,11 +2038,11 @@ namespace SharpWebRTC
         private static MediaDirection ToDirection(bool sends, bool receives)
             => sends ? (receives ? MediaDirection.SendRecv : MediaDirection.SendOnly) : (receives ? MediaDirection.RecvOnly : MediaDirection.Inactive);
 
-        // of what both sides ask, what is left: to send, of one that sends and one that receives (RFC 8829 5.3.1)
+        // the direction left from what both sides ask for: sending needs one side that sends and one that receives (RFC 8829 5.3.1)
         private static MediaDirection Intersect(MediaDirection local, MediaDirection offered)
             => ToDirection(Sends(local) && Sends(offered), Receives(local) && Receives(offered));
 
-        // the peer's direction, of this side: of its sendonly, this one's recvonly
+        // the peer's direction seen from this side: its sendonly is this side's recvonly
         private static MediaDirection Reverse(MediaDirection direction) => ToDirection(Receives(direction), Sends(direction));
 
         private static MediaDirection ParseDirection(string direction)
@@ -2058,9 +2067,9 @@ namespace SharpWebRTC
             }
         }
 
-        // of each media description offered, of a track: its formats - of one negotiated, those negotiated - its DTLS
-        // "actpass"; of a format given, its feedback, or of video of none given, NACK, PLI and FIR; of one negotiated, what
-        // this side does of the feedback. Of one stopped or rejected, its port 0
+        // each offered media description for a track: its formats (the negotiated ones, once negotiated) and DTLS "actpass";
+        // for a given format, its feedback, or for video with none given, NACK, PLI and FIR; for a negotiated format, the
+        // feedback this side acts on. A stopped or rejected one gets port 0
         private List<MediaSection> OfferSections(List<MediaLine> lines)
         {
             return lines.Select(line =>
@@ -2101,7 +2110,7 @@ namespace SharpWebRTC
             }).ToList();
         }
 
-        // of each media description of the offer, the answer's: of what was taken of it, its track's formats and direction; the
+        // the answer's media description for each of the offer's: for an accepted one, its track's formats and direction; the
         // rest rejected
         private List<MediaSection> AnswerSections(SessionDescription offer, List<Answered> answered)
         {
@@ -2117,14 +2126,14 @@ namespace SharpWebRTC
                     Fec = a.Fec,
                     Rtx = a.Rtx,
                     Rids = a.Rids,
-                    // of an offer of simulcast it receives, of the layers of this track's it takes
+                    // if the offer receives simulcast, the layers of this track that it accepts
                     SendRids = a.Track != null && Sends(a.Direction) && SimulcastOf(media, "recv").Count > 0
                         ? a.Track.SendLayers.Where(l => l.Active).Select(l => l.Rid).ToList() : null,
                     Feedback = format => AnswerFeedback(format, a.Direction),
                     Setup = _isDtlsClient ? "active" : "passive",
                     Direction = a.Direction,
                     ReducedSize = media.HasAttribute("rtcp-rsize"),
-                    // of the offer's header extensions, those supported, of the offer's IDs (RFC 8285 6)
+                    // the offer's header extensions that are supported, with the offer's IDs (RFC 8285 6)
                     Extensions = RtpExtensions.Answered(media, _options.TransportFeedback),
                     Track = a.Track,
                 }
@@ -2138,8 +2147,8 @@ namespace SharpWebRTC
                 }).ToList();
         }
 
-        // of the offer's feedback of a format, what this side does: of one that receives, the PLI it sends; of one that sends,
-        // the NACK, PLI and FIR it answers
+        // the subset of the offer's feedback for a format that this side acts on: when receiving, the PLI it sends; when
+        // sending, the NACK, PLI and FIR it answers
         private IEnumerable<string> AnswerFeedback(RtpFormat format, MediaDirection direction)
         {
             return format.Feedback.Where(type =>
@@ -2149,13 +2158,13 @@ namespace SharpWebRTC
                 : (type == "ccm fir" || type == "goog-remb") && Sends(direction)).ToList();
         }
 
-        // of an offer, or of an answer to an offer of it: "a=extmap-allow-mixed" (RFC 8285 6), of extensions of both forms the
-        // peer may send, as this side reads both
+        // in an offer, or in an answer to an offer that has it: "a=extmap-allow-mixed" (RFC 8285 6), so the peer may send
+        // extensions in both forms, since this side reads both
         private SessionDescription WriteDescription(IReadOnlyList<MediaSection> sections, IReadOnlyList<IceCandidate> candidates, bool allowMixed)
         {
             var description = new SessionDescription();
             description.Lines.Add(new SdpLine('v', "0"));
-            // one session, its version up of each answer (RFC 8866 5.2)
+            // one session, its version incremented with each answer (RFC 8866 5.2)
             description.Lines.Add(new SdpLine('o', $"- {_sessionId} {_sessionVersion.ToString(CultureInfo.InvariantCulture)} IN IP4 127.0.0.1"));
             description.Lines.Add(new SdpLine('s', "-"));
             description.Lines.Add(new SdpLine('t', "0 0"));
@@ -2169,7 +2178,7 @@ namespace SharpWebRTC
             if (sections.Any(s => !s.IsRejected && Sends(s.Direction)))
                 description.Lines.Add(SdpLine.Attribute("msid-semantic", " WMS " + _streamId));
 
-            // the candidates of the one transport, in its first media description, gathered all
+            // all the gathered candidates of the single transport, in its first media description
             bool first = true;
             foreach (var section in sections)
             {
@@ -2207,7 +2216,7 @@ namespace SharpWebRTC
                 media.Lines.Add(SdpLine.Attribute("mid", section.Mid));
             if (section.IsData)
             {
-                // SCTP's port, as browsers have it, and the messages it takes: no larger than its receive window
+                // the SCTP port browsers use, and the largest message it accepts: no larger than its receive window
                 if (section.SctpMap)
                     media.Lines.Add(SdpLine.Attribute("sctpmap", SctpPort + " " + DataChannelFormat + " 1024"));
                 else
@@ -2231,7 +2240,7 @@ namespace SharpWebRTC
                 media.Lines.Add(SdpLine.Attribute("extmap", id.ToString(CultureInfo.InvariantCulture) + " " + uri));
             if (section.Rids != null && section.Rids.Count > 0)
             {
-                // of simulcast received: of each layer, its RID, and the layers (RFC 8853 5.3)
+                // for received simulcast: each layer's RID, and the list of layers (RFC 8853 5.3)
                 foreach (string rid in section.Rids)
                     media.Lines.Add(SdpLine.Attribute("rid", rid + " recv"));
                 media.Lines.Add(SdpLine.Attribute("simulcast", "recv " + string.Join(";", section.Rids)));
@@ -2239,7 +2248,7 @@ namespace SharpWebRTC
             bool simulcast = section.SendRids != null && section.SendRids.Count > 0;
             if (simulcast)
             {
-                // of simulcast sent: of each layer, its RID, and the layers; its sources of their RIDs alone, as browsers have them
+                // for sent simulcast: each layer's RID, and the list of layers; its sources identified by RID only, as browsers do
                 foreach (string rid in section.SendRids)
                     media.Lines.Add(SdpLine.Attribute("rid", rid + " send"));
                 media.Lines.Add(SdpLine.Attribute("simulcast", "send " + string.Join(";", section.SendRids)));
@@ -2272,9 +2281,9 @@ namespace SharpWebRTC
 
             if (sends && !simulcast)
             {
-                // its source, and the stream and track it is of (RFC 5576, RFC 8830)
+                // its source, and the stream and track it belongs to (RFC 5576, RFC 8830)
                 string ssrc = section.Track.LocalSsrc.ToString(CultureInfo.InvariantCulture);
-                // of RTX, its source of retransmissions with it (RFC 4588 8.1)
+                // with RTX, its retransmission source alongside it (RFC 4588 8.1)
                 string rtx = section.Rtx != null && section.Rtx.Count > 0 ? section.Track.Sender.RtxSsrc.ToString(CultureInfo.InvariantCulture) : null;
                 if (rtx != null)
                     media.Lines.Add(SdpLine.Attribute("ssrc-group", "FID " + ssrc + " " + rtx));
@@ -2315,9 +2324,9 @@ namespace SharpWebRTC
             _ = RunDtlsAsync();
         }
 
-        // Of no thread of its own: the handshake awaits its datagrams (DoHandshakeAsync of IDatagramArrival), each read on the
-        // thread it came of and the rest of the pool's - of a thread of each connection's handshake, 1000 connections set up
-        // started 2000 threads, a twentieth of their CPU.
+        // No dedicated thread: the handshake awaits its datagrams (DoHandshakeAsync with IDatagramArrival), each read on the
+        // thread it arrived on, with the rest on pool threads - with a thread per connection's handshake, setting up 1000
+        // connections started 2000 threads and cost a twentieth of their CPU.
         private async Task RunDtlsAsync()
         {
             try
@@ -2342,7 +2351,7 @@ namespace SharpWebRTC
             else
                 peer = new WebRtcDtlsSrtpServer(_certificate);
             peer.OnSessionStarted += (s, e) => OnSessionStarted(e);
-            // the peer's close_notify: what DtlsTransport.Receive tells as it tells a timeout, of -1
+            // the peer's close_notify: DtlsTransport.Receive reports it the same way as a timeout, with -1
             peer.OnAlert += (s, e) =>
             {
                 Trace($"DTLS alert of the peer: {e.Level} {e.AlertType}");
@@ -2374,7 +2383,7 @@ namespace SharpWebRTC
             }
             if (_srtp == null)
             {
-                // the peer's certificate was not the one of the offer
+                // the peer's certificate did not match the offer's fingerprint
                 transport.Close();
                 SetState(PeerConnectionState.Failed);
                 return;
@@ -2393,18 +2402,18 @@ namespace SharpWebRTC
             SetState(PeerConnectionState.Connected);
             ConnectSctp();
 
-            // no thread waits on DTLS after the handshake: what comes of it - SCTP of the data channels, retransmissions of its
-            // end, the peer's close_notify - is read as it comes (DrainDtls), and what came during the handshake's last steps
-            // now. A thread of each connection was of 2000 threads of 1000 connections of data channels, each woken of every
-            // packet: of most of the kernel's time of each message. SharpDTLS retransmits of a timer of its own, of no read.
+            // no thread waits on DTLS after the handshake: what arrives - SCTP for the data channels, retransmissions of the
+            // handshake's end, the peer's close_notify - is read as it arrives (DrainDtls), and what arrived during the
+            // handshake's last steps is read now. A thread per connection meant 2000 threads for 1000 data channel connections,
+            // each woken for every packet: most of the kernel time per message. SharpDTLS retransmits on its own timer, not on a read.
             _dtlsBuffer = new byte[transport.GetReceiveLimit()];
             _dtlsUp = true;
             DrainDtls();
         }
 
-        // What DTLS has queued, read on the thread it came of, of a wait of none: of one call at a time, the others' datagrams
-        // read of the one reading - none waits on it, and none is missed, as it reads again of each call made while it read.
-        // Of SCTP of one thread at a time so, as of the thread of DTLS before.
+        // Reads what DTLS has queued, on the thread it arrived on, without waiting: one call runs at a time, and it reads the
+        // other callers' datagrams too - none of them waits, and nothing is missed, since it reads again for each call made
+        // while it was reading. So SCTP still runs on one thread at a time, as it did with the dedicated DTLS thread.
         private void DrainDtls()
         {
             if (Interlocked.Increment(ref _dtlsDrains) != 1)
@@ -2472,8 +2481,9 @@ namespace SharpWebRTC
             byte first = e.Buffer[e.Offset];
             if (IceDatagramTransport.IsDtls(first))
             {
-                // the peer's ClientHello, of the path its check validated, before this side selected it: kept, as lost it is sent
-                //  again only a second later; of a handshake record alone, two at most, of the agent's authenticated peer alone
+                // the peer's ClientHello, arriving on a path its check validated before this side selected it: kept, since
+                //  if lost it is resent only a second later; only handshake records, at most two, and only from the agent's
+                //  authenticated peer
                 if (_dtls == null && first == 22 && e.Count <= 1472)
                 {
                     lock (_sync)
@@ -2498,12 +2508,12 @@ namespace SharpWebRTC
             if (srtp == null)
                 return;
 
-            // undone in place: the buffer is the agent's, of the datagram alone, until the event returns
+            // unprotected in place: the buffer belongs to the agent and holds only this datagram until the event returns
             byte[] buffer = e.Buffer;
             byte[] relayed = null;
             if (e.Offset != 0)
             {
-                // of a relay, of the connection's own: of no allocation of each packet
+                // relayed: copied into a buffer the connection keeps, so no allocation per packet
                 relayed = Interlocked.Exchange(ref _relayed, null);
                 if (relayed == null || relayed.Length < e.Count)
                     relayed = new byte[e.Count];
@@ -2521,7 +2531,7 @@ namespace SharpWebRTC
             }
         }
 
-        // an SRTP or SRTCP packet of the datagram, at the start of the buffer
+        // handles the datagram's SRTP or SRTCP packet, at the start of the buffer
         private void OnSrtp(ISrtpContext srtp, byte[] buffer, int count)
         {
             DateTime arrival = DateTime.UtcNow;
@@ -2530,7 +2540,7 @@ namespace SharpWebRTC
             {
                 if (srtp.UnprotectRtcp(buffer, count, out int length) != 0)
                     return;
-                // of the connection's own, its lists and reports of the last packet's reused: of no allocation
+                // owned by the connection, its lists and reports reused from the last packet: no allocation
                 var packet = Interlocked.Exchange(ref _rtcpPacket, null) ?? new RtcpPacketEventArgs();
                 var reports = packet._senderReports;
                 RTCPUtilities.ReadSenderReports(buffer.AsSpan(0, length), reports);
@@ -2550,7 +2560,7 @@ namespace SharpWebRTC
             }
             else
             {
-                // lost as it comes, of the header SRTP leaves in the clear: before SRTP has seen its index
+                // simulated loss on arrival, judged by the header SRTP leaves in the clear: before SRTP has seen its index
                 if (DropIncoming?.Invoke(BinaryPrimitives.ReadUInt32BigEndian(buffer.AsSpan(8)), BinaryPrimitives.ReadUInt16BigEndian(buffer.AsSpan(2))) == true)
                     return;
                 int result = srtp.UnprotectRtp(buffer, count, out int length);
@@ -2570,16 +2580,16 @@ namespace SharpWebRTC
                             _feedbackTimer = new Timer(_ => SendTransportFeedback(), null, FeedbackIntervalMilliseconds, FeedbackIntervalMilliseconds);
                     }
                 }
-                // of the transport-wide sequence number, its arrival, told of in the next feedback
+                // records the arrival of the transport-wide sequence number, reported in the next feedback
                 if (demux.TransportSequenceExtensionId != 0 && _options.TransportFeedback && RtpHeader.TryFindExtension(buffer.AsSpan(0, length), demux.TransportSequenceExtensionId, out var transport) && transport.Length >= 2)
                     _arrivals.Record(BinaryPrimitives.ReadUInt16BigEndian(transport), BinaryPrimitives.ReadUInt32BigEndian(buffer.AsSpan(8)), TransportFeedback.NowMicroseconds());
                 var track = demux.Route(buffer.AsSpan(0, length));
-                // of a track stopped, nothing more, though the peer is yet to be told
+                // a stopped track receives nothing more, even before the peer has been told
                 if (track == null || track.IsStopped)
                     return;
-                // of RTX (RFC 4588 4): the packet it retransmits, undone in place - its source, its sequence number of the
-                // first 2 bytes of the payload, its payload type the one the RTX one is of; of no payload, as of padding alone
-                // of the peer's probes, nothing
+                // RTX (RFC 4588 4): the retransmitted packet is restored in place - its source, its sequence number from the
+                // first 2 bytes of the payload, and the payload type the RTX one is associated with; a packet with no payload,
+                // such as the peer's padding-only probes, is dropped
                 int apt = track.AptOf(payloadType);
                 if (apt >= 0)
                 {
@@ -2589,8 +2599,8 @@ namespace SharpWebRTC
                     payloadType = apt;
                 }
 
-                // of RED (RFC 2198): the packet of its primary block, undone in place; of a primary block of ULPFEC, the packet
-                // it recovers, if one; of a redundant block of audio, the packet before it, if it is missing
+                // RED (RFC 2198): the packet is unwrapped in place to its primary block; if the primary block is ULPFEC, the
+                // packet it recovers, if any; for audio with a redundant block, the previous packet, if it is missing
                 if (payloadType == track.RedPayloadType)
                 {
                     Interlocked.Increment(ref _redReceived);
@@ -2619,7 +2629,7 @@ namespace SharpWebRTC
             }
         }
 
-        // of an RTP packet, the bytes of its header: of its CSRCs and its extensions
+        // the length of an RTP packet's header in bytes, including its CSRCs and its extensions
         private static int HeaderLength(byte[] buffer, int length)
         {
             int at = 12 + 4 * (buffer[0] & 0x0F);
@@ -2628,8 +2638,8 @@ namespace SharpWebRTC
             return Math.Min(at, length);
         }
 
-        // of a packet of FEC: its sequence number taken - of the source's statistics, NACKs and order - and the packet it
-        // recovers, if one, handed up as one received
+        // for a FEC packet: its sequence number is recorded - for the source's statistics, NACKs and ordering - and the
+        // packet it recovers, if any, is delivered as if received
         private void OnFec(MediaTrack track, byte[] buffer, int length, ReadOnlySpan<byte> fec, DateTime arrival)
         {
             uint ssrc = BinaryPrimitives.ReadUInt32BigEndian(buffer.AsSpan(8));
@@ -2659,8 +2669,8 @@ namespace SharpWebRTC
             }
         }
 
-        // of a RED packet of audio of a redundant block: of the packet before it missing - one lost of the last arrived - that
-        // packet, of the block, of the header of this one, its sequence number one less and its timestamp the block's
+        // for an audio RED packet with a redundant block: if the previous packet is missing - one lost since the last arrival -
+        // rebuilds it from the block and this packet's header, with a sequence number one less and the block's timestamp
         private void OnRedundancy(MediaTrack track, byte[] buffer, int headerLength, ReadOnlySpan<byte> block, int payloadType, int timestampOffset, DateTime arrival)
         {
             uint ssrc = BinaryPrimitives.ReadUInt32BigEndian(buffer.AsSpan(8));
@@ -2688,9 +2698,9 @@ namespace SharpWebRTC
             }
         }
 
-        // of a media packet of a track, at the start of the buffer: its statistics, NACKs, FEC store, order and event; of one
-        // not to be handed up - of FEC, of a sequence number of the source - its sequence number taken alone; of one kept, of
-        // FEC's own recovery, not kept again
+        // handles a track's media packet at the start of the buffer: statistics, NACKs, FEC store, ordering and the event; for
+        // one not to be delivered - FEC, which uses a sequence number of the source - only its sequence number is recorded; one
+        // that FEC itself recovered is not stored again
         private enum Origin { Received, Retransmitted, Fec, Recovered }
 
         private void OnMedia(MediaTrack track, byte[] buffer, int length, DateTime arrival, bool deliver, bool kept = false, Origin origin = Origin.Received)
@@ -2706,7 +2716,7 @@ namespace SharpWebRTC
             {
                 if (!_statistics.TryGetValue(ssrc, out var statistics))
                 {
-                    // of a peer that sends of ever more sources, the rest dropped: each is of state kept for good
+                    // if a peer sends from ever more sources, the excess is dropped: each source's state is kept permanently
                     if (_statistics.Count >= RtpDemux.MaxBindings)
                         return;
                     statistics = new ReceptionStatistics();
@@ -2714,7 +2724,7 @@ namespace SharpWebRTC
                     _inbound[ssrc] = new InboundCounters { Track = track, ClockRate = clockRate };
                     lock (track._ssrcs)
                         track._ssrcs.Add(ssrc);
-                    // of video of NACK negotiated, its losses asked for again (RFC 4585 6.2.1)
+                    // for video with NACK negotiated, its losses are requested again (RFC 4585 6.2.1)
                     if (track.Kind == "video" && track.Formats.Any(f => f.Feedback.Contains("nack")))
                         _nacks[ssrc] = new NackGenerator(ssrc);
                     if (track.UlpfecPayloadType >= 0)
@@ -2755,7 +2765,7 @@ namespace SharpWebRTC
             fec?.Add(sequence, buffer.AsSpan(0, length));
             if (reordered != null)
             {
-                // in order, of its own copy of what is held
+                // delivered in order; the buffer keeps its own copy of what it holds
                 reordered.Insert(track, sequence, deliver ? buffer : null, length, arrival, System.Diagnostics.Stopwatch.GetTimestamp());
                 return;
             }
@@ -2763,8 +2773,8 @@ namespace SharpWebRTC
                 Deliver(track, buffer, length, arrival);
         }
 
-        // of the peer's report blocks of the tracks that send: what it says of each, and the round trip of it (RFC 3550 6.4.1:
-        // of the arrival less the sender report's time, less the delay since it, of units of 1/65536 s)
+        // the peer's report blocks for the sending tracks: stores what it reports for each, and the round trip (RFC 3550 6.4.1:
+        // the arrival time minus the sender report's time minus the delay since it, in units of 1/65536 s)
         private void OnReportBlocks(List<(uint Reporter, ReportBlock Block)> blocks, DateTime arrival)
         {
             if (blocks.Count == 0)
@@ -2794,8 +2804,8 @@ namespace SharpWebRTC
         private static readonly DateTime NtpEpoch = new DateTime(1900, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
         /// <summary>
-        /// What it did, as of now: of the transport, of each source received and each track that sends, and of each data
-        /// channel (<see cref="PeerConnectionStats"/>). A snapshot of its own, made of each call.
+        /// Its statistics as of now: for the transport, each received source, each sending track, and each data channel
+        /// (<see cref="PeerConnectionStats"/>). A new, independent snapshot is made on each call.
         /// </summary>
         public PeerConnectionStats GetStats()
         {
@@ -2889,7 +2899,7 @@ namespace SharpWebRTC
             return stats;
         }
 
-        // of the tracks that send: a NACK answered of the packets kept, a PLI or FIR told of (RFC 4585 6.2.1, 6.3.1; RFC 5104 4.3.1)
+        // for sending tracks: answers a NACK from the kept packets, reports a PLI or FIR (RFC 4585 6.2.1, 6.3.1; RFC 5104 4.3.1)
         private void OnFeedback(byte[] buffer, int length)
         {
             for (int at = 0, size; (size = RTCPUtilities.GetPacketLength(buffer.AsSpan(0, length), at)) > 0; at += size)
@@ -2906,7 +2916,7 @@ namespace SharpWebRTC
                 else if (type == PacketType.PayloadFeedback && format == 15 && size >= 20 && buffer[at + 12] == (byte)'R' && buffer[at + 13] == (byte)'E'
                     && buffer[at + 14] == (byte)'M' && buffer[at + 15] == (byte)'B')
                 {
-                    // REMB: of 6 bits of exponent and 18 of mantissa, the bitrate the peer asks for
+                    // REMB: the bitrate the peer asks for, as a 6-bit exponent and an 18-bit mantissa
                     int exponent = buffer[at + 17] >> 2;
                     long mantissa = ((buffer[at + 17] & 0x03) << 16) | (buffer[at + 18] << 8) | buffer[at + 19];
                     _estimator.OnRemb(exponent > 40 ? long.MaxValue : mantissa << exponent);
@@ -2915,24 +2925,24 @@ namespace SharpWebRTC
                 }
                 else if (type == PacketType.PayloadFeedback && format == 4)
                 {
-                    // a Full Intra Request: of each of its entries, the source it asks of
+                    // a Full Intra Request: each entry names the source it asks
                     for (int entry = at + 12; entry + 8 <= at + size; entry += 8)
                         RequestedKeyFrame(BinaryPrimitives.ReadUInt32BigEndian(buffer.AsSpan(entry)), fir: true);
                 }
                 else if (type == PacketType.TransportFeedback && format == TransportFeedback.Format)
                 {
-                    // of the packets sent, when they arrived: the estimate of them, and the pace of it
+                    // when the sent packets arrived: updates the estimate, and the pacing from it
                     if (_estimator.OnFeedback(buffer.AsSpan(at, size), TransportFeedback.NowMicroseconds()) && _estimator.Changed)
                         EstimateChanged();
                 }
                 else if (type == PacketType.TransportFeedback && format == 1)
                 {
-                    // a generic NACK: of each entry, a packet's sequence number, and a bit of each of the 16 after it
+                    // a generic NACK: each entry has a packet's sequence number, and a bit for each of the 16 after it
                     var track = SendingTrackOf(mediaSsrc, out var source);
                     if (track == null)
                         continue;
                     Interlocked.Increment(ref source.NacksReceived);
-                    // of a packet's NACK, the first of its sequence numbers alone: more is not a lossy path's
+                    // only the first sequence numbers of a NACK packet are acted on: more than that is not from a lossy path
                     int asked = 0;
                     for (int entry = at + 12; entry + 4 <= at + size && asked < MaxNackedPerPacket; entry += 4)
                     {
@@ -2953,12 +2963,12 @@ namespace SharpWebRTC
             }
         }
 
-        // of a reorder buffer, a packet handed up, in order; of the tests too
+        // delivers a packet, in order when from a reorder buffer; also used by the tests
         internal void Deliver(MediaTrack track, byte[] buffer, int length, DateTime arrival)
         {
             var packet = (Interlocked.Exchange(ref _rtpPacket, null) ?? new RtpPacketEventArgs()).Set(track, track.GetFormat(buffer[1] & 0x7F), buffer, length, arrival);
             packet.Rid = track.RidOf(packet.Ssrc);
-            // of audio, its level (RFC 6464: of -dBov, of 0 to 127, and voice activity); of video, its orientation's rotation
+            // for audio, its level (RFC 6464: -dBov from 0 to 127, and voice activity); for video, its orientation's rotation
             var demux = _demux;
             if (demux.AudioLevelExtensionId != 0 && RtpHeader.TryFindExtension(buffer.AsSpan(0, length), demux.AudioLevelExtensionId, out var level) && level.Length >= 1)
             {
@@ -2985,11 +2995,11 @@ namespace SharpWebRTC
             }
         }
 
-        // of FrameReceived: of its source's depacketizer - made of the payload type's codec, of Depacketizers - each frame it
-        // makes whole; of one dropped, a key frame asked for of a video track
+        // for FrameReceived: passes the packet to its source's depacketizer - created for the payload type's codec from
+        // Depacketizers - which raises each complete frame; when one is dropped, a key frame is requested for a video track
         private void DeliverFrame(RtpPacketEventArgs packet, EventHandler<EncodedFrameEventArgs> handler)
         {
-            // of no lambda of each packet: one of this would be a delegate a packet
+            // no lambda per packet: one here would allocate a delegate for every packet
             if (!_frameSources.TryGetValue(packet.Ssrc, out var source))
                 source = _frameSources.GetOrAdd(packet.Ssrc, new FrameSource(this));
             if (source.Depacketizer == null || source.PayloadType != packet.PayloadType)
@@ -3003,7 +3013,7 @@ namespace SharpWebRTC
             source.Handler = handler;
             try
             {
-                // of an extension of the packet, to a depacketizer that reads one: its profile, then its data (RFC 3550 5.3.1)
+                // passes the packet's header extension to a depacketizer that reads one: its profile, then its data (RFC 3550 5.3.1)
                 var buffer = packet.Buffer;
                 if ((buffer[0] & 0x10) != 0 && source.Depacketizer is IRTPHeaderExtensionReader reader)
                 {
@@ -3020,7 +3030,7 @@ namespace SharpWebRTC
             }
         }
 
-        // of the reorder buffers, the gaps waited for long enough given up on
+        // in the reorder buffers, gives up on gaps that have been waited for long enough
         private void TickReorders()
         {
             long now = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -3037,18 +3047,18 @@ namespace SharpWebRTC
             }
         }
 
-        // of an RTX packet, the packet it retransmits, in place: of its length; 0 of none, or of a source not known
+        // restores the packet an RTX packet retransmits, in place, and returns its length; 0 if empty or the source is unknown
         private static int Unwrap(RtpDemux demux, MediaTrack track, byte[] buffer, int length, int apt)
         {
             uint rtxSsrc = BinaryPrimitives.ReadUInt32BigEndian(buffer.AsSpan(8));
-            // of simulcast, the layer its repaired RID names (RFC 8852 3.4), as no "a=ssrc-group" is
+            // for simulcast, the layer its repaired RID names (RFC 8852 3.4), since there is no "a=ssrc-group"
             ReadOnlySpan<byte> repairedRid = default;
             if (demux.RepairedRidExtensionId != 0 && RtpHeader.TryFindExtension(buffer.AsSpan(0, length), demux.RepairedRidExtensionId, out var repaired))
                 repairedRid = repaired;
             uint media;
             if (track.Layers.Length > 0 ? !track.TryGetRepaired(rtxSsrc, repairedRid, out media) : !demux.TryGetMediaOfRtx(rtxSsrc, out media))
             {
-                // of a track of one source alone, that one
+                // for a track with a single source, that source
                 lock (track._ssrcs)
                 {
                     if (track._ssrcs.Count != 1)
@@ -3065,7 +3075,7 @@ namespace SharpWebRTC
                 return 0;
             ushort original = BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(at));
             Buffer.BlockCopy(buffer, at + 2, buffer, at, end - at - 2);
-            // its padding gone with it
+            // its padding is dropped too
             buffer[0] &= 0xDF;
             buffer[1] = (byte)((buffer[1] & 0x80) | apt);
             BinaryPrimitives.WriteUInt16BigEndian(packet.Slice(2), original);
@@ -3073,7 +3083,7 @@ namespace SharpWebRTC
             return end - 2;
         }
 
-        // of the estimate changed: the pace of it, and the event
+        // when the estimate changed: updates the pacing rate and raises the event
         private void EstimateChanged()
         {
             long estimate = _estimator.Estimate;
@@ -3085,7 +3095,7 @@ namespace SharpWebRTC
 
         private MediaTrack SendingTrackOf(uint ssrc) => SendingTrackOf(ssrc, out _);
 
-        // the track of a source that sends, of its layers too, and the source
+        // the track of a sending source, including its layers' sources, and the source itself
         private MediaTrack SendingTrackOf(uint ssrc, out RtpSender sender)
         {
             lock (_sync)
@@ -3113,7 +3123,7 @@ namespace SharpWebRTC
                 Interlocked.Increment(ref source.Firs);
             else
                 Interlocked.Increment(ref source.Plis);
-            // of a peer that asks again and again - a FIR of a hundred entries - once of a tenth of a second
+            // for a peer that asks repeatedly - such as a FIR with a hundred entries - at most once per tenth of a second
             long now = System.Diagnostics.Stopwatch.GetTimestamp();
             long last = Interlocked.Read(ref track.KeyFrameRequestedAt);
             if (last != 0 && now - last < System.Diagnostics.Stopwatch.Frequency / 10)
@@ -3122,13 +3132,14 @@ namespace SharpWebRTC
             KeyFrameRequested?.Invoke(this, track);
         }
 
-        // the packet as it went, protected as it was: of the same index of SRTP, the same bytes
-        // the sequence numbers of one NACK packet acted on at most
+        // the most sequence numbers acted on from one NACK packet
         private const int MaxNackedPerPacket = 64;
 
+        // for a NACK: the packet resent either exactly as it was sent, protected as it was with the same SRTP index, or as an
+        // RTX packet when the track has RTX
         private void Retransmit(MediaTrack track, RtpSender sender, ushort sequence) => Retransmit(track, sender, sequence, false);
 
-        // of a probe: of RTX alone, its own transport-wide sequence number of it, of no budget; the bytes sent, 0 of none
+        // for a probe: RTX only, with its own transport-wide sequence number and no budget; returns the bytes sent, 0 if none
         private int Retransmit(MediaTrack track, RtpSender sender, ushort sequence, bool probe)
         {
             var srtp = _srtp;
@@ -3137,8 +3148,8 @@ namespace SharpWebRTC
             byte[] packet;
             int length;
             int transportSequence = -1;
-            // copied under the source's lock into a buffer of the pool, sent out of it: the packets it numbers are not to wait
-            // for these
+            // copied under the source's lock into a pooled buffer and sent outside the lock: the packets it numbers must not
+            // wait for these
             lock (sender)
             {
                 byte[] kept;
@@ -3146,26 +3157,26 @@ namespace SharpWebRTC
                 ReadOnlyMemory<byte> shared;
                 if (!(probe ? sender.TryProbe(sequence, out kept, out length, out isProtected, out shared) : sender.TryRetransmit(sequence, out kept, out length, out isProtected, out shared)))
                     return 0;
-                // a packet as it went, of its transport-wide sequence number and SRTP index of then: no probe
+                // a packet kept as it was sent, with its original transport-wide sequence number and SRTP index: no probe
                 if (isProtected && probe)
                     return 0;
                 if (isProtected)
                 {
-                    // as it went
+                    // resent as it was sent
                     packet = ArrayPool<byte>.Shared.Rent(SendRoom + length + IceAgent.SendTail);
                     Buffer.BlockCopy(kept, 0, packet, SendRoom, length);
                 }
                 else
                 {
-                    // of RTX (RFC 4588 4): of its own source and sequence numbers, of a payload of the original sequence
-                    // number and the original payload; of a transport-wide sequence number of its own
+                    // RTX (RFC 4588 4): its own source and sequence numbers, a payload of the original sequence number
+                    // followed by the original payload, and a transport-wide sequence number of its own
                     int rtxPayloadType = track.RtxOf(kept[1] & 0x7F);
                     if (rtxPayloadType < 0)
                         return 0;
                     int at = 12 + 4 * (kept[0] & 0x0F);
                     if ((kept[0] & 0x10) != 0)
                         at += 4 + 4 * BinaryPrimitives.ReadUInt16BigEndian(kept.AsSpan(at + 2));
-                    // of a layer of simulcast, of the repaired RID of the layer
+                    // for a simulcast layer, with the layer's repaired RID
                     var extensions = track.Extensions;
                     foreach (var layer in track.SendLayers)
                     {
@@ -3173,7 +3184,7 @@ namespace SharpWebRTC
                             extensions = layer.RtxExtensions;
                     }
                     int headerLength = RtpHeaderLength + extensions.Length;
-                    // the payload as it went: of the packet kept, or of one many connections keep
+                    // the payload as it was sent: from the kept packet, or from one shared by many connections
                     ReadOnlySpan<byte> original = shared.IsEmpty ? kept.AsSpan(at, length - at) : shared.Span;
                     int rtxLength = headerLength + 2 + original.Length;
                     packet = ArrayPool<byte>.Shared.Rent(SendRoom + srtp.CalculateRequiredSrtpPayloadLength(rtxLength) + IceAgent.SendTail);
@@ -3215,25 +3226,25 @@ namespace SharpWebRTC
             }
         }
 
-        // of the tests: the packets sent of probes
+        // for the tests: the number of probe packets sent
         internal int _probesSent;
 
         // 1 while a probe runs: one at a time
         private int _probing;
 
-        // how often a probe tops what is sent up to its rate: of Windows, its timers' 15.6 ms whatever is asked
+        // how often a probe tops up what is sent to its rate: on Windows, the timers tick every 15.6 ms whatever is asked
         private const int ProbeTickMilliseconds = 5;
 
         /// <summary>
-        /// Probes whether the path takes <paramref name="bitrate"/>, of bits each second: for <paramref name="duration"/>, what
-        /// a track of video sends is topped up to it of copies of its recent packets of RTX - which the peer drops, as packets
-        /// it has, as browsers' probes are - then, once the peer's transport-wide feedback of them has come, of a rate that
-        /// arrived of no queue building and of no more than 2% lost, <see cref="EstimatedBitrate"/> rises to it at once
-        /// (raising <see cref="BitrateEstimateChanged"/>), rather than of 8% a second, and is kept, as of a sender that sends
-        /// less than it may: of a source of a rate of its own - a camera's stream - what tells it can send a better one. The
-        /// rate the path was found to take, of bits each second; 0 of none: of overuse or losses, of a probe running already,
-        /// of no transport-wide feedback nor RTX negotiated of a track of video that sends, or of nothing of it sent of late to
-        /// copy.
+        /// Probes whether the path can carry <paramref name="bitrate"/>, in bits per second: for <paramref name="duration"/>,
+        /// what a video track sends is topped up to that rate with RTX copies of its recent packets - which the peer drops as
+        /// duplicates, as with browsers' probes. Then, once the peer's transport-wide feedback on them has arrived, if the rate
+        /// arrived without a queue building and with no more than 2% lost, <see cref="EstimatedBitrate"/> rises to it at once
+        /// (raising <see cref="BitrateEstimateChanged"/>) rather than by 8% a second, and is kept, as for a sender that sends
+        /// less than it may: for a source with its own rate - a camera's stream - this tells it can send a better one. Returns
+        /// the rate the path was found to carry, in bits per second; 0 if none: on overuse or losses, if a probe is already
+        /// running, if no sending video track has transport-wide feedback and RTX negotiated, or if it sent nothing recently
+        /// to copy.
         /// </summary>
         public async Task<long> ProbeAsync(long bitrate, TimeSpan duration, CancellationToken cancellationToken = default)
         {
@@ -3262,7 +3273,7 @@ namespace SharpWebRTC
                 lock (sender)
                     mediaOctets = sender.OctetCount;
                 _estimator.BeginProbe(TransportFeedback.NowMicroseconds());
-                // of the last packets sent, the newest first, round and round: of the 64 last, as a key frame's are many
+                // cycles through the last packets sent, newest first: the last 64, since a key frame has many
                 int back = 0;
                 while (!_closed)
                 {
@@ -3270,8 +3281,8 @@ namespace SharpWebRTC
                     double elapsed = (double)(System.Diagnostics.Stopwatch.GetTimestamp() - start) / System.Diagnostics.Stopwatch.Frequency;
                     if (elapsed >= duration.TotalSeconds)
                         break;
-                    // what is due of the rate, less what the media sent of it (its payloads; their headers are a few percent) and
-                    //  what the probe did
+                    // what is due at the rate, minus what the media sent (its payloads; their headers are a few percent) and
+                    //  what the probe already sent
                     long media;
                     ushort next;
                     lock (sender)
@@ -3295,18 +3306,18 @@ namespace SharpWebRTC
                         due -= sent;
                     }
                     if (misses >= 64 && sentBytes == 0 && elapsed > 0.5)
-                        break; // nothing of late to copy
+                        break; // nothing recent to copy
                     await Task.Delay(ProbeTickMilliseconds, cancellationToken).ConfigureAwait(false);
                 }
                 _estimator.ProbeSent(TransportFeedback.NowMicroseconds());
-                // of nothing copied - of no video of late - no probe: what arrived of the rest tells nothing of the rate
+                // nothing copied (no recent video) means no probe: what else arrived tells nothing about the rate
                 if (sentBytes == 0)
                 {
                     _estimator.EndProbe(0);
                     Trace("Probe: nothing of the video of late to copy.");
                     return 0;
                 }
-                // the feedback of the last of them: of the peer's 50 ms of feedback, and of a round trip
+                // waits for the feedback on the last of them: the peer's 50 ms feedback interval, plus a round trip
                 await Task.Delay(TimeSpan.FromMilliseconds(150) + TimeSpan.FromTicks(Math.Min(TimeSpan.TicksPerSecond, Interlocked.Read(ref _roundTripTicks)) * 3 / 2), cancellationToken).ConfigureAwait(false);
                 long rate = _estimator.EndProbe(bitrate);
                 if (_options.Trace != null)
@@ -3317,7 +3328,7 @@ namespace SharpWebRTC
             }
             catch
             {
-                // of a cancellation: ended, of nothing taken of it
+                // on cancellation: the probe ends and nothing is taken from it
                 _estimator.EndProbe(0);
                 throw;
             }
@@ -3327,7 +3338,7 @@ namespace SharpWebRTC
             }
         }
 
-        // of the tests and the browser check: the retransmissions sent of RTX
+        // for the tests and the browser check: the number of retransmissions sent with RTX
         internal int _rtxSent;
 
         #endregion // Receiving
@@ -3336,9 +3347,9 @@ namespace SharpWebRTC
 
         private const int RtpHeaderLength = 12;
 
-        // the bytes before each packet of SRTP and SRTCP sent: of a relay of a TURN server of the process, its header written
-        //  there and the packet sent where it is (IceAgent.SendInPlace), of no copy of it. Of .NET 8 and later, SRTP protects
-        //  a packet where it is, of spans; before, SharpSRTP's arrays are of their start, of no room - the relay's of a copy
+        // the room reserved before each SRTP and SRTCP packet sent: for a relay through an in-process TURN server, its header
+        //  is written there and the packet sent where it is (IceAgent.SendInPlace), without copying it. On .NET 8 and later,
+        //  SRTP protects a packet in place using spans; before that, SharpSRTP's arrays start at 0 with no room - the relay copies
 #if NET8_0_OR_GREATER
         private const int SendRoom = IceAgent.SendRoom;
 
@@ -3358,17 +3369,17 @@ namespace SharpWebRTC
 #endif
 
         /// <summary>
-        /// Sends a payload of a track: of an RTP header of its source, of its next sequence number, the timestamp, marker and
-        /// payload type given - one of the formats the answer took - protected by SRTP into a buffer of a pool. False of none
-        /// sent: of no DTLS keys yet, of a track not negotiated to send - rejected, or of a direction that does not send - of
-        /// a payload type not taken, or of the connection ended. The payload is the caller's again once it returns.
+        /// Sends a payload on a track: with an RTP header for its source, its next sequence number, and the given timestamp,
+        /// marker and payload type - one of the formats the answer accepted - protected by SRTP into a pooled buffer. Returns
+        /// false if nothing was sent: no DTLS keys yet, a track not negotiated to send (rejected, or with a direction that does
+        /// not send), a payload type not accepted, or the connection closed. The caller may reuse the payload once it returns.
         /// </summary>
         public bool SendRtp(MediaTrack track, ReadOnlySpan<byte> payload, uint timestamp, bool marker, int payloadType)
             => SendParts(track, null, payload, ReadOnlySpan<byte>.Empty, timestamp, marker, payloadType);
 
         /// <summary>
-        /// Sends a payload of a layer of a track of simulcast, of its RID: as <see cref="SendRtp(MediaTrack, ReadOnlySpan{byte},
-        /// uint, bool, int)"/>, of the layer's source, its packets of its RID. False of a layer the peer does not take too.
+        /// Sends a payload on the layer of a simulcast track with the given RID: as <see cref="SendRtp(MediaTrack, ReadOnlySpan{byte},
+        /// uint, bool, int)"/>, from the layer's source, its packets carrying its RID. Also false for a layer the peer did not accept.
         /// </summary>
         public bool SendRtp(MediaTrack track, string rid, ReadOnlySpan<byte> payload, uint timestamp, bool marker, int payloadType)
         {
@@ -3377,8 +3388,8 @@ namespace SharpWebRTC
             return rid != null && SendParts(track, rid, payload, ReadOnlySpan<byte>.Empty, timestamp, marker, payloadType);
         }
 
-        // a payload of two parts, one after the other - of a packetizer, its payload format's header and the frame's data -
-        //  copied straight into the packet: of a RID of null, of the track's source, or of a layer's, its first
+        // a payload in two consecutive parts - from a packetizer, its payload format header and the frame's data - copied
+        //  straight into the packet: with a null RID, from the track's source, or for a simulcast track, its first layer's
         private bool SendParts(MediaTrack track, string rid, ReadOnlySpan<byte> header, ReadOnlySpan<byte> data, uint timestamp, bool marker, int payloadType)
         {
             if (track == null)
@@ -3402,7 +3413,7 @@ namespace SharpWebRTC
         public bool SendRtp(MediaTrack track, string rid, byte[] payload, int offset, int count, uint timestamp, bool marker, int payloadType)
             => SendRtp(track, rid, new ReadOnlySpan<byte>(payload, offset, count), timestamp, marker, payloadType);
 
-        // of a source of a track, of the extensions of its packets: the payload of its two parts
+        // sends the two-part payload from a source of a track, with the extensions its packets carry
         private bool Send(MediaTrack track, RtpSender sender, RtpExtensions extensions, ReadOnlySpan<byte> payloadHeader, ReadOnlySpan<byte> data, uint timestamp, bool marker, int payloadType)
         {
             var srtp = _srtp;
@@ -3421,7 +3432,7 @@ namespace SharpWebRTC
             bool paced = false;
             try
             {
-                // numbered and protected in one order, as SRTP's index of the source follows its sequence numbers
+                // numbered and protected in the same order, since the source's SRTP index follows its sequence numbers
                 lock (sender)
                 {
                     ushort sequence = sender.NextSequence;
@@ -3436,10 +3447,10 @@ namespace SharpWebRTC
                         extensions.Write(header.Slice(RtpHeaderLength), (ushort)Math.Max(0, transportSequence));
                     payloadHeader.CopyTo(buffer.AsSpan(SendRoom + headerLength));
                     data.CopyTo(buffer.AsSpan(SendRoom + headerLength + payloadHeader.Length));
-                    // of the packet, its payload whole: before SRTP protects it in place
+                    // the packet's whole payload, taken before SRTP protects it in place
                     ReadOnlySpan<byte> payload = buffer.AsSpan(SendRoom + headerLength, payloadLength);
-                    // of RTX negotiated of its format, its payload kept to be sent again of RTX - of one copy of the senders of the
-                    //  thread that send the same; else as SRTP protects it
+                    // with RTX negotiated for its format, its payload is kept for resending with RTX - one copy shared by the
+                    //  senders on the thread that send the same payload; otherwise it is kept as SRTP protected it
                     bool rtx = track.RtxOf(payloadType) >= 0;
                     if (rtx)
                         sender.Remember(sequence, header[1], timestamp, payload);
@@ -3447,21 +3458,22 @@ namespace SharpWebRTC
                         return false;
                     sender.NextSequence = unchecked((ushort)(sequence + 1));
                     sender.Sent(timestamp, payload.Length, format.ClockRate);
-                    // of no NACK negotiated of its format - of audio, as a rule: Opus has its FEC - none can ask for it again, so it
-                    //  is not kept: of each viewer of a server, a history of seconds of audio for nothing
+                    // with no NACK negotiated for its format - usually audio, since Opus has its own FEC - nobody can ask for it
+                    //  again, so it is not kept: otherwise each viewer of a server would hold seconds of audio history for nothing
                     if (!rtx && format.Feedback.Contains("nack"))
                         sender.Remember(sequence, buffer, protectedLength, true, SendRoom);
                     if (DropOutgoing?.Invoke(sequence) == true)
                         return true;
-                    // of video of the transport-wide sequence number, paced: the buffer the pacer's from now; of a source of a
-                    //  rate of its own, of none negotiated too, of the pacer's threads at its rate - of a server of many viewers,
-                    //  the sends of each packet to each of them not of the thread of the stream, which fell behind of them
+                    // video with the transport-wide sequence number is paced: the buffer belongs to the pacer from now on; for a
+                    //  source with its own rate, even without it negotiated, sent from the pacer's threads at its rate - for a
+                    //  server with many viewers, sending each packet to each of them happens off the stream's thread, which
+                    //  fell behind doing it
                     if (pacer != null && track.Kind == "video" && (transportSequence >= 0 || _options.PaceAtSourceRate))
                     {
                         paced = true;
                         return pacer.Send(buffer, protectedLength, transportSequence);
                     }
-                    // of audio, of the pacer's thread too, first: a stream of many viewers sends of the pacers' threads, not of one
+                    // audio also goes through the pacer's thread, at the front: a stream with many viewers sends from the pacers' threads, not one
                     if (pacer != null && track.Kind == "audio")
                     {
                         paced = true;
@@ -3485,7 +3497,7 @@ namespace SharpWebRTC
             }
         }
 
-        // the transport-wide sequence number of the next packet of any track (draft-holmer-rmcat-transport-wide-cc-extensions)
+        // the transport-wide sequence number for the next packet on any track (draft-holmer-rmcat-transport-wide-cc-extensions)
         private int _transportSequence;
 
         private ushort NextTransportSequence() => unchecked((ushort)Interlocked.Increment(ref _transportSequence));
@@ -3495,22 +3507,22 @@ namespace SharpWebRTC
             => SendRtp(track, new ReadOnlySpan<byte>(payload, offset, count), timestamp, marker, payloadType);
 
         /// <summary>
-        /// Sends an encoded frame of a track, at its RTP timestamp, of the payload type given - one of the formats the answer
-        /// took: of H.264, H.265 and H.266 an access unit of Annex B, of AV1 a temporal unit of OBUs, of VP9 a frame or a
-        /// superframe, of VP8 a frame, each in as many packets as it takes, the last marked; of Opus, G.711 and G.722 a frame, a
-        /// packet - of SharpRTP's packetizers, at first. False of a packet
-        /// of it not sent, as <see cref="SendRtp(MediaTrack, ReadOnlySpan{byte}, uint, bool, int)"/>, or of a payload type
-        /// not of the track. Of one thread at a time a track: the frame is the caller's again once it returns.
+        /// Sends an encoded frame on a track, at its RTP timestamp, with the given payload type - one of the formats the answer
+        /// accepted: for H.264, H.265 and H.266 an Annex B access unit, for AV1 a temporal unit of OBUs, for VP9 a frame or a
+        /// superframe, for VP8 a frame, each in as many packets as needed, the last one marked; for Opus, G.711 and G.722 one
+        /// frame per packet - using SharpRTP's packetizers by default. Returns false if one of its
+        /// packets was not sent, as <see cref="SendRtp(MediaTrack, ReadOnlySpan{byte}, uint, bool, int)"/>, or if the payload
+        /// type is not the track's. Call from one thread at a time per track; the caller may reuse the frame once it returns.
         /// </summary>
-        /// <exception cref="NotSupportedException">Of the format of a codec of no packetizer of <see cref="PeerConnectionOptions.Packetizers"/>.</exception>
+        /// <exception cref="NotSupportedException">When the format's codec has no packetizer in <see cref="PeerConnectionOptions.Packetizers"/>.</exception>
         public bool SendFrame(MediaTrack track, ReadOnlySpan<byte> frame, uint timestamp, int payloadType)
             => SendFrame(track, null, frame, timestamp, payloadType);
 
         /// <summary>
-        /// Sends an encoded frame of a layer of a track of simulcast, of its RID: as <see cref="SendFrame(MediaTrack,
-        /// ReadOnlySpan{byte}, uint, int)"/>, of the layer's source. Of a RID of null, of the track's.
+        /// Sends an encoded frame on the layer of a simulcast track with the given RID: as <see cref="SendFrame(MediaTrack,
+        /// ReadOnlySpan{byte}, uint, int)"/>, from the layer's source. With a null RID, from the track's source.
         /// </summary>
-        /// <exception cref="NotSupportedException">Of the format of a codec of no packetizer of <see cref="PeerConnectionOptions.Packetizers"/>.</exception>
+        /// <exception cref="NotSupportedException">When the format's codec has no packetizer in <see cref="PeerConnectionOptions.Packetizers"/>.</exception>
         public bool SendFrame(MediaTrack track, string rid, ReadOnlySpan<byte> frame, uint timestamp, int payloadType)
         {
             if (track == null)
@@ -3529,10 +3541,10 @@ namespace SharpWebRTC
             return writer.Packetizer.Packetize(frame, timestamp, writer);
         }
 
-        // of the tests: a packet sent as lost, of its sequence number, to have the peer ask for it again
+        // for the tests: treats a sent packet, by sequence number, as lost, so the peer asks for it again
         internal Func<ushort, bool> DropOutgoing { get; set; }
 
-        // of the tests and the browser check: a packet received as lost, of its source and sequence number
+        // for the tests and the browser check: treats a received packet, by source and sequence number, as lost
         internal Func<uint, ushort, bool> DropIncoming { get; set; }
 
         internal bool SendRtcp(ReadOnlySpan<byte> packet)
@@ -3554,9 +3566,9 @@ namespace SharpWebRTC
             }
         }
 
-        // of each track that sent, a sender report and its CNAME; of none, a receiver report; the blocks of the sources received
-        // in the first of them (RFC 3550 6.1, 6.4)
-        // the report timer's own, filled again each time rather than made anew: of one report at a time
+        // for each track that sent, a sender report and its CNAME; if none, a receiver report; the report blocks of the received
+        // sources go in the first of them (RFC 3550 6.1, 6.4)
+        // owned by the report timer, refilled each time rather than allocated anew: one report runs at a time
         private readonly List<ReportBlock> _reportBlocks = new List<ReportBlock>();
         private readonly List<MediaTrack> _reportingTracks = new List<MediaTrack>();
         private readonly SenderReport _senderReport = new SenderReport();
@@ -3593,7 +3605,7 @@ namespace SharpWebRTC
                     if (ReportDelay > TimeSpan.Zero)
                         Thread.Sleep(ReportDelay);
 
-                    // a report and its CNAME end to end, as a compound packet is, of the stack: a sender report of all its blocks at most
+                    // a report and its CNAME back to back, as a compound packet, on the stack: sized for a sender report with all its blocks
                     Span<byte> packet = stackalloc byte[RTCPUtilities.GetSenderReportLength(RTCPUtilities.MaxReportBlocks) + RTCPUtilities.GetSourceDescriptionLength(_cname)];
                     bool reported = false;
                     foreach (var track in sending)
@@ -3638,9 +3650,9 @@ namespace SharpWebRTC
             }
         }
 
-        // of the peer's packets of the transport-wide sequence number, the arrivals since the last: a feedback each 50 ms,
-        // after an empty receiver report, as a compound packet begins of one (RFC 3550 6.1); of more than one feedback tells
-        // of, several
+        // the arrivals of the peer's packets with the transport-wide sequence number since the last feedback: one feedback
+        // every 50 ms, after an empty receiver report, since a compound packet begins with one (RFC 3550 6.1); several if
+        // there are more than one feedback can carry
         private void SendTransportFeedback()
         {
             try
@@ -3653,11 +3665,11 @@ namespace SharpWebRTC
                 for (int i = 0, length; i < 8 && (length = _arrivals.Write(packet.Slice(8), _ssrc)) > 0; i++)
                     SendRtcp(packet.Slice(0, 8 + length));
 
-                // of the sources missing packets, a NACK of each, after the same empty report
+                // a NACK for each source missing packets, after the same empty report
                 long now = TransportFeedback.NowMicroseconds();
                 lock (_sync)
                 {
-                    // of the dictionary's own enumerator: of no allocation each 50 ms
+                    // uses the dictionary's own struct enumerator: no allocation every 50 ms
                     foreach (var nacks in _nacks.Values)
                     {
                         if (!Nacking)
@@ -3674,7 +3686,7 @@ namespace SharpWebRTC
             }
         }
 
-        // of each track that sent, its BYE (RFC 3550 6.6), in a compound packet that begins of a report as each does
+        // a BYE (RFC 3550 6.6) for each track that sent, in a compound packet that begins with a report, as every compound packet does
         private void SendGoodbyes()
         {
             List<MediaTrack> sending;
@@ -3691,7 +3703,7 @@ namespace SharpWebRTC
             }
         }
 
-        /// <summary>Asks the senders of a track for a key frame: a Picture Loss Indication of each of its sources (RFC 4585 6.3.1).</summary>
+        /// <summary>Asks the senders of a track for a key frame: a Picture Loss Indication for each of its sources (RFC 4585 6.3.1).</summary>
         public bool RequestKeyFrame(MediaTrack track)
         {
             bool sent = false;
@@ -3745,7 +3757,7 @@ namespace SharpWebRTC
             _closed = true;
             try
             {
-                // its data channels closed, of an ABORT the peer has before the close_notify
+                // closes its data channels, with an ABORT that reaches the peer before the close_notify
                 _channels?.Dispose();
                 _sctp?.Abort();
                 _sctp?.Dispose();
@@ -3758,7 +3770,7 @@ namespace SharpWebRTC
             _dtls?.Close();
             _earlyDtls = null;
             _agent?.Close();
-            // its keys' native resources, of no packet in protection then
+            // frees its keys' native resources, now that no packet is being protected
             (_srtp as IDisposable)?.Dispose();
             lock (_sync)
                 SignalingState = SignalingState.Closed;

@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 
 namespace SharpWebRTC.Tests
 {
-    /// <summary>Simulcast received (RFC 8853): the layers of the offer's RIDs answered, each of its source, and their retransmissions of the repaired RID.</summary>
+    /// <summary>Receiving simulcast (RFC 8853): the layers of the offer's RIDs answered, each on its own SSRC, and their retransmissions identified by the repaired RID.</summary>
     [TestClass]
     public class TestSimulcast
     {
@@ -27,7 +27,7 @@ namespace SharpWebRTC.Tests
 
             var received = new ConcurrentQueue<(uint Ssrc, string Rid, byte First)>();
             answerer.RtpPacketReceived += (s, e) => received.Enqueue((e.Ssrc, e.Rid, e.Buffer[e.PayloadOffset]));
-            // of the layer h, its 3rd packet lost: sent again of RTX, of the repaired RID
+            // layer h loses its 3rd packet, which is resent over RTX with the repaired RID
             int ofH = 0;
             offerer.DropOutgoing = sequence => false;
             for (int i = 0; i < 5; i++)
@@ -59,7 +59,7 @@ namespace SharpWebRTC.Tests
             using var offerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlling) });
             using var answerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlled) });
             var video = offerer.AddTrack("video", MediaDirection.SendOnly, new[] { "q", "f" }, new RtpFormat { PayloadType = 96, Name = "VP8", ClockRate = 90000 });
-            // as a browser answers: of no simulcast of its own
+            // as a browser that doesn't support simulcast answers
             string answer = await answerer.CreateAnswerAsync(await offerer.CreateOfferAsync());
             answer = string.Join("\r\n", answer.Split(new[] { "\r\n" }, StringSplitOptions.None).Where(l => !l.StartsWith("a=rid:") && !l.StartsWith("a=simulcast:")));
             offerer.SetAnswer(answer);
@@ -83,7 +83,7 @@ namespace SharpWebRTC.Tests
         {
             using var offerer = new TestOfferer { MidExtensionId = 1 };
             using var answerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlled) });
-            // of no "a=ssrc", as browsers offer simulcast: the layers of their RIDs, and RTX of the repaired RID
+            // with no "a=ssrc", as browsers offer simulcast: the layers identified by their RIDs, and RTX by the repaired RID
             string offer = offerer.CreateOffer();
             int video = offer.IndexOf("m=video");
             int audio = offer.IndexOf("m=audio");
@@ -112,7 +112,7 @@ namespace SharpWebRTC.Tests
             Assert.IsTrue(received.Where(r => r.Ssrc == 0xA).All(r => r.Rid == "q" && r.First == 1));
             Assert.IsTrue(received.Where(r => r.Ssrc == 0xB).All(r => r.Rid == "f" && r.First == 2));
 
-            // a retransmission of the layer f's first packet, of its own source, of the repaired RID alone
+            // a retransmission of layer f's first packet, on its own SSRC, identified only by the repaired RID
             offerer.SendRtp(0xC, 97, new byte[] { 0, 0, 2, 9 }, 0, true, (1, "0"), (11, "f"));
             await TestPeers.Until(() => received.Count == 7, "the retransmission");
             var repaired = received.Last();

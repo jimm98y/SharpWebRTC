@@ -1,5 +1,5 @@
 <Project>
-  <!-- after WPF's own, which leaves System.IO out -->
+  <!-- imported after WPF's own implicit usings, which leave out System.IO -->
   <ItemGroup>
     <Using Include="System.IO" />
     <Using Include="SharpWebRTC" />

@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // a microphone's raw sound processed - a low-pass filter - before it is played
+    // a microphone's raw sound processed with a low-pass filter before it is played
     public partial class MainWindow : Window
     {
         private readonly Microphone _microphone = new Microphone();
@@ -19,7 +19,7 @@ namespace Samples
                 var processed = (byte[])pcm.Clone();
                 for (int i = 0; lowPass && i < processed.Length; i += 2)
                 {
-                    // of one pole, at about 500 Hz
+                    // a one-pole filter at about 500 Hz
                     _filtered += 0.3 * ((short)(processed[i] | (processed[i + 1] << 8)) - _filtered);
                     (processed[i], processed[i + 1]) = ((byte)(short)_filtered, (byte)((short)_filtered >> 8));
                 }

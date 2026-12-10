@@ -4,7 +4,7 @@ using System.Windows.Threading;
 
 namespace Samples
 {
-    // a camera's video sent at the bitrate chosen, changed during the call, and the bitrate graphed
+    // a camera's video sent at the chosen bitrate, which can be changed during the call, and the bitrate graphed
     public partial class MainWindow : Window
     {
         private readonly DispatcherTimer _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -26,7 +26,7 @@ namespace Samples
                 long bytes = pc1.GetStats().Outbound.Sum(o => o.BytesSent), rate = (bytes - _bytes) * 8;
                 _bytes = bytes;
                 Rate.Text = $"{rate / 1000} kbps";
-                // the last minute, of 4 Mbps at the top
+                // the last minute, with 4 Mbps at the top
                 foreach (int i in Enumerable.Range(0, Graph.Points.Count))
                     Graph.Points[i] = new Point(Graph.Points[i].X - 10, Graph.Points[i].Y);
                 Graph.Points.Add(new Point(600, 146 - Math.Min(146, rate * 146 / 4_000_000)));

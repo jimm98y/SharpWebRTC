@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // an audio call, upgraded to video both ways: tracks added, negotiated again
+    // an audio call upgraded to video both ways: tracks added and negotiated again
     public partial class MainWindow : Window
     {
         private PeerConnection _pc1, _pc2;

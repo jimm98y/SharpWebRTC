@@ -26,24 +26,24 @@ using System.Diagnostics;
 namespace SharpWebRTC
 {
     /// <summary>
-    /// Transport-wide congestion control feedback (draft-holmer-rmcat-transport-wide-cc-extensions-01 3.1): of each packet of
-    /// the peer's of a transport-wide sequence number, whether and when it arrived, written of the arrivals recorded; and read
-    /// of the peer's feedback of the packets this side sent. Of no allocation: the arrivals are kept in a ring, a feedback is
-    /// written into a span of the caller's and read in place.
+    /// Transport-wide congestion control feedback (draft-holmer-rmcat-transport-wide-cc-extensions-01 section 3.1): for each
+    /// of the peer's packets with a transport-wide sequence number, whether and when it arrived, written from the recorded
+    /// arrivals; and the peer's feedback on the packets this side sent, read. Allocation-free: the arrivals are kept in a
+    /// ring, and a feedback is written into a span the caller provides and read in place.
     /// </summary>
     internal sealed class TransportFeedback
     {
         public const int Format = 15;
-        // the packets one feedback tells of at most: of 1-byte deltas, some 900 bytes
+        // the most packets one feedback reports: with 1-byte deltas, about 900 bytes
         public const int MaxPacketsPerFeedback = 400;
-        // the bytes a feedback is of at most: its header, its chunks, 2 bytes of each delta, its padding
+        // the most bytes a feedback takes: its header, its chunks, 2 bytes for each delta, and its padding
         public const int MaxLength = 20 + 2 * ((MaxPacketsPerFeedback + 6) / 7) + 2 * MaxPacketsPerFeedback + 4;
         private const int RingSize = 4096;
         private const long DeltaUnit = 250; // microseconds
         private const long ReferenceUnit = 64000; // microseconds
 
-        // the arrivals, of the unwrapped sequence number of each slot, of microseconds of the Stopwatch: of the first packet
-        // recorded, so that a connection that only sends keeps none of their 64 KB
+        // the arrivals: each slot's unwrapped sequence number and its arrival in Stopwatch microseconds; allocated with the
+        // first packet recorded, so a connection that only sends never holds their 64 KB
         private readonly object _lock = new object();
         private long[] _sequences;
         private long[] _arrivals;
@@ -54,7 +54,7 @@ namespace SharpWebRTC
 
         public static long NowMicroseconds() => (long)(Stopwatch.GetTimestamp() * (1_000_000.0 / Stopwatch.Frequency));
 
-        /// <summary>A packet of the peer's arrived, of its transport-wide sequence number and its source.</summary>
+        /// <summary>Records the arrival of a packet from the peer, by its transport-wide sequence number and its source.</summary>
         public void Record(ushort sequence, uint ssrc, long arrivalMicroseconds)
         {
             lock (_lock)
@@ -80,8 +80,8 @@ namespace SharpWebRTC
         }
 
         /// <summary>
-        /// A feedback of the arrivals since the last one, of <see cref="MaxPacketsPerFeedback"/> at most, into the span - of
-        /// <see cref="MaxLength"/> bytes; 0 of none to tell of.
+        /// Writes a feedback on the arrivals since the last one, at most <see cref="MaxPacketsPerFeedback"/>, into the span,
+        /// which must hold <see cref="MaxLength"/> bytes; returns 0 if there is nothing to report.
         /// </summary>
         public int Write(Span<byte> packet, uint senderSsrc)
         {
@@ -91,11 +91,11 @@ namespace SharpWebRTC
             {
                 if (_highest < 0 || _next > _highest)
                     return 0;
-                // of a gap larger than the ring, what was before it is told of no more
+                // after a gap larger than the ring, what came before it is no longer reported
                 long first = Math.Max(_next, _highest - RingSize + 1);
                 long last = Math.Min(_highest, first + MaxPacketsPerFeedback - 1);
 
-                // the reference time, of the first packet received; of none received, told of with the next that is
+                // the reference time, from the first packet received; if none was, report them with the next one that is
                 long reference = -1;
                 for (long s = first; s <= last && reference < 0; s++)
                 {
@@ -105,7 +105,7 @@ namespace SharpWebRTC
                 if (reference < 0)
                     return 0;
 
-                // of each packet its symbol and its delta; of a delta too large for 2 bytes, the feedback ends before it
+                // each packet's symbol and delta; a delta too large for 2 bytes ends the feedback before that packet
                 int count = 0;
                 int deltaBytes = 0;
                 long previous = reference * ReferenceUnit;
@@ -145,7 +145,7 @@ namespace SharpWebRTC
                 packet[17] = (byte)(referenceTime >> 8);
                 packet[18] = (byte)referenceTime;
                 packet[19] = _feedbackCount++;
-                // status vector chunks, of seven 2-bit symbols each
+                // status vector chunks, with seven 2-bit symbols each
                 int at = 20;
                 for (int c = 0; c < chunkCount; c++)
                 {
@@ -170,7 +170,7 @@ namespace SharpWebRTC
                         at += 2;
                     }
                 }
-                // padding, its count in its last byte (RFC 3550 6.4.1)
+                // padding, with its count in the last byte (RFC 3550 6.4.1)
                 for (; at < padded; at++)
                     packet[at] = 0;
                 if (padded != length)
@@ -187,7 +187,7 @@ namespace SharpWebRTC
             return _sequences[slot] == sequence;
         }
 
-        /// <summary>The packets a feedback tells of, of the RTCP packet whole, in the order of their sequence numbers; false of one malformed.</summary>
+        /// <summary>Reads the packets a feedback reports, from the whole RTCP packet, in sequence-number order; false if it is malformed.</summary>
         public static bool Read(ReadOnlySpan<byte> packet, IFeedbackReceiver receiver)
         {
             if (packet.Length < 20 || (packet[0] & 0x1F) != Format || packet[1] != 205)
@@ -197,13 +197,13 @@ namespace SharpWebRTC
                 end -= packet[packet.Length - 1];
             ushort baseSequence = BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(12));
             int count = BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(14));
-            // of the peer's clock of 64 ms, of 24 bits: wrapped each 12.4 days, of whatever its clock began of - read as it is,
-            //  not of a sign, of the receiver to unwrap (BandwidthEstimator)
+            // from the peer's 24-bit clock in 64 ms units: it wraps every 12.4 days and starts wherever its clock began - read
+            //  as is, unsigned, for the receiver to unwrap (BandwidthEstimator)
             int referenceTime = (packet[16] << 16) | (packet[17] << 8) | packet[18];
             if (count == 0)
                 return false;
 
-            // the deltas begin after the chunks: the chunks gone over twice, rather than their symbols kept
+            // the deltas begin after the chunks: the chunks are walked twice rather than storing their symbols
             int at = 20;
             for (int read = 0; read < count; read += Symbols(BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(at - 2))))
             {
@@ -246,14 +246,15 @@ namespace SharpWebRTC
             return true;
         }
 
-        // of a packet status chunk: the symbols it is of - a run of 13 bits of length, 14 of 1 bit, or 7 of 2 - and each
+        // a packet status chunk: how many symbols it holds - a run with a 13-bit length, 14 1-bit symbols, or 7 2-bit
+        // symbols - and each symbol
         private static int Symbols(int chunk) => (chunk & 0x8000) == 0 ? chunk & 0x1FFF : (chunk & 0x4000) == 0 ? 14 : 7;
 
         private static int Symbol(int chunk, int index)
             => (chunk & 0x8000) == 0 ? (chunk >> 13) & 0x03 : (chunk & 0x4000) == 0 ? (chunk >> (13 - index)) & 0x01 : (chunk >> (12 - 2 * index)) & 0x03;
     }
 
-    /// <summary>What a feedback tells of, packet by packet, in the order of their sequence numbers.</summary>
+    /// <summary>Receives what a feedback reports, packet by packet, in sequence-number order.</summary>
     internal interface IFeedbackReceiver
     {
         void BeginFeedback();

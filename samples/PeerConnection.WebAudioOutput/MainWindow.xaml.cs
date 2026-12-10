@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // a microphone's sound received on a peer connection, processed - its gain, a low-pass filter - before it is played
+    // a microphone's sound received on a peer connection and processed (gain, a low-pass filter) before it is played
     public partial class MainWindow : Window
     {
         public MainWindow() => InitializeComponent();
@@ -21,7 +21,7 @@ namespace Samples
                 for (int i = 0; i < pcm.Length; i += 2)
                 {
                     double sample = (short)(pcm[i] | (pcm[i + 1] << 8)) * gain;
-                    // of one pole, at about 500 Hz
+                    // a one-pole filter at about 500 Hz
                     filtered += 0.3 * (sample - filtered);
                     int result = (int)Math.Clamp(lowPass ? filtered : sample, short.MinValue, short.MaxValue);
                     (pcm[i], pcm[i + 1]) = ((byte)result, (byte)(result >> 8));

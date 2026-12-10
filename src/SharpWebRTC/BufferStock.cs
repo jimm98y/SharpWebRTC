@@ -25,17 +25,18 @@ using System.Diagnostics;
 namespace SharpWebRTC
 {
     /// <summary>
-    /// Buffers of one length the senders of the process share: what each lets go of its own trim, taken by the next that
-    /// needs one before a new one is made. Of a sender's own free buffers trimmed of the fewest free of a period, the next
-    /// period's peak a little higher made them again - of 200 viewers, 33 buffers a second. Of the process's, the peaks of
-    /// many senders are of a steadier sum. Of each period, as many as were never taken in it are let go to the GC.
+    /// Buffers of one length shared by all senders in the process: what each sender releases when it trims its own is taken
+    /// by the next one that needs a buffer, before a new one is allocated. When a sender trimmed its own free buffers down to
+    /// the lowest free count of a period, the next period's slightly higher peak allocated them again - with 200 viewers, 33
+    /// buffers a second. Across the process, the peaks of many senders add up to a steadier sum. Each period, as many
+    /// buffers as were never taken during it are released to the GC.
     /// </summary>
     internal sealed class BufferStock
     {
-        /// <summary>Of the payloads kept of the senders' histories, of their copies shared.</summary>
+        /// <summary>For the payloads kept in the senders' histories, and for their shared copies.</summary>
         public static readonly BufferStock History = new BufferStock(1500, 1 << 16);
 
-        /// <summary>Of the packets of the pacers.</summary>
+        /// <summary>For the pacers' packets.</summary>
         public static readonly BufferStock Pacer = new BufferStock(2048, 1 << 16);
 
         private readonly byte[][] _stock;
@@ -53,7 +54,7 @@ namespace SharpWebRTC
         /// <summary>The length of its buffers.</summary>
         public int Length { get; }
 
-        // of the tests
+        // for the tests
         internal int Count
         {
             get
@@ -63,7 +64,7 @@ namespace SharpWebRTC
             }
         }
 
-        /// <summary>A buffer of its length: of the stock, else a new one.</summary>
+        /// <summary>Takes a buffer of its length: from the stock, else a new one.</summary>
         public byte[] Take()
         {
             lock (_stock)
@@ -80,7 +81,7 @@ namespace SharpWebRTC
             return new byte[Length];
         }
 
-        /// <summary>A buffer back: of its length, to the stock while there is room; else to the GC.</summary>
+        /// <summary>Gives a buffer back: one of its length goes to the stock while there is room; anything else to the GC.</summary>
         public void Give(byte[] buffer)
         {
             if (buffer == null || buffer.Length != Length)

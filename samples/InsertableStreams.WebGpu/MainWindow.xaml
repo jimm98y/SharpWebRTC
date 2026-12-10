@@ -8,7 +8,7 @@
             <ColumnDefinition />
         </Grid.ColumnDefinitions>
         <ctrl:MediaControl x:Name="Video" VerticalAlignment="Top" Height="135" />
-        <!-- the video drawn on the faces of a cube, turning: of WPF's 3D, on the GPU -->
+        <!-- the video drawn on the faces of a turning cube with WPF's 3D, on the GPU -->
         <Viewport3D Grid.Column="1">
             <Viewport3D.Camera>
                 <PerspectiveCamera Position="0,0,4" LookDirection="0,0,-1" FieldOfView="60" />

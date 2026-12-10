@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // a callback of each frame received and decoded: its number, size, RTP timestamp and time since the one before
+    // a callback for each frame received and decoded: its number, size, RTP timestamp and the time since the previous one
     public partial class MainWindow : Window
     {
         public MainWindow() => InitializeComponent();

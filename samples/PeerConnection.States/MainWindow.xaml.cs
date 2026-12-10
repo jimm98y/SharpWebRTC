@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // a call's states as they change: of signaling, of ICE and of the connection, of both peers
+    // a call's signaling, ICE and connection states for both peers, as they change
     public partial class MainWindow : Window
     {
         public MainWindow() => InitializeComponent();
@@ -17,7 +17,7 @@ namespace Samples
             }
             pc1.AddTrack("audio", MediaDirection.SendOnly, Formats.Pcmu);
             string offer = await pc1.CreateOfferAsync();
-            // the ICE agent, of the first offer or answer
+            // the ICE agent exists from the first offer or answer
             pc1.IceAgent.StateChanged += (s, state) => Write($"pc1 ICE: {state}");
             Write($"pc1 signaling: {pc1.SignalingState}, ICE: {pc1.IceAgent.State}");
             string answer = await pc2.CreateAnswerAsync(offer);

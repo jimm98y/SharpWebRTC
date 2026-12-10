@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 
 namespace SharpWebRTC.Tests
 {
-    /// <summary>Data channels (RFC 8831) of two connections: of an offer of data alone, and of one with media.</summary>
+    /// <summary>Data channels (RFC 8831) between two connections: with an offer of data alone, and with one that also has media.</summary>
     [TestClass]
     public class TestDataChannels
     {
@@ -74,7 +74,7 @@ namespace SharpWebRTC.Tests
             answerer.DataChannelReceived += (s, e) => received.Enqueue(e.Channel);
             var chat = offerer.CreateDataChannel("chat");
 
-            // as the drafts before RFC 8841 had it
+            // in the form used by the drafts before RFC 8841
             string offer = (await offerer.CreateOfferAsync())
                 .Replace("UDP/DTLS/SCTP webrtc-datachannel", "DTLS/SCTP 5000").Replace("a=sctp-port:5000", "a=sctpmap:5000 webrtc-datachannel 1024");
             string answer = await answerer.CreateAnswerAsync(offer);
@@ -107,7 +107,7 @@ namespace SharpWebRTC.Tests
             offerer.SetAnswer(await answerer.CreateAnswerAsync(await offerer.CreateOfferAsync()));
             await Until(() => offerer.State == PeerConnectionState.Connected && answerer.State == PeerConnectionState.Connected, "both to connect\r\n" + string.Join("\r\n", trace));
 
-            // of the answerer, once connected: a renegotiation of its own offer
+            // the answerer, once connected, renegotiates with an offer of its own
             var received = new ConcurrentQueue<DataChannel>();
             offerer.DataChannelReceived += (s, e) => received.Enqueue(e.Channel);
             var needed = new TaskCompletionSource<bool>();

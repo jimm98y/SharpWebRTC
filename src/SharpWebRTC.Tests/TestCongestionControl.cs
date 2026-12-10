@@ -11,8 +11,8 @@ using System.Threading.Tasks;
 namespace SharpWebRTC.Tests
 {
     /// <summary>
-    /// Congestion control: transport-wide feedback written of the arrivals and read back, the estimate of a clear path, of a
-    /// path that builds a queue and of one that loses, the pace of the packets of video, and all of it of two connections.
+    /// Congestion control: transport-wide feedback written from the arrivals and read back; the estimate on a clear path, on a
+    /// path that builds a queue and on one that loses packets; the pacing of video packets; and all of it between two connections.
     /// </summary>
     [TestClass]
     public class TestCongestionControl
@@ -32,7 +32,7 @@ namespace SharpWebRTC.Tests
             var arrivals = new TransportFeedback();
             long time = 10_000_000_000;
             var expected = new List<(ushort, long?)>();
-            // across the wrap of the sequence numbers, of each tenth lost, and of a pause of 100 ms - a delta of 2 bytes
+            // across the sequence number wrap, with every tenth packet lost and a pause of 100 ms, which needs a 2-byte delta
             for (int i = 0; i < 300; i++)
             {
                 ushort sequence = unchecked((ushort)(65400 + i));
@@ -62,7 +62,7 @@ namespace SharpWebRTC.Tests
                     continue;
                 first ??= collector.Packets[i].Arrival;
                 firstExpected ??= expected[i].Item2;
-                // of the peer's clock, of units of 250 us: each as far from the first as it was
+                // in the peer's clock, in units of 250 us: each arrival is as far from the first as it was when recorded
                 long apart = collector.Packets[i].Arrival.Value - first.Value;
                 long expectedApart = expected[i].Item2.Value - firstExpected.Value;
                 Assert.IsTrue(Math.Abs(apart - expectedApart) < 500, $"of {i}: {apart} against {expectedApart}");
@@ -72,7 +72,7 @@ namespace SharpWebRTC.Tests
         [TestMethod]
         public void FeedbackOfARunRead()
         {
-            // as Chrome writes them: a run of 5 received of small deltas, then a run of 3 lost
+            // as Chrome writes them: a run of 5 received with small deltas, then a run of 3 lost
             byte[] packet =
             {
                 0x8F, 205, 0, 7, 0, 0, 0, 1, 0, 0, 0, 2,
@@ -89,8 +89,8 @@ namespace SharpWebRTC.Tests
             Assert.AreEqual((ushort)23, collector.Packets[7].Sequence);
         }
 
-        // the estimate of a path, of packets of 1000 bytes sent of a rate, each arriving as the path lets it: of its capacity
-        // and delay, and of each one in so many lost; told of each 50 ms
+        // the estimate for a path: 1000-byte packets sent at a given rate, each arriving as the path's capacity and delay
+        // allow, with one in every so many lost; feedback is given every 50 ms
         private static long Simulate(long start, double sendBitsPerSecond, double capacityBitsPerSecond, int lostOfEach, double seconds)
         {
             var estimator = new BandwidthEstimator(start, 30_000, 10_000_000);
@@ -120,8 +120,8 @@ namespace SharpWebRTC.Tests
             return estimator.Estimate;
         }
 
-        // a path of a capacity, its packets of 1000 bytes sent of a rate for so long, told of each 50 ms: of an estimator kept
-        // from one rate to the next, as of a probe
+        // a path with a given capacity, its 1000-byte packets sent at a given rate for a given time, with feedback every 50 ms;
+        // the estimator is kept from one rate to the next, as it is across a probe
         private sealed class SimulatedPath
         {
             public readonly BandwidthEstimator Estimator = new BandwidthEstimator(600_000, 30_000, 10_000_000);
@@ -129,9 +129,9 @@ namespace SharpWebRTC.Tests
             private readonly byte[] _packet = new byte[TransportFeedback.MaxLength];
             private readonly double _capacity;
             public long Now = 1_000_000;
-            // of each so many packets one lost; of 0, none
+            // one packet lost in every so many; 0 for none
             public int LostOfEach;
-            // the peer's clock, of microseconds, against this side's: its arrivals told of of it
+            // the offset of the peer's clock from this side's, in microseconds: the arrivals are reported in the peer's clock
             private readonly long _peerClock;
             private long _pathFree, _nextFeedback = 1_050_000;
             private ushort _sequence;
@@ -169,11 +169,11 @@ namespace SharpWebRTC.Tests
         [TestMethod]
         public void AProbeOfAClearPathRaisesTheEstimateAndItIsKept()
         {
-            // of a camera's 500 kb/s: of growth alone, held to half again of it
+            // at a camera's 500 kb/s, growth alone holds the estimate to one and a half times that
             var path = new SimulatedPath(100_000_000);
             path.Send(500_000, 10);
             Assert.IsTrue(path.Estimator.Estimate < 1_000_000, $"{path.Estimator.Estimate}");
-            // topped up to 4 Mb/s for a second: the estimate of it at once, and kept of the 500 kb/s after
+            // topped up to 4 Mb/s for a second: the estimate reaches it at once, and keeps it while 500 kb/s is sent afterwards
             path.Estimator.BeginProbe(path.Now);
             path.Send(4_000_000, 1);
             path.Estimator.ProbeSent(path.Now);
@@ -188,8 +188,8 @@ namespace SharpWebRTC.Tests
         [TestMethod]
         public void OfLossesTheEstimateIsNotGrownBackOfASenderOfLess()
         {
-            // probed to 4 Mb/s, then of a third of 4 Mb/s lost: cut; then of 500 kb/s of no loss - a stream switched down to -
-            //  no more than half again of it, not back to 4 of 5% each 300 ms
+            // probed to 4 Mb/s, then a third of 4 Mb/s lost: the estimate is cut; then at 500 kb/s with no loss (a stream
+            //  switched down) it grows to no more than one and a half times that, not back to 4 Mb/s by 5% every 300 ms
             var path = new SimulatedPath(100_000_000);
             path.Send(500_000, 5);
             path.Estimator.BeginProbe(path.Now);
@@ -209,7 +209,7 @@ namespace SharpWebRTC.Tests
         [TestMethod]
         public void AProbeOfANarrowPathRaisesNothing()
         {
-            // of a path of 1.5 Mb/s, a probe of 4 builds a queue: nothing of it taken
+            // on a 1.5 Mb/s path, a 4 Mb/s probe builds a queue, so its rate is not taken
             var path = new SimulatedPath(1_500_000);
             path.Send(500_000, 10);
             long before = path.Estimator.Estimate;
@@ -221,7 +221,7 @@ namespace SharpWebRTC.Tests
             Assert.IsTrue(path.Estimator.Estimate <= Math.Max(before, 1_500_000), $"{path.Estimator.Estimate}");
         }
 
-        // the peer's clock of feedback is of 24 bits of 64 ms: of 2^23 of them, 6.2 days, and wrapped of 2^24, 12.4
+        // the peer's feedback clock is 24 bits in units of 64 ms: 2^23 units take 6.2 days, and it wraps at 2^24, after 12.4
         [TestMethod]
         [DataRow(0L, DisplayName = "of a clock just begun")]
         [DataRow(536_870_912_000L + 1_000_000, DisplayName = "of a clock past 6.2 days")]
@@ -229,7 +229,7 @@ namespace SharpWebRTC.Tests
         [DataRow(1_073_741_824_000L - 3_000_000, DisplayName = "of a clock wrapped before it")]
         public void OfAnyClockOfThePeerItsFeedbackIsRead(long peerClock)
         {
-            // a clear path: the probe taken
+            // a clear path: the probe's rate is taken
             var clear = new SimulatedPath(100_000_000, peerClock);
             clear.Send(500_000, 10);
             clear.Estimator.BeginProbe(clear.Now);
@@ -239,7 +239,7 @@ namespace SharpWebRTC.Tests
             long rate = clear.Estimator.EndProbe(4_000_000);
             Assert.IsTrue(rate > 3_500_000, $"{rate}");
 
-            // a narrow one, sent more than it takes: of the queue building, the estimate below it
+            // a narrow path, sent more than it carries: as the queue builds, the estimate falls below its capacity
             var narrow = new SimulatedPath(1_500_000, peerClock);
             narrow.Send(1_000_000, 10);
             narrow.Send(3_000_000, 3);
@@ -255,7 +255,7 @@ namespace SharpWebRTC.Tests
             offerer.SetAnswer(await answerer.CreateAnswerAsync(await offerer.CreateOfferAsync()));
             await TestPeers.Until(() => offerer.State == PeerConnectionState.Connected && answerer.State == PeerConnectionState.Connected, "both to connect");
 
-            // of some 450 kb/s, a frame of 5 packets each 100 ms, while it probes for 3 Mb/s
+            // about 450 kb/s, a frame of 5 packets every 100 ms, while it probes for 3 Mb/s
             using var stop = new CancellationTokenSource();
             var sending = Task.Run(async () =>
             {
@@ -279,7 +279,7 @@ namespace SharpWebRTC.Tests
         [TestMethod]
         public async Task OfNoTransportFeedbackNoneNegotiated()
         {
-            // of either side not of it: neither the feedback nor the extension, and no packet of it
+            // when either side doesn't use it: neither the feedback nor the extension is negotiated, and no feedback packet is sent
             foreach (var (offers, answers) in new[] { (false, true), (true, false) })
             {
                 using var offerer = new PeerConnection(new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(SharpICE.IceRole.Controlling), TransportFeedback = offers });
@@ -295,7 +295,7 @@ namespace SharpWebRTC.Tests
                 await TestPeers.Until(() => offerer.State == PeerConnectionState.Connected && answerer.State == PeerConnectionState.Connected, "both to connect");
 
                 int feedbacks = 0;
-                // of each packet of the compound one, of an empty receiver report first
+                // check each packet in the compound packet, which starts with an empty receiver report
                 offerer.RtcpPacketReceived += (s, e) =>
                 {
                     for (int at = e.Offset; at + 4 <= e.Offset + e.Count; at += 4 + 4 * System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(e.Buffer.AsSpan(at + 2)))
@@ -326,7 +326,7 @@ namespace SharpWebRTC.Tests
         [TestMethod]
         public void TheEstimateFallsOfAQueue()
         {
-            // of 4 Mb/s sent on a path of 1: its queue grows
+            // 4 Mb/s sent on a 1 Mb/s path: its queue grows
             long estimate = Simulate(3_000_000, 4_000_000, 1_000_000, 0, 10);
             Assert.IsTrue(estimate < 1_500_000, $"{estimate}");
         }
@@ -345,7 +345,7 @@ namespace SharpWebRTC.Tests
             var done = new ManualResetEventSlim();
             using var pacer = new Pacer((buffer, length) => true, (sequence, length) => { if (Interlocked.Increment(ref sent) == 200) done.Set(); }, 4_000_000);
             var stopwatch = Stopwatch.StartNew();
-            // of 1 Mb at 4 Mb/s: a quarter of a second, less the burst its budget allows
+            // 1 Mb at 4 Mb/s takes a quarter of a second, less the burst its budget allows
             for (int i = 0; i < 200; i++)
                 pacer.Send(ArrayPool<byte>.Shared.Rent(625), 625, i);
             Assert.IsTrue(done.Wait(5000));
@@ -355,9 +355,10 @@ namespace SharpWebRTC.Tests
         [TestMethod]
         public void OfASourceOfItsOwnRateNoSlowerThanItComes()
         {
-            // of an estimate of 50 kb/s and video of 1 Mb/s: of the floor, a queue of a few packets; of none, of dozens. Each
-            //  packet of its time of a clock, not of a sleep after each: of the timer's 15.6 ms of Windows (of no process asking
-            //  it finer) a sleep of 10 ms is of 16, the video of 625 kb/s, and the queue of none of some 23 packets
+            // with an estimate of 50 kb/s and 1 Mb/s of video: with the floor, the queue holds a few packets; without it, dozens.
+            //  Each packet is timed by a clock, not by a sleep after each one: with Windows' 15.6 ms timer (when no process
+            //  asks for a finer one) a 10 ms sleep takes 16 ms, the video drops to 625 kb/s, and the queue without the floor
+            //  holds only some 23 packets
             int Queued(double sourceFactor)
             {
                 using var pacer = new Pacer((buffer, length) => true, (sequence, length) => { }, 50_000, sourceFactor);
@@ -389,7 +390,7 @@ namespace SharpWebRTC.Tests
         [TestMethod]
         public async Task ConnectionsOfOneCertificate()
         {
-            // of one certificate, two connections at once: each connects, of its fingerprint
+            // two connections at once with one certificate: each connects with that certificate's fingerprint
             var certificate = PeerConnectionCertificate.Generate();
             var options = new Func<SharpICE.IceRole, PeerConnectionOptions>(role => new PeerConnectionOptions { Ice = TestOfferer.LoopbackIce(role), Certificate = certificate });
             using var a1 = new PeerConnection(options(SharpICE.IceRole.Controlling));
@@ -411,7 +412,7 @@ namespace SharpWebRTC.Tests
         [TestMethod]
         public void SendsALongQueueInTwoSeconds()
         {
-            // of 4 Mb at 100 kb/s, 40 s of the rate: sent faster, in the 2 s of a queue at most
+            // 4 Mb at 100 kb/s would take 40 s at that rate: it is sent faster, within the queue's limit of 2 s
             int sent = 0;
             var done = new ManualResetEventSlim();
             using var pacer = new Pacer((buffer, length) => true, (sequence, length) => { if (Interlocked.Increment(ref sent) == 500) done.Set(); }, 100_000);
@@ -427,7 +428,7 @@ namespace SharpWebRTC.Tests
         {
             var order = new ConcurrentQueue<int>();
             var done = new ManualResetEventSlim();
-            // of 100 kb/s: the video queued for seconds, the audio sent of the thread at once, in its order
+            // at 100 kb/s the video is queued for seconds; the audio is sent by the pacer's thread at once, in order
             using var pacer = new Pacer((buffer, length) => true, (sequence, length) => { order.Enqueue(sequence); if (sequence == 1002) done.Set(); }, 100_000);
             for (int i = 0; i < 20; i++)
                 pacer.Send(ArrayPool<byte>.Shared.Rent(1000), 1000, i);
@@ -454,7 +455,7 @@ namespace SharpWebRTC.Tests
             offerer.BitrateEstimateChanged += (s, estimate) => estimates.Enqueue(estimate);
             int received = 0;
             answerer.RtpPacketReceived += (s, e) => Interlocked.Increment(ref received);
-            // of some 900 kb/s, of a frame of 10 packets each 100 ms, for 3 seconds
+            // about 900 kb/s: a frame of 10 packets every 100 ms, for 3 seconds
             var payload = new byte[1100];
             for (int frame = 0; frame < 30; frame++)
             {
@@ -480,7 +481,7 @@ namespace SharpWebRTC.Tests
 
             var estimates = new ConcurrentQueue<long>();
             offerer.BitrateEstimateChanged += (s, estimate) => estimates.Enqueue(estimate);
-            // a REMB of 200 kb/s: of a mantissa of 200000 >> 2 and an exponent of 2, of the video's source
+            // a REMB of 200 kb/s: mantissa 200000 >> 2 and exponent 2, for the video's SSRC
             byte[] remb = new byte[24];
             remb[0] = 0x80 | 15;
             remb[1] = 206;
@@ -499,8 +500,8 @@ namespace SharpWebRTC.Tests
         }
 
 #if NET
-        // alone: of the pacers' threads drained of the other tests' too, the queue's depth - and of it what the array pool
-        // holds - is of their timing
+        // runs alone: with the other tests' pacer threads draining too, the queue's depth (and so what the array pool
+        // holds) depends on their timing
         [TestMethod, DoNotParallelize]
         public async Task NoAllocationOfSendingPaced()
         {
@@ -520,10 +521,10 @@ namespace SharpWebRTC.Tests
                     Thread.Sleep(2);
                 }
             }
-            // of a thread of its own, warmed up first: of what the first packets make once, nothing after. Of a round now and
-            //  then some 40-56 bytes are counted of the thread of no allocation of ours - none traced of it, every allocation
-            //  traced, nor of a GC - so of up to 5 rounds, one of none: an allocation of each packet, or of each few, is of
-            //  every round
+            // on a thread of its own, warmed up first: whatever the first packets allocate once, nothing is allocated after. Now
+            //  and then a round counts some 40-56 bytes on the thread that none of our code allocates (none shows up with every
+            //  allocation traced, and no GC is involved), so of up to 5 rounds one must allocate nothing: an allocation for each
+            //  packet, or for every few, would show up in every round
             var rounds = new List<long>();
             var thread = new Thread(() =>
             {

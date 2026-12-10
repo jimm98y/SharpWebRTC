@@ -35,10 +35,11 @@ using System.Threading.Tasks;
 namespace SharpWebRTC.BrowserCheck
 {
     /// <summary>
-    /// The polite side of perfect negotiation, of a page's WebSocket: of an offer of the page's while its own is under way, it
-    /// rolls back and answers. What comes of the page is done one at a time, in its order, and what it sends goes before the
-    /// next is done: the signaling channel keeps the order of each side's messages, as the pattern has it. Of the page's
-    /// first video, its packets sent back on each track it asks for; of each track, what came of it, told of twice a second.
+    /// The polite side of perfect negotiation over a page's WebSocket: if the page's offer arrives while its own is under way,
+    /// it rolls back and answers. Messages from the page are handled one at a time, in order, and anything sent in response
+    /// goes out before the next is handled: the signaling channel preserves the order of each side's messages, as the
+    /// pattern requires. Packets of the page's first video are sent back on each track the page asks for; what was received
+    /// on each track is reported twice a second.
     /// </summary>
     internal sealed class Session
     {
@@ -57,19 +58,19 @@ namespace SharpWebRTC.BrowserCheck
         private int _offers;
         private int _forwarded;
         private int _estimates;
-        // of the page's first video, while lossy: the packets dropped once each, and those of them that came again
+        // for the page's first video, while lossy: the packets dropped (each only once), and which of them arrived again
         private readonly ConcurrentDictionary<(uint, ushort), bool> _dropped = new ConcurrentDictionary<(uint, ushort), bool>();
         private volatile bool _lossy;
-        // of the losses asked for: one packet in so many
+        // the requested loss rate: one packet in this many
         private volatile int _lossOfEach = 20;
-        // of what is sent back, while lossy: one packet in 20 lost the first time it goes
+        // for what is sent back, while lossy: one packet in 20 is lost the first time it is sent
         private volatile bool _lossyOut;
         private readonly ConcurrentDictionary<ushort, bool> _droppedOut = new ConcurrentDictionary<ushort, bool>();
         private int _recovered;
-        // of each source, the last sequence number handed up, and those handed up out of their order
+        // for each source, the last sequence number delivered, and how many were delivered out of order
         private readonly ConcurrentDictionary<uint, ushort> _last = new ConcurrentDictionary<uint, ushort>();
         private int _outOfOrder;
-        // of simulcast, the packets of each layer of each track, and the sources of each
+        // for simulcast, the packet count of each layer of each track, and each layer's source
         private readonly ConcurrentDictionary<(MediaTrack, string), int> _layerPackets = new ConcurrentDictionary<(MediaTrack, string), int>();
         private readonly ConcurrentDictionary<(MediaTrack, string), uint> _layerSources = new ConcurrentDictionary<(MediaTrack, string), uint>();
         private readonly Random _random = new Random(1);
@@ -87,7 +88,7 @@ namespace SharpWebRTC.BrowserCheck
             using var connection = _connection = new PeerConnection(new PeerConnectionOptions
             {
                 Trace = _verbose ? (Action<string>)(line => Console.WriteLine("  " + line)) : null,
-                // in order, though what is lost comes again later
+                // deliver in order, even though lost packets arrive again later
                 ReorderDelay = TimeSpan.FromMilliseconds(300),
             });
             connection.TrackAdded += (s, track) =>
@@ -97,7 +98,7 @@ namespace SharpWebRTC.BrowserCheck
                     _source = track;
             };
             connection.RtpPacketReceived += OnRtp;
-            // of each channel the page opens, its messages echoed
+            // echo the messages on each channel the page opens
             connection.DataChannelReceived += (s, e) =>
             {
                 var channel = e.Channel;
@@ -110,7 +111,7 @@ namespace SharpWebRTC.BrowserCheck
                         channel.Send(m.Text);
                 };
             };
-            // of the page's key frame asked of a track sent back, one asked of the page
+            // when the page requests a key frame on a track sent back to it, request one from the page
             connection.KeyFrameRequested += (s, track) =>
             {
                 var source = _source;
@@ -131,7 +132,7 @@ namespace SharpWebRTC.BrowserCheck
                 }
                 return _droppedOut.TryAdd(sequence, true);
             };
-            // of the page's first video, while lossy, one packet in 20 lost the first time it comes
+            // while lossy, one packet in 20 of the page's first video (one in 7 during the FEC check) is lost the first time it arrives
             connection.DropIncoming = (ssrc, sequence) =>
             {
                 var source = _source;
@@ -200,7 +201,7 @@ namespace SharpWebRTC.BrowserCheck
                 case "offer":
                     if (_connection.SignalingState == SignalingState.HaveLocalOffer)
                     {
-                        // glare, of the polite side: its own offer rolled back, the page's answered
+                        // glare, as the polite side: roll back its own offer and answer the page's
                         _connection.Rollback();
                         Interlocked.Increment(ref _rollbacks);
                         Console.WriteLine("Glare: rolled back its offer");
@@ -230,7 +231,7 @@ namespace SharpWebRTC.BrowserCheck
                     Console.WriteLine($"Lossy: {_lossy}");
                     break;
                 case "fec":
-                    // of the page's first video lossy, and of a round trip the page finds longer: its FEC
+                    // make the page's first video lossy and the round trip the page measures longer, so that the page uses FEC
                     _lossy = message.GetProperty("on").GetBoolean();
                     _connection.ReportDelay = _lossy ? TimeSpan.FromMilliseconds(150) : TimeSpan.Zero;
                     _connection.Nacking = !_lossy;
@@ -260,13 +261,13 @@ namespace SharpWebRTC.BrowserCheck
             }
         }
 
-        // a track that sends the page's first video back, of its formats as negotiated; sendrecv, as a browser's addTrack
-        // takes the transceiver of it once the page adds a video of its own (WebRTC 5.1, addTrack), and sends on it
+        // adds a track that sends the page's first video back, in its negotiated formats; sendrecv, because once the page
+        // adds a video of its own, the browser's addTrack reuses this transceiver (WebRTC 5.1, addTrack) and sends on it
         private void AddTrack(string[] rids = null)
         {
             var source = _source ?? throw new InvalidOperationException("Of no video of the page's yet, nothing to send back.");
             var formats = source.Formats.Select(f => new RtpFormat { PayloadType = f.PayloadType, Name = f.Name, ClockRate = f.ClockRate, Channels = f.Channels, Parameters = f.Parameters }).ToArray();
-            // of simulcast, of its layers, each of the same video: sent of those the page takes
+            // for simulcast, every layer carries the same video; only the layers the page accepts are sent
             var track = rids != null ? _connection.AddTrack("video", MediaDirection.SendOnly, rids, formats) : _connection.AddTrack("video", MediaDirection.SendRecv, formats);
             lock (_forwards)
                 _forwards.Add(track);
@@ -354,7 +355,7 @@ namespace SharpWebRTC.BrowserCheck
             }
         }
 
-        // of the stats, what the page compares with its own
+        // the stats that the page compares with its own
         private static object Stats(PeerConnectionStats stats) => new
         {
             roundTripTime = stats.RoundTripTime?.TotalSeconds,

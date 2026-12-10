@@ -7,17 +7,17 @@ using System.Diagnostics;
 namespace Samples
 {
     /// <summary>
-    /// The H.264 video of an MP4 file, played in a loop as it was recorded: each access unit as Annex B, its parameter sets in
-    /// front of each key frame, of its time on the 90 kHz clock of RTP. On a thread of its own, until disposed.
+    /// Plays the H.264 video of an MP4 file in a loop at its recorded pace: each access unit as Annex B, with the parameter
+    /// sets in front of each key frame and its time on RTP's 90 kHz clock. Runs on a dedicated thread until disposed.
     /// </summary>
     public sealed class Mp4Video : IDisposable
     {
         private readonly CancellationTokenSource _stop = new CancellationTokenSource();
 
-        /// <summary>Of the file given, or of the bunny next to the app.</summary>
+        /// <summary>Plays the given file, or the bunny video next to the app.</summary>
         public Mp4Video(string path = null) => new Thread(() => Run(path ?? Path.Combine(AppContext.BaseDirectory, "bunny.mp4"))) { IsBackground = true }.Start();
 
-        /// <summary>Of each access unit, Annex B, of its length and its timestamp of 90 kHz.</summary>
+        /// <summary>Raised for each Annex B access unit with its length and its 90 kHz timestamp.</summary>
         public event Action<byte[], int, uint> AccessUnit;
 
         private void Run(string path)
@@ -46,7 +46,7 @@ namespace Samples
                     if (start < 0)
                         start = sample.PTS;
                     last = (sample.PTS - start) * 90000 / track.Timescale;
-                    // shown at its time
+                    // wait until it is due
                     long due = (played + last) * 10000 / 90;
                     if (due > clock.Elapsed.Ticks)
                         Thread.Sleep(TimeSpan.FromTicks(due - clock.Elapsed.Ticks));
@@ -65,7 +65,7 @@ namespace Samples
         public void Dispose() => _stop.Cancel();
     }
 
-    /// <summary>Access units of H.264, Annex B, recorded to an MP4 file, each as long as till the next.</summary>
+    /// <summary>Records H.264 Annex B access units to an MP4 file; each one lasts until the next.</summary>
     public sealed class Mp4Recorder : IDisposable
     {
         private readonly Stream _file;

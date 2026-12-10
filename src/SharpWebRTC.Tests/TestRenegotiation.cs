@@ -7,9 +7,9 @@ using System.Threading.Tasks;
 namespace SharpWebRTC.Tests
 {
     /// <summary>
-    /// Offers and answers after the first, of either side, on the connection as it is: a track added, stopped, of its
-    /// direction changed; the media descriptions kept in their places; ICE and DTLS as they were; NegotiationNeeded and
-    /// TrackAdded; and a later offer refused, of nothing of the connection changed.
+    /// Offers and answers after the first, from either side, on the existing connection: a track added, stopped, or with its
+    /// direction changed; the media descriptions kept in their places; ICE and DTLS unchanged; NegotiationNeeded and
+    /// TrackAdded; and a later offer refused, leaving the connection unchanged.
     /// </summary>
     [TestClass]
     public class TestRenegotiation
@@ -40,7 +40,7 @@ namespace SharpWebRTC.Tests
             await Until(() => offerer.State == PeerConnectionState.Connected && answerer.State == PeerConnectionState.Connected, "both to connect\r\n" + string.Join("\r\n", trace));
         }
 
-        // an offer of the one, answered by the other
+        // an offer from one side, answered by the other
         private static async Task Negotiate(PeerConnection offerer, PeerConnection answerer)
             => offerer.SetAnswer(await answerer.CreateAnswerAsync(await offerer.CreateOfferAsync()));
 
@@ -48,7 +48,7 @@ namespace SharpWebRTC.Tests
 
         private static RtpFormat Opus() => new RtpFormat { PayloadType = 111, Name = "opus", ClockRate = 48000, Channels = 2 };
 
-        // of an event raised, its count, as it is raised
+        // counts how many times an event is raised, as it is raised
         private static Func<int> Count(Action<Action> subscribe)
         {
             int count = 0;
@@ -56,7 +56,7 @@ namespace SharpWebRTC.Tests
             return () => System.Threading.Volatile.Read(ref count);
         }
 
-        // the packets of a track, as they come
+        // the track of each packet received, as it arrives
         private static ConcurrentQueue<MediaTrack> Received(PeerConnection connection)
         {
             var received = new ConcurrentQueue<MediaTrack>();
@@ -73,7 +73,7 @@ namespace SharpWebRTC.Tests
             var audio = offerer.AddTrack("audio", MediaDirection.SendOnly, Opus());
             var atAnswerer = Received(answerer);
             string answer = await answerer.CreateAnswerAsync(await offerer.CreateOfferAsync());
-            // of the pranswer, media begun, the offer still under way
+            // with the pranswer, media starts while the offer is still under way
             offerer.SetAnswer(answer, provisional: true);
             Assert.AreEqual(SignalingState.HaveRemotePrAnswer, offerer.SignalingState);
             await Until(() => offerer.State == PeerConnectionState.Connected, "the offerer to connect of the pranswer");
@@ -109,7 +109,7 @@ namespace SharpWebRTC.Tests
             await Until(() => needed() == 1, "NegotiationNeeded of the track added");
             await Negotiate(offerer, answerer);
 
-            // the audio in its place, the video after it, of a mid of its own; the answerer's of it, made to receive
+            // the audio stays in its place and the video follows with a mid of its own; the answerer's track for it receives
             var offer = SessionDescription.Parse(offerer.LocalDescription.ToString());
             CollectionAssert.AreEqual(new[] { "audio", "video" }, offer.Media.Select(m => m.Kind).ToArray());
             CollectionAssert.AreEqual(new[] { "0", "1" }, offer.BundleGroup.ToArray());
@@ -122,7 +122,7 @@ namespace SharpWebRTC.Tests
             Assert.AreEqual(SignalingState.Stable, offerer.SignalingState);
             Assert.AreEqual(SignalingState.Stable, answerer.SignalingState);
 
-            // ICE and DTLS as they were
+            // ICE and DTLS are unchanged
             Assert.AreEqual(ufrag, offerer.IceAgent.LocalUfrag);
             Assert.AreSame(pair, answerer.IceAgent.SelectedPair);
             Assert.AreEqual(PeerConnectionState.Connected, answerer.State);
@@ -150,7 +150,7 @@ namespace SharpWebRTC.Tests
             string dtlsRole = answerer.LocalDescription.Media[0].GetAttribute("setup");
             Assert.AreEqual(0, added.Count, "of an answerer of no track, nothing sent back");
 
-            // the answerer offers now: of the first offerer, the answer
+            // now the answerer offers, and the first offerer answers
             var needed = Count(raise => answerer.NegotiationNeeded += (s, e) => raise());
             var video = answerer.AddTrack("video", H264());
             await Until(() => needed() == 1, "NegotiationNeeded of the answerer's track");
@@ -203,7 +203,7 @@ namespace SharpWebRTC.Tests
             Assert.AreEqual(MediaDirection.Inactive, stopped.CurrentDirection);
             Assert.AreEqual(0, answerer.LocalDescription.Media[0].Port);
 
-            // the audio as it was; and of an offer after, of the answerer's, the video's place kept still
+            // the audio is unaffected; and in a later offer from the answerer, the video's place is still kept
             Assert.IsTrue(offerer.SendRtp(audio, new byte[50], 0, false, 111));
             await Until(() => atAnswerer.Any(t => t.Kind == "audio"), "the audio after the video stopped");
             await Negotiate(answerer, offerer);
@@ -225,7 +225,7 @@ namespace SharpWebRTC.Tests
             Assert.AreEqual(MediaDirection.RecvOnly, received.CurrentDirection);
             var atOfferer = Received(offerer);
 
-            // the answerer's track made of the offer to send too: of its offer, the offerer's sendonly leaves it receiving
+            // the answerer's track, created from the offer, set to send too: the offerer answers its offer as sendonly, so it still only receives
             received.Direction = MediaDirection.SendRecv;
             Assert.AreEqual(MediaDirection.RecvOnly, received.CurrentDirection, "as it was, until negotiated");
             await Negotiate(answerer, offerer);
@@ -233,7 +233,7 @@ namespace SharpWebRTC.Tests
             Assert.AreEqual(MediaDirection.RecvOnly, received.CurrentDirection);
             Assert.IsFalse(answerer.SendRtp(received, new byte[10], 0, false, 96));
 
-            // the offerer's track to receive too: both send
+            // the offerer's track set to receive too: both sides send
             video.Direction = MediaDirection.SendRecv;
             await Negotiate(offerer, answerer);
             Assert.AreEqual(MediaDirection.SendRecv, video.CurrentDirection);
@@ -242,7 +242,7 @@ namespace SharpWebRTC.Tests
                 Assert.IsTrue(answerer.SendRtp(received, new byte[100], (uint)(3000 * i), true, 96));
             await Until(() => atOfferer.Count(t => t == video) >= 3, "the answerer's video at the offerer\r\n" + string.Join("\r\n", trace));
 
-            // and back to sending alone: of the answer, receiving nothing
+            // and back to sending only: after the answer, it receives nothing
             video.Direction = MediaDirection.SendOnly;
             await Negotiate(offerer, answerer);
             Assert.AreEqual(MediaDirection.SendOnly, video.CurrentDirection);
@@ -263,14 +263,14 @@ namespace SharpWebRTC.Tests
             var directions = answerer.Tracks.Select(t => (t.Mid, t.CurrentDirection)).ToList();
 
             string offer = await offerer.CreateOfferAsync();
-            // its media descriptions of another order
+            // its media descriptions in a different order
             var reordered = SessionDescription.Parse(offer);
             reordered.Media.Reverse();
             await Assert.ThrowsExactlyAsync<NotSupportedException>(() => answerer.CreateAnswerAsync(reordered.ToString()));
-            // the DTLS roles turned: the answerer, the client, of an offer that is the active one too
+            // the DTLS roles swapped: the answerer is the client, and the offer claims to be active too
             Assert.AreEqual("active", description.Media[0].GetAttribute("setup"));
             await Assert.ThrowsExactlyAsync<NotSupportedException>(() => answerer.CreateAnswerAsync(offer.Replace("a=setup:actpass", "a=setup:active")));
-            // another fingerprint
+            // a different fingerprint
             var other = SessionDescription.Parse(offer);
             string fingerprint = other.Media[0].GetAttribute("fingerprint");
             await Assert.ThrowsExactlyAsync<NotSupportedException>(() => answerer.CreateAnswerAsync(offer.Replace(fingerprint, "sha-256 " + string.Join(":", Enumerable.Repeat("AB", 32)))));
@@ -279,7 +279,7 @@ namespace SharpWebRTC.Tests
             CollectionAssert.AreEqual(directions, answerer.Tracks.Select(t => (t.Mid, t.CurrentDirection)).ToList());
             Assert.AreEqual(SignalingState.Stable, answerer.SignalingState);
 
-            // the offer as it was, answered
+            // the unmodified offer is answered
             offerer.SetAnswer(await answerer.CreateAnswerAsync(offer));
             Assert.AreEqual(SignalingState.Stable, offerer.SignalingState);
         }
@@ -292,7 +292,7 @@ namespace SharpWebRTC.Tests
             using var answerer = Create(SharpICE.IceRole.Controlled, trace, "answerer");
             offerer.AddTrack("video", H264());
             Task<string> reoffer = null;
-            // of the negotiation done when it is told of: an offer of its own, at once
+            // the negotiation is complete by the time the event is raised, so it can make an offer of its own at once
             answerer.TrackAdded += (s, track) => reoffer = answerer.CreateOfferAsync();
 
             await Connect(offerer, answerer, trace);
@@ -317,7 +317,7 @@ namespace SharpWebRTC.Tests
 
             await Connect(offerer, answerer, trace);
             string offer = await offerer.CreateOfferAsync();
-            // of a change while the offer is under way: once answered
+            // a change while the offer is under way is signaled once the offer is answered
             video.Direction = MediaDirection.SendRecv;
             await Task.Delay(100);
             Assert.AreEqual(0, needed(), "not while the offer is under way");

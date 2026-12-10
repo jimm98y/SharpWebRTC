@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace Samples
 {
-    // a camera's video sent of the codec chosen before the call
+    // a camera's video sent in the codec chosen before the call
     public partial class MainWindow : Window
     {
         public MainWindow() => InitializeComponent();

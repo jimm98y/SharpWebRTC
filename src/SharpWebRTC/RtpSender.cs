@@ -29,53 +29,54 @@ using System.Threading;
 namespace SharpWebRTC
 {
     /// <summary>
-    /// The source of a track that sends: its SSRC, its sequence numbers - from a random first (RFC 3550 5.1) - what a sender
-    /// report says of it, and the packets it sent last, as SRTP protected them, to send again of a NACK (RFC 4585 6.2.1). Its
-    /// lock is the one of the order its packets are numbered and protected in.
+    /// The source of a sending track: its SSRC, its sequence numbers - starting from a random one (RFC 3550 section 5.1) -
+    /// what a sender report says about it, and the packets it sent last, as SRTP protected them, to resend on a NACK
+    /// (RFC 4585 section 6.2.1). Its packets are numbered and protected in order under its lock.
     /// </summary>
     internal sealed class RtpSender
     {
-        // a packet sent again at most once of this long: of a NACK that asks of it again and again, the first alone answered
+        // a packet is resent at most once in this interval: when NACKs ask for it again and again, only the first is answered
         private static readonly long RetransmitInterval = Stopwatch.Frequency / 4;
 
         private readonly byte[][] _history;
         private readonly int[] _lengths;
         private readonly ushort[] _sequences;
         private readonly long[] _retransmitted;
-        // of each packet kept, whether it is kept as SRTP protected it - sent again as it went - or as it was before, of RTX
+        // for each kept packet, whether it is kept as SRTP protected it (resent as it went) or as it was before, for RTX
         private readonly bool[] _protected;
         private readonly int _budgetPerSecond;
         private double _budget;
         private long _budgetAt;
 
-        // as libwebrtc's history: a packet kept of max(1 s, 3 RTT) - a NACK of later is of a frame the peer gave up - its buffer
-        // then let go to the next packet's, so that what a sender keeps is of its busiest second, not the 768 KB of 512 slots
-        // full. Kept, not left to the GC: of buffers of a second each, a key frame's burst of them died of each gen1 collection.
-        // But not kept for ever: of each period, as many as were never taken in it - the fewest free of it - are let go, so of a
-        // history shrunk (of an RTT fallen, of bursts past) the free are of its recent need, not of its peak - of 400 viewers of
-        // an RTT of seconds, 1.5 MB of each sender held on.
+        // as in libwebrtc's history: a packet is kept for max(1 s, 3 RTT) - a later NACK is for a frame the peer has given up
+        // on - and its buffer is then freed for the next packet, so a sender keeps only its busiest second, not the 768 KB of
+        // 512 full slots. The buffers are kept, not left to the GC: when each lived a second, a key frame's burst of them died
+        // in every gen1 collection. But not forever: each period, as many as were never taken during it - the lowest free
+        // count in it - are released, so once the history shrinks (the RTT has fallen, the bursts are over) the free buffers
+        // match its recent need, not its peak - with 400 viewers and an RTT of seconds, each sender held on to 1.5 MB.
         private readonly long[] _storedAt;
         private readonly long _keepFor;
         private int _evict;
         private readonly byte[][] _free;
         private int _freeCount;
-        // of the buffers free none used of so long let go: of 5 s, of a stream's bitrate of the seconds after, of 1000 viewers
-        //  4 MB/s made again, living past the young generation, of a gen1 of 700 MB garbage
+        // free buffers unused for this long are released: with 5 s, the stream's bitrate over the following seconds was
+        //  allocated again - with 1000 viewers 4 MB/s, living past the young generation, a gen1 of 700 MB of garbage
         private readonly long _trimEvery;
         private long _trimmedAt;
         private int _freeLow;
-        // of a packet of RTX, its payload alone kept - of a buffer of its slot, or of one many senders share - its marker and
-        //  payload type and its timestamp: RTX sends nothing else of it again; of the first such packet
+        // for an RTX packet, only its payload is kept - in its slot's buffer, or in one many senders share - along with its
+        //  marker, payload type and timestamp: RTX resends nothing else of it; allocated with the first such packet
         private (byte MarkerAndType, uint Timestamp, ReadOnlyMemory<byte> Payload, SharedPayload Owner)[] _shared;
-        // of the thread's last payloads: of a server sending a packet of a stream to each of its viewers in turn, the second of
-        //  them makes a copy of it all the others keep - of 1000 viewers, 2 copies rather than 1000 - matched byte of byte, of
-        //  the length and a print of the bytes of the last of no copy shared, that a stream of one viewer makes none. The copy
-        //  is of a pool, counted of the thread and of every slot that keeps it, and back to it of the last let go: of a camera of
-        //  many viewers, a copy of each of its packets was made and dropped
+        // the thread's last payloads: when a server sends a stream's packet to each of its viewers in turn, the second viewer
+        //  makes a copy that all the others keep - with 1000 viewers, 2 copies rather than 1000 - matched byte for byte, after
+        //  comparing the length and a fingerprint of the bytes with the last payload that was not shared, so a stream with one
+        //  viewer makes no copy. The copy comes from a pool, is reference-counted by the thread and by every slot that keeps
+        //  it, and goes back to the pool when the last one releases it: otherwise, for a camera with many viewers, a copy of
+        //  each of its packets was made and dropped
         [ThreadStatic] private static SharedPayload t_shared;
         [ThreadStatic] private static int t_length;
         [ThreadStatic] private static ulong t_print;
-        // the header of a packet of a payload kept, rebuilt of its retransmission: of the sender's lock
+        // the header of a packet whose payload alone is kept, rebuilt when it is retransmitted; guarded by the sender's lock
         private readonly byte[] _header = new byte[12];
 
         public RtpSender(uint ssrc, ushort firstSequence, int history, int retransmissionsPerSecond = 200, uint rtxSsrc = 0, ushort firstRtxSequence = 0, double keepSeconds = 1, double trimSeconds = 30)
@@ -101,12 +102,12 @@ namespace SharpWebRTC
 
         public uint Ssrc { get; }
 
-        // the buffers free to take, of the tests
+        // the free buffers available to take, for the tests
         internal int FreeBuffers => _freeCount;
 
         public ushort NextSequence { get; set; }
 
-        /// <summary>The source of its retransmissions of RTX (RFC 4588), of their own sequence numbers.</summary>
+        /// <summary>The SSRC of its RTX retransmissions (RFC 4588), which have their own sequence numbers.</summary>
         public uint RtxSsrc { get; }
 
         public ushort NextRtxSequence { get; set; }
@@ -117,10 +118,10 @@ namespace SharpWebRTC
 
         public bool HasSent => PacketCount > 0;
 
-        // of the stats: the retransmissions sent, the NACKs, PLIs and FIRs received; of _sync's Interlocked
+        // for the stats: the retransmissions sent, and the NACKs, PLIs and FIRs received; updated with Interlocked, not under PeerConnection's _sync
         public long Retransmitted, NacksReceived, Plis, Firs;
 
-        // of the peer's last report of it, and the round trip of it; of its lock
+        // the peer's last report about it, and the round trip computed from it; guarded by its lock
         public SharpRTCP.ReportBlock RemoteReport;
         public TimeSpan? RoundTripTime;
 
@@ -128,7 +129,7 @@ namespace SharpWebRTC
         private long _lastSentAt;
         private int _clockRate;
 
-        /// <summary>A packet sent: of its timestamp, its payload's length, and the clock of its format.</summary>
+        /// <summary>Records a sent packet, given its timestamp, its payload's length, and its format's clock rate.</summary>
         public void Sent(uint timestamp, int payloadLength, int clockRate)
         {
             PacketCount++;
@@ -138,7 +139,7 @@ namespace SharpWebRTC
             _clockRate = clockRate;
         }
 
-        /// <summary>The RTP timestamp of now, as a sender report says it: the last one sent, of the time since it, of its clock.</summary>
+        /// <summary>The current RTP timestamp, as a sender report gives it: the last one sent, advanced by the time since at its clock rate.</summary>
         public uint TimestampNow()
         {
             long elapsed = Stopwatch.GetTimestamp() - _lastSentAt;
@@ -146,8 +147,8 @@ namespace SharpWebRTC
         }
 
         /// <summary>
-        /// A packet as it went: kept in the slot of its sequence number, of a buffer each slot keeps; as SRTP protected it, or
-        /// as it was before, to be sent again of RTX.
+        /// Keeps a packet as it was sent, in the slot for its sequence number, in a buffer each slot keeps: as SRTP protected
+        /// it, or as it was before protection, to be resent over RTX.
         /// </summary>
         public void Remember(ushort sequence, byte[] packet, int length, bool isProtected = true, int offset = 0)
         {
@@ -169,8 +170,8 @@ namespace SharpWebRTC
         }
 
         /// <summary>
-        /// A packet of RTX as it went, of what RTX sends again of it: its marker, payload type and timestamp, and its payload - of
-        /// a copy other senders of the thread kept of the same bytes, else of a buffer of its slot.
+        /// Keeps a packet for RTX, as it was sent, reduced to what RTX resends: its marker, payload type and timestamp, and its
+        /// payload - in a copy of the same bytes that other senders on the thread kept, otherwise in its slot's buffer.
         /// </summary>
         public void Remember(ushort sequence, byte markerAndType, uint timestamp, ReadOnlySpan<byte> payload)
         {
@@ -223,7 +224,7 @@ namespace SharpWebRTC
             Kept(sequence, slot, now);
         }
 
-        // a buffer of a packet to keep: of the sender's free, else of the process's stock, else new
+        // a buffer to keep a packet in: one of the sender's free buffers, else one from the process's stock, else a new one
         private byte[] TakeBuffer(int length)
         {
             if (_freeCount > 0 && _free[_freeCount - 1].Length >= length)
@@ -237,7 +238,7 @@ namespace SharpWebRTC
             return length <= BufferStock.History.Length ? BufferStock.History.Take() : new byte[length];
         }
 
-        // a slot's payload of a copy shared let go of: the copy back to its pool of the last that kept it
+        // releases a slot's shared payload copy: the last holder returns the copy to its pool
         private void LetGoOfShared(int slot)
         {
             if (_shared == null)
@@ -248,14 +249,14 @@ namespace SharpWebRTC
 
         private bool IsKept(int slot) => _history[slot] != null || (_shared != null && !_shared[slot].Payload.IsEmpty);
 
-        // of a packet kept in the slot: what is kept of longer than it is to be let go, the free buffers trimmed
+        // after a packet is kept in the slot: releases what has been kept longer than the limit, and trims the free buffers
         private void Kept(ushort sequence, int slot, long now)
         {
             _sequences[slot] = sequence;
             _retransmitted[slot] = 0;
             _storedAt[slot] = now;
 
-            // of the oldest on, what is kept of longer than it is to be: the packets are of the slots in the order they went
+            // from the oldest onward, release what has been kept too long: packets fill the slots in the order they were sent
             long keepFor = Math.Max(_keepFor, (long)(3 * (RoundTripTime?.TotalSeconds ?? 0) * Stopwatch.Frequency));
             if (_evict == slot)
                 _evict = (slot + 1) % _history.Length;
@@ -274,7 +275,7 @@ namespace SharpWebRTC
 
             if (now - _trimmedAt >= _trimEvery)
             {
-                // to the process's stock, not the GC: of the next peak of this sender or another's
+                // to the process's stock, not the GC: for the next peak of this sender or another
                 for (int i = Math.Min(_freeLow, _freeCount); i > 0; i--)
                 {
                     BufferStock.History.Give(_free[--_freeCount]);
@@ -286,16 +287,17 @@ namespace SharpWebRTC
         }
 
         /// <summary>
-        /// The packet of the sequence number to send again of a NACK, as it is kept - to be copied under the lock: false of one no longer kept,
-        /// sent again of late (a quarter of a second), or past the budget of retransmissions of each second - of a peer that
-        /// asks more than a lossy path does, what a NACK of a few bytes would make many times as many sent.
+        /// Gets the packet with this sequence number to resend on a NACK, as it is kept - to be copied under the lock. False if it
+        /// is no longer kept, was resent recently (within a quarter of a second), or is over the per-second retransmission
+        /// budget - otherwise a peer asking for more than a lossy path would could turn a NACK of a few bytes into many times
+        /// as much traffic.
         /// </summary>
         public bool TryRetransmit(ushort sequence, out byte[] packet, out int length, out bool isProtected, out ReadOnlyMemory<byte> payload)
             => TryTake(sequence, false, out packet, out length, out isProtected, out payload);
 
         /// <summary>
-        /// The packet of the sequence number to send again as a probe of the path, of RTX: as <see cref="TryRetransmit"/>, of
-        /// no budget nor interval - nothing asked for it, and the peer drops it as a packet it has.
+        /// Gets the packet with this sequence number to resend over RTX as a probe of the path: like <see cref="TryRetransmit"/>,
+        /// but with no budget or interval - nothing asked for it, and the peer drops it as a packet it already has.
         /// </summary>
         public bool TryProbe(ushort sequence, out byte[] packet, out int length, out bool isProtected, out ReadOnlyMemory<byte> payload)
             => TryTake(sequence, true, out packet, out length, out isProtected, out payload);
@@ -328,7 +330,7 @@ namespace SharpWebRTC
             isProtected = _protected[slot];
             if (_shared != null && !_shared[slot].Payload.IsEmpty)
             {
-                // of a payload kept: its header rebuilt, of no extensions - RTX sends none of the original's again
+                // only the payload is kept: rebuild its header without extensions - RTX resends none of the original's
                 var shared = _shared[slot];
                 _header[0] = 0x80;
                 _header[1] = shared.MarkerAndType;
@@ -340,7 +342,7 @@ namespace SharpWebRTC
             return true;
         }
 
-        /// <summary>The packet of the sequence number as it was sent; false of one no longer kept.</summary>
+        /// <summary>Gets the packet with this sequence number as it was sent; false if it is no longer kept.</summary>
         public bool TryGet(ushort sequence, out byte[] packet, out int length)
         {
             packet = null;
@@ -357,12 +359,13 @@ namespace SharpWebRTC
     }
 
     /// <summary>
-    /// A payload many senders keep of RTX - of a stream sent to each of its viewers in turn - of a pool: counted of each that
-    /// keeps it, and back to the pool of the last let go. Of the senders' locks each, of no lock of its own but the pool's.
+    /// A payload that many senders keep for RTX - from a stream sent to each of its viewers in turn - taken from a pool:
+    /// reference-counted by each holder, and returned to the pool when the last one releases it. Each holder uses it under
+    /// its sender's lock; it has no lock of its own besides the pool's.
     /// </summary>
     internal sealed class SharedPayload
     {
-        // of the copies of every stream's last second of packets in use, the spare kept: past these, let go to the GC
+        // the most spare copies kept, out of those used for every stream's last second of packets: beyond this, left to the GC
         private const int MostSpare = 4096;
 
         private static readonly Stack<SharedPayload> Spare = new Stack<SharedPayload>(MostSpare);
@@ -375,7 +378,7 @@ namespace SharpWebRTC
 
         public ReadOnlyMemory<byte> Memory => new ReadOnlyMemory<byte>(_buffer, 0, _length);
 
-        /// <summary>A copy of the payload, of one reference: of its maker.</summary>
+        /// <summary>Copies the payload, with one reference, held by the caller.</summary>
         public static SharedPayload Copy(ReadOnlySpan<byte> payload)
         {
             SharedPayload copy = null;
@@ -398,7 +401,7 @@ namespace SharpWebRTC
 
         public void AddReference() => Interlocked.Increment(ref _references);
 
-        /// <summary>A reference let go of: of the last, the copy back to the pool.</summary>
+        /// <summary>Releases a reference; releasing the last one returns the copy to the pool.</summary>
         public void Release()
         {
             if (Interlocked.Decrement(ref _references) != 0)
@@ -410,7 +413,7 @@ namespace SharpWebRTC
             }
         }
 
-        // of the tests
+        // for the tests
         internal static int SpareCount
         {
             get
