@@ -3,6 +3,7 @@ A WebRTC peer connection written in C# for netstandard2.0 and .NET 10, with no n
 
 Built on:
 1. [SharpICE](https://github.com/jimm98y/SharpICE) - ICE [RFC8445](https://www.rfc-editor.org/rfc/rfc8445) and STUN [RFC8489](https://www.rfc-editor.org/rfc/rfc8489)
+1. [SharpDTLS](https://github.com/jimm98y/SharpDTLS) - DTLS 1.2 [RFC6347](https://www.rfc-editor.org/rfc/rfc6347) and DTLS 1.3 [RFC9147](https://www.rfc-editor.org/rfc/rfc9147)
 1. [SharpSRTP](https://github.com/jimm98y/SharpSRTP) - DTLS-SRTP [RFC5764](https://www.rfc-editor.org/rfc/rfc5764) and SRTP/SRTCP [RFC3711](https://www.rfc-editor.org/rfc/rfc3711)
 1. [SharpSCTP](https://github.com/jimm98y/SharpSCTP) - SCTP [RFC9260](https://www.rfc-editor.org/rfc/rfc9260) and data channels [RFC8831](https://www.rfc-editor.org/rfc/rfc8831), [RFC8832](https://www.rfc-editor.org/rfc/rfc8832)
 1. [SharpRTP](https://github.com/jimm98y/SharpRealTimeStreaming) - RTP payload formats for the codecs, from SharpRealTimeStreaming
