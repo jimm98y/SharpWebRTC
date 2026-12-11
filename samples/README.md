@@ -7,7 +7,7 @@ dotnet build Samples.sln
 dotnet run --project PeerConnection.Basic
 ```
 
-Besides this repository's own projects, they reference sibling checkouts of [SharpMediaFoundationInterop](https://github.com/jimm98y/SharpMediaFoundationInterop) (capture, encoding, decoding and the video control) and [SharpMP4](https://github.com/jimm98y/SharpMP4) (reading and recording MP4 files).
+Besides this repository's own projects, they use the NuGet packages [SharpMediaFoundationInterop.WPF](https://github.com/jimm98y/SharpMediaFoundationInterop) (capture, encoding, decoding and the video control) and [SharpMP4](https://github.com/jimm98y/SharpMP4) (reading and recording MP4 files).
 
 ## Shared
 The code the apps share, which keeps each app to a few lines, is in `Shared`, together with `App.xaml` and `Directory.Build.props`; thanks to them, a sample's project file is one line.
