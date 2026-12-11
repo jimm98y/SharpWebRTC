@@ -1,5 +1,8 @@
 # SharpWebRTC
-A WebRTC peer connection written in C# for netstandard2.0 and .NET 10, with no native dependencies. It works on either side: as a client that answers an offer to receive audio and video, or as a server that makes its own offer to send them.
+A WebRTC peer connection written in C# for .NET Standard 2.0, .NET Framework 4.7.2, .NET 10 and .NET 11, with no native dependencies. It works on either side: as a client that answers an offer to receive audio and video, or as a server that makes its own offer to send them.
+
+[![SharpWebRTC on NuGet](https://img.shields.io/nuget/v/SharpWebRTC.svg?style=flat-square&label=SharpWebRTC)](https://www.nuget.org/packages/SharpWebRTC)
+[![SharpWHIP on NuGet](https://img.shields.io/nuget/v/SharpWHIP.svg?style=flat-square&label=SharpWHIP)](https://www.nuget.org/packages/SharpWHIP)
 
 Built on:
 1. [SharpICE](https://github.com/jimm98y/SharpICE) - ICE [RFC8445](https://www.rfc-editor.org/rfc/rfc8445) and STUN [RFC8489](https://www.rfc-editor.org/rfc/rfc8489)
