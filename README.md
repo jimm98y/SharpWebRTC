@@ -98,4 +98,4 @@ var response = await endpoint.HandleAsync(new HttpSignalingRequest { Method = "P
 ```
 
 ## Samples
-The [samples](samples/README.md) folder has a WPF app for each scenario in [webrtc.github.io/samples](https://webrtc.github.io/samples/).
+The [samples](src/Samples/README.md) folder has a WPF app for each scenario in [webrtc.github.io/samples](https://webrtc.github.io/samples/).

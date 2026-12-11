@@ -3,7 +3,7 @@
 WPF apps for the scenarios in [webrtc.github.io/samples](https://webrtc.github.io/samples/), one single-window app for each. They run on Windows with .NET 10:
 
 ```
-dotnet build Samples.sln
+dotnet build ../SharpWebRTC.sln
 dotnet run --project PeerConnection.Basic
 ```
 

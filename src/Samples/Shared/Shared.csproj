@@ -3,7 +3,7 @@
     <OutputType>Library</OutputType>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\..\src\SharpWebRTC\SharpWebRTC.csproj" />
+    <ProjectReference Include="..\..\SharpWebRTC\SharpWebRTC.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="SharpMediaFoundationInterop.WPF" Version="0.4.0" />
